@@ -9,18 +9,23 @@ import { loadLayeredEnv, loadProfileDirectory, reportSkippedBundles } from '@dee
 import { runProfile } from '@deepseek-ai/dsh/profile-boot'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
-import type {} from '@deepseek-ai/dsh-deepseek-account'
 import { localDragResource } from './file-drag.ts'
+import { registerCadDraftTool } from './cad-draft-tool.ts'
+import { registerAttachmentImport } from './import-attachment.ts'
 import * as sharedTexture from './shared-texture.ts'
 
 import { installDesktopUpdateTaskControl } from './update-tasks.ts'
 import { installDesktopQuitInspection } from './quit-inspection.ts'
-import { installPlatformSessionPublisher } from './platform-session.ts'
 import { installOperationDiagnostics } from './operation-diagnostics.ts'
 import { DesktopAuthenticationEnd, receiveDesktopSecret } from './authentication.ts'
 import * as DesktopAuthentication from '@deepseek-ai/dsh-host-authentication-desktop'
+import EnvironmentRegistry from '@deepseek-ai/dsh-environment'
+import * as ToolEnvironment from '@deepseek-ai/dsh-tool-environment'
+import { registerCadRemoteEnvironments } from './remote-environment.ts'
 
 async function main(): Promise<void> {
+  const cadDraftToken = process.env.HALV_CAD_DRAFT_TOKEN
+  delete process.env.HALV_CAD_DRAFT_TOKEN
   const runId = randomUUID() as PluginOperationRunId
   const authentication = receiveDesktopSecret(process)
   if (process.connected) process.send?.({ type: 'starting', runId }, (error) => {
@@ -31,14 +36,21 @@ async function main(): Promise<void> {
     process.send(message, (error) => { if (error === null) resolve(); else reject(error) })
   })
   let secret: string
+  let management: Awaited<typeof authentication.management>
   try {
     secret = await authentication.secret
+    management = await authentication.management
     authentication.signal.throwIfAborted()
   } catch (error) {
     if (!(error instanceof DesktopAuthenticationEnd)) throw error
     if (error.kind === 'shutdown') await send({ type: 'shutdown-complete' })
     if (process.connected) process.disconnect()
     return
+  }
+  delete process.env.HALV_DESKTOP_ISOLATED
+  if (management !== undefined) {
+    process.env.HALV_DESKTOP_ISOLATED = '1'
+    process.env.DSH_MCP_DISABLE_STDIO = '1'
   }
   const runtimeDir = process.argv[2] as string
   const projectDir = process.argv[3] as string
@@ -58,7 +70,10 @@ async function main(): Promise<void> {
     environment: loadLayeredEnv('dsh'),
     profile: 'desktop',
     resolvedProfile: { profile, installAnchor },
-    patchFiles: [],
+    patchFiles: [process.env.HALV_DESKTOP_SKILL_PATCH,
+      management === undefined ? process.env.HALV_DESKTOP_ENVIRONMENT_PATCH : undefined,
+      process.env.HALV_DESKTOP_MODEL_PATCH]
+      .filter((file): file is string => Boolean(file)),
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
     ...(pnpm === undefined ? {} : {
       packageManager: {
@@ -155,6 +170,13 @@ async function main(): Promise<void> {
   const { ctx } = await application
   const canPublish = (): boolean => stopping === undefined && process.connected && !authentication.signal.aborted
   if (!canPublish()) return
+  if (management !== undefined || cadDraftToken) registerCadDraftTool(ctx, management === undefined ? cadDraftToken : undefined)
+  registerAttachmentImport(ctx)
+  if (management !== undefined) {
+    await ctx.plugin(EnvironmentRegistry).await()
+    await ctx.plugin(ToolEnvironment, { style: 'switch', allowHostSwitch: false }).await()
+    registerCadRemoteEnvironments(ctx, management)
+  }
   ctx.effect(() => () => {
     authentication.signal.removeEventListener('abort', onAuthenticationEnd)
     authentication.dispose()
@@ -164,9 +186,6 @@ async function main(): Promise<void> {
   control.quitInspection = installDesktopQuitInspection(ctx)
   if (receiverPath !== undefined) ctx.provide('desktopFrameReceiver', { path: receiverPath })
   await ctx.plugin(sharedTexture)
-  installPlatformSessionPublisher(ctx, (session) => {
-    if (process.connected) process.send?.({ type: 'platform-session', session })
-  })
   await ctx.plugin(DesktopAuthentication, { readSecret: () => secret }).await()
   if (!canPublish()) return
   const admission = ctx.connection.authentication.authenticate({

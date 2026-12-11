@@ -62,6 +62,19 @@ async function fixture(mode: 'read-only' | 'workspace-write' | 'danger-full-acce
   return { ctx, manager, call, fiber }
 }
 
+it('leaves the management tool unavailable in the managed desktop', async () => {
+  const previous = process.env.HALV_DESKTOP_ISOLATED
+  process.env.HALV_DESKTOP_ISOLATED = '1'
+  try {
+    const { call, manager } = await fixture()
+    expect((await call({ action: 'install_bundle', target: 'bundle' })).isError).toBe(true)
+    expect(manager.installBundle).not.toHaveBeenCalled()
+  } finally {
+    if (previous === undefined) delete process.env.HALV_DESKTOP_ISOLATED
+    else process.env.HALV_DESKTOP_ISOLATED = previous
+  }
+})
+
 it.each(['read-only', 'workspace-write'] as const)('denies every management action in %s before accessing the manager', async (mode) => {
   const { call, manager } = await fixture(mode)
   for (const action of ['list_plugins', 'list_bundles', 'set_plugin', 'set_bundle', 'install_bundle', 'remove_bundle', 'list_version_exemptions', 'set_version_exemption']) {

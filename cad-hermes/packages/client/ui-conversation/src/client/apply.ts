@@ -109,7 +109,8 @@ interface HostPathBridge {
 
 /** The shell-installed bridge, when this document runs inside the Desktop application. */
 function hostPathBridge(): HostPathBridge | undefined {
-  return (globalThis as { __DSH_HOST_PATHS__?: HostPathBridge }).__DSH_HOST_PATHS__
+  const shell = globalThis as { __HALV_CAD_DESKTOP__?: boolean; __DSH_HOST_PATHS__?: HostPathBridge }
+  return shell.__HALV_CAD_DESKTOP__ === true ? undefined : shell.__DSH_HOST_PATHS__
 }
 
 interface WorkspaceNavigation {

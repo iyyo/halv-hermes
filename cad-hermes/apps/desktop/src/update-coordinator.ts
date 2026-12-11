@@ -7,7 +7,7 @@ import electronUpdater, { type AppUpdater, type ProgressInfo, type UpdateInfo, t
 import { gt, valid } from 'semver'
 import type { DesktopUpdateState } from './ipc.ts'
 import { DesktopUpdateHttpExecutor } from './updates/electron-updater/http-executor.ts'
-import { installDesktopUpdateProvider } from './updates/electron-updater/provider.ts'
+import { installDesktopUpdateProvider, NoManagedDesktopRelease } from './updates/electron-updater/provider.ts'
 import { DesktopUpdatePreparationError, downloadFailureDetails } from './update-error.ts'
 import type { DesktopUpdateChannel } from './update-channel.ts'
 import type { DesktopUpdateConfigVersion } from './update-settings.ts'
@@ -303,6 +303,11 @@ export class DesktopUpdateCoordinator {
       return this.setState(this.candidate === undefined ? { phase: 'idle' } : { phase: 'available', version })
     } catch (error) {
       if (generation !== this.generation || this.disposed) return this.current
+      if (error instanceof NoManagedDesktopRelease) {
+        this.cancellation = undefined
+        this.release = { kind: 'none' }
+        return this.setState({ phase: 'idle' })
+      }
       return this.failure(error, 'check')
     }
   }

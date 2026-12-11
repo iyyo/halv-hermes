@@ -8,6 +8,13 @@ interface AuthenticationChannel {
   off(event: 'disconnect', listener: () => void): unknown
 }
 
+/** Management credential received over the private Desktop-to-Host IPC channel. */
+export interface DesktopManagementAccess {
+  readonly origin: string
+  readonly key: string
+  readonly device: string
+}
+
 /** Normal parent termination before or after private credential delivery. */
 export class DesktopAuthenticationEnd extends Error {
   constructor(readonly kind: 'shutdown' | 'disconnected') {
@@ -19,6 +26,7 @@ export class DesktopAuthenticationEnd extends Error {
 /** One private credential receipt and the lifetime of its parent channel. */
 export interface DesktopSecretReceipt {
   readonly secret: Promise<string>
+  readonly management: Promise<DesktopManagementAccess | undefined>
   readonly signal: AbortSignal
   /** Remove private IPC listeners and end any pending receipt. */
   dispose(): void
@@ -32,6 +40,7 @@ export interface DesktopSecretReceipt {
  */
 export function receiveDesktopSecret(channel: AuthenticationChannel): DesktopSecretReceipt {
   const delivered = Promise.withResolvers<string>()
+  const management = Promise.withResolvers<DesktopManagementAccess | undefined>()
   const lifetime = new AbortController()
   let received = false
   const detach = (): void => {
@@ -43,6 +52,7 @@ export function receiveDesktopSecret(channel: AuthenticationChannel): DesktopSec
     detach()
     lifetime.abort(error)
     delivered.reject(error)
+    management.resolve(undefined)
   }
   const onDisconnect = (): void => { end(new DesktopAuthenticationEnd('disconnected')) }
   const onMessage = (message: unknown): void => {
@@ -50,12 +60,32 @@ export function receiveDesktopSecret(channel: AuthenticationChannel): DesktopSec
     if (message.type === 'shutdown') { end(new DesktopAuthenticationEnd('shutdown')); return }
     if (message.type !== 'desktop-auth') return
     if (received) { end(new Error('Desktop authentication credential already received')); return }
-    if (Array.isArray(message) || Object.keys(message).length !== 2 || !('secret' in message) || typeof message.secret !== 'string'
+    if (Array.isArray(message) || !('secret' in message) || typeof message.secret !== 'string'
       || !/^[A-Za-z0-9_-]{43}$/u.test(message.secret)
       || Buffer.from(message.secret, 'base64url').toString('base64url') !== message.secret) {
       end(new Error('Desktop authentication message is invalid'))
       return
     }
+    if ('management' in message) {
+      const access = message.management
+      if (typeof access !== 'object' || access === null || Array.isArray(access)
+        || !('origin' in access) || typeof access.origin !== 'string'
+        || !('key' in access) || typeof access.key !== 'string' || !/^cad_[A-Za-z0-9_-]{43}$/u.test(access.key)
+        || !('device' in access) || typeof access.device !== 'string' || !/^[a-f0-9]{64}$/u.test(access.device)) {
+        end(new Error('Desktop management credential is invalid'))
+        return
+      }
+      try {
+        const origin = new URL(access.origin)
+        if (origin.origin !== access.origin || origin.username || origin.password || origin.search || origin.hash
+          || !['https:', 'http:'].includes(origin.protocol)
+          || (origin.protocol === 'http:' && origin.hostname !== '127.0.0.1')) throw new Error()
+      } catch {
+        end(new Error('Desktop management origin is invalid'))
+        return
+      }
+      management.resolve({ origin: access.origin, key: access.key, device: access.device })
+    } else management.resolve(undefined)
     received = true
     delivered.resolve(message.secret)
   }
@@ -64,6 +94,7 @@ export function receiveDesktopSecret(channel: AuthenticationChannel): DesktopSec
   if (!channel.connected) onDisconnect()
   return {
     secret: delivered.promise,
+    management: management.promise,
     signal: lifetime.signal,
     dispose() { end(new Error('Desktop authentication receiver disposed')) },
   }

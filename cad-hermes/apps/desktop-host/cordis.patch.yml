@@ -1,4 +1,33 @@
-- insert:
-    - id: remote-config
-      name: '@deepseek-ai/dsh-remote-config'
-      disabled: false
+# HALV CAD desktop admission is handled by the Windows shell and management API.
+- id: tool-bash
+  disabled: !!js "process.platform === 'win32' && process.env.HALV_DESKTOP_ISOLATED !== '1'"
+- id: tool-pwsh
+  disabled: !!js "process.platform !== 'win32' || process.env.HALV_DESKTOP_ISOLATED === '1'"
+- id: deepseek-account
+  disabled: true
+- id: deepseek-auth
+  disabled: true
+- id: llm-deepseek
+  disabled: true
+- id: llm-deepseek-account
+  disabled: true
+- id: agent-default-model
+  config:
+    provider: halv-cad
+    model: unconfigured
+- id: ui-settings-account
+  disabled: true
+- id: ui-account-notifications
+  disabled: true
+- id: desktop-product-telemetry
+  disabled: true
+- id: product-analytics
+  disabled: true
+- id: session-telemetry-otel
+  disabled: true
+- id: web-search-deepseek
+  disabled: true
+- id: web-deepseek-api
+  disabled: true
+- id: ui-brand-official
+  disabled: true

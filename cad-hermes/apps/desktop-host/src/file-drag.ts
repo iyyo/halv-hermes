@@ -31,6 +31,7 @@ export async function localDragResource(ctx: Context, address: string, cancellat
   signal.throwIfAborted()
   const scope = await workspaceFiles.scopeOf(resource.sessionId as SessionId, signal)
   if (scope === undefined) throw new Error('File drag Session unavailable')
+  if (scope.environment !== undefined) return null
   const cwd = scope.workspaceRoot
   const entry = await fs.lstat(resource.path, { cwd }, signal)
   if (entry?.type !== 'file') return null

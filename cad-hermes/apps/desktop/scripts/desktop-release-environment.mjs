@@ -1,5 +1,15 @@
 /** Resolve public release identifiers supplied by the packaging environment. */
 
+/**
+ * Resolve the name used for both the installer and the packaged application executable.
+ * @param {NodeJS.ProcessEnv} env - Packaging environment.
+ * @returns {string} Packaged product name.
+ */
+export function resolveDesktopProductName(env) {
+  if (env.CAD_HERMES_LOCAL_INSTALLER === '1') return 'HALV CAD 本地测试'
+  return env.CAD_HERMES_RELEASE_ORIGIN ? 'HALV CAD' : 'DeepSeek Harness'
+}
+
 /** Environment variable that supplies the Electron application identifier. */
 export const DESKTOP_APP_ID_ENV = 'DSH_DESKTOP_APP_ID'
 

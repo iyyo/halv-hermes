@@ -7,6 +7,7 @@ import type { ContextMenuTargetMap, MenuAction } from '@deepseek-ai/dsh-client-u
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-api-workspace-files/remote'
+import type { WorkspaceFileStat } from '@deepseek-ai/dsh-api-workspace-files/types'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-browser/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { NativeFileApplication } from '@deepseek-ai/dsh-api-remotes/client'
@@ -65,10 +66,10 @@ export function registerContextMenus(
     const copied = await writeClipboard(text)
     ctx.contextMenus.notify(t(copied ? 'menu.copied' : 'menu.copyFailed'), copied)
   }
-  const resolvePath = async (sessionId: SessionId, path: string, signal: AbortSignal): Promise<string | undefined> => {
+  const resolveFile = async (sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceFileStat | undefined> => {
     try {
       const result = await ctx.remote.workspaceFiles.stat(sessionId, path, signal)
-      return result.ok ? result.value.absolutePath : undefined
+      return result.ok ? result.value : undefined
     }
     catch (_error) {
       // An unavailable metadata carrier disables path actions; URL and clipboard actions remain independent.
@@ -93,21 +94,25 @@ export function registerContextMenus(
   ctx.effect(() => ctx.contextMenus.register({
     id: 'open-in-app.directory', target: 'directory', order: 100,
     resolve: async ({ sessionId, path }, signal) => {
-      await paths.load()
       const cwd = selectSessionDirectory(ctx.sessions.list.getSnapshot(), sessionId)
       const absolutePath = resolveWorkspacePath(cwd, path)
+      const copyPath = { id: 'copyPath', icon: { key: 'open-in-app.copy' }, label: t('menu.copyDirectoryPath'), run: () => copy(absolutePath) }
+      const listing = await ctx.remote.workspaceFiles.list(sessionId, path, signal)
+      signal.throwIfAborted()
+      if (!listing.ok || listing.value.isolated) return [copyPath]
+      await paths.load()
       signal.throwIfAborted()
       return [
         { id: 'reveal', icon: { key: 'open-in-app.reveal' }, label: fileManager(), disabled: paths.desktop.getSnapshot() !== true,
           run: () => open(absolutePath, 'reveal') },
-        { id: 'copyPath', icon: { key: 'open-in-app.copy' }, label: t('menu.copyDirectoryPath'), run: () => copy(absolutePath) },
+        copyPath,
       ]
     },
   }), 'open-in-app: directory context menu')
-  const fileMenu = (target: ContextMenuTargetMap['file'], absolutePath: string | undefined): MenuAction[] => {
+  const fileMenu = (target: ContextMenuTargetMap['file'], absolutePath: string | undefined, isolated = false): MenuAction[] => {
     const { sessionId, path, line } = target
     const available = absolutePath !== undefined
-    const desktop = paths.desktop.getSnapshot() === true && available
+    const desktop = paths.desktop.getSnapshot() === true && available && !isolated
     // Undefined until the Host first answers for this file type; the row then opens through the association.
     const apps = desktop ? paths.cachedApplications(absolutePath) : []
     const application = apps?.find(app => app.default)
@@ -125,7 +130,7 @@ export function registerContextMenus(
       { id: 'sidebar', icon: { key: 'open-in-app.sidebar' }, label: t('menu.openInSidebar'), disabled: !available, run: openIn('sidebar') },
       { id: 'float', icon: { key: 'open-in-app.float' }, label: t('menu.openInFloat'), disabled: !available, run: openIn('float') },
       { id: 'reveal', icon: { key: 'open-in-app.reveal' }, label: fileManager(), disabled: !desktop,
-        ...absolutePath === undefined ? {} : { run: () => open(absolutePath, 'reveal') } },
+        ...absolutePath === undefined || isolated ? {} : { run: () => open(absolutePath, 'reveal') } },
       { id: 'open', label: application ? t('open.title', { app: application.name }) : t('menu.defaultApp'),
         icon: { key: 'open-in-app.application', ...application?.icon ? { src: application.icon } : {} },
         disabled: openApplication === undefined, ...openApplication === undefined ? {} : { run: openApplication } },
@@ -167,9 +172,11 @@ export function registerContextMenus(
       verified.delete(target)
       return (async () => {
         await paths.load()
-        const absolutePath = await resolvePath(target.sessionId, target.path, signal)
+        const file = await resolveFile(target.sessionId, target.path, signal)
         signal.throwIfAborted()
-        if (absolutePath === undefined) return fileMenu(target, undefined)
+        if (file === undefined) return fileMenu(target, undefined)
+        const { absolutePath, isolated } = file
+        if (isolated) return fileMenu(target, absolutePath, true)
         if (paths.desktop.getSnapshot() === true) {
           // Every opening re-queries so a changed association reaches this menu; a type's first opening waits for it briefly.
           const unanswered = paths.cachedApplications(absolutePath) === undefined
@@ -199,8 +206,9 @@ export function registerContextMenus(
     resolve: async (target, signal) => {
       const { sessionId, path } = target
       await paths.load()
-      const local = path !== undefined && sessionId !== undefined && paths.desktop.getSnapshot() === true
-        ? await resolvePath(sessionId, path, signal) : undefined
+      const file = path !== undefined && sessionId !== undefined && paths.desktop.getSnapshot() === true
+        ? await resolveFile(sessionId, path, signal) : undefined
+      const local = file?.isolated ? undefined : file?.absolutePath
       signal.throwIfAborted()
       return [
         { id: 'reveal', icon: { key: 'open-in-app.reveal' }, label: fileManager(), disabled: local === undefined,

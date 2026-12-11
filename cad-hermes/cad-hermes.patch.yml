@@ -1,0 +1,8 @@
+- id: skill-filesystem
+  disabled: false
+  config:
+    customSkillDirs: !!js "[process.env.HALV_DESKTOP_SKILL_DIR ?? './skills']"
+- insert:
+    - id: client-ui-connectors
+      name: '@deepseek-ai/dsh-client-ui-connectors'
+      disabled: !!js "!process.env.HALV_DESKTOP_SKILL_DIR"

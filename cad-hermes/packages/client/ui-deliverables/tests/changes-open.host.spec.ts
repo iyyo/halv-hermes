@@ -68,6 +68,9 @@ async function fixture() {
   const diff = vi.fn(async (sessionId: SessionId, seq: number, index: number, _signal: AbortSignal) =>
     sessionId === 'owner' && seq === 9 && index === 0 ? comparison : undefined)
   ctx.provide('workspaceChanges', { summary, diff })
+  vi.spyOn(ctx.workspaceFiles, 'scopeOf').mockResolvedValue({
+    sessionId: brandString<SessionId>('owner'), workspaceRoot: cwd,
+  })
   const opener = vi.spyOn(ctx.desktopFiles, 'open').mockResolvedValue({ opened: true })
   const applications = vi.spyOn(ctx.desktopFiles, 'applications')
     .mockResolvedValue([{ id: 'player', name: 'Player', default: true, icon: null }])

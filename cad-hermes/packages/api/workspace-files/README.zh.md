@@ -9,6 +9,8 @@ kind: "package-reference"
 
 ## 概述
 
+会话选中执行环境后，文件预览、元数据查询、字节读取和目录列举使用该环境。历史会话从事件日志恢复执行环境选择。目录列举要求解析后的目录位于解析后的工作区根目录内。搜索和变更通知要求本地会话。
+
 使用本包可从 Web Client 预览 Session 文件系统允许读取的文件。`workspaceFiles` 按页读取 UTF-8 文本、按有界窗口或完整文件读取字节、从基文件目录解析关联文件、报告元数据、跟随文件与目录变化，并按名称或相对路径搜索工作区。读取和监听可以指向工作区外路径；目录列举和目录监听从工作区根出发，搜索限定在根内。`workspaceFiles` 不修改文件。`desktopFiles` 用原生桌面应用打开或定位经过校验的 Host 路径，并列出该文件已注册的关联应用。
 
 ## 目录
@@ -32,7 +34,7 @@ kind: "package-reference"
 | `stat(path)` | `WorkspaceFileStat { absolutePath, version, bytes? }` | 一个普通文件的身份、版本与大小，不含内容 |
 | `read(path, { offset?, limit? })` | `WorkspaceFileText` = stat + `{ offset, text, lines, eof }` | UTF-8 文本文件的一个行窗口；`lines` 计行数，使单个空行与越过文件末尾的页可区分 |
 | `readBytes(path, { range?, baseFile? })` | `WorkspaceFileBytes` = stat + `{ offset, data, eof }` | 以 `Uint8Array` 返回完整文件或有界字节范围；可从另一个文件所在目录解析目标 |
-| `list(path)` | `WorkspaceDirectoryListing { path, entries, truncated }` | 一个目录的直接子项 |
+| `list(path)` | `WorkspaceDirectoryListing { path, entries, truncated, isolated? }` | 一个目录的直接子项。`isolated: true` 标记独立执行环境中的目录 |
 | `search({ query, excludedPaths, includeHidden, respectGitignore })` | `WorkspaceFileSearchResult { matches, truncated, incomplete }` | 工作区任意位置中名称或相对路径包含查询的条目 |
 | `changes(path)` | `WorkspaceFileWatchFrame` 流 | 订阅就绪确认，随后为单个文件或目录直接子项的失效通知 |
 

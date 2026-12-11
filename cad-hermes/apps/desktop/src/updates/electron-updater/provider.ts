@@ -1,11 +1,12 @@
 /** Generic-provider extension attaching source-identification headers only to feed metadata requests. */
 import type { OutgoingHttpHeaders } from 'node:http'
-import type { URL } from 'node:url'
+import { URL } from 'node:url'
 import type { AppUpdater, UpdateCheckResult } from 'electron-updater'
 import { GenericProvider } from 'electron-updater/out/providers/GenericProvider.js'
 import type { ProviderRuntimeOptions } from 'electron-updater/out/providers/Provider.js'
 import type { DesktopUpdateChannel } from '../../update-channel.ts'
 import type { DesktopUpdateConfigVersion } from '../../update-settings.ts'
+import { cadManagementOrigin, requestCadManagement } from '../../cad-management.ts'
 
 /** Nightly unlock eligibility: `default` before unlock, `explicit` afterward, regardless of selected channel. */
 export type DesktopChannelSource = 'default' | 'explicit'
@@ -15,6 +16,9 @@ export type DesktopFeedPlatform = 'desktop-mac' | 'desktop-win'
 export type DesktopFeedArch = 'arm64' | 'x64'
 /** Generic server options consumed by electron-updater's GenericProvider. */
 export type GenericProviderConfiguration = ConstructorParameters<typeof GenericProvider>[0]
+
+/** The managed feed has no published Windows release. */
+export class NoManagedDesktopRelease extends Error {}
 
 /** Runtime metadata sampled for each feed YAML request. */
 export interface DesktopFeedMetadata {
@@ -105,6 +109,12 @@ export class DesktopUpdateProvider extends GenericProvider {
     headers?: OutgoingHttpHeaders | null,
     cancellationToken?: UpdateCheckResult['cancellationToken'],
   ): Promise<string | null> {
+    const management = process.platform === 'win32' ? cadManagementOrigin() : undefined
+    if (management) {
+      const response = await requestCadManagement(management, '/cad/desktop/updates/latest.yml')
+      if (response.status === 204) throw new NoManagedDesktopRelease('No CAD Hermes release has been published')
+      return response.text()
+    }
     const deviceId = await this.readDeviceId()
     const feedHeaders = buildDesktopFeedHeaders(this.readMetadata(), deviceId)
     return super.httpRequest(url, { ...headers, ...feedHeaders }, cancellationToken)
@@ -137,7 +147,11 @@ export function installDesktopUpdateProvider(
   const baseGetUpdateInfoAndProvider = owner.getUpdateInfoAndProvider.bind(owner)
   owner.getUpdateInfoAndProvider = async () => {
     await owner.app.whenReady()
-    owner.clientPromise ??= owner.configOnDisk.value.then(create, (error: unknown) => {
+    const management = process.platform === 'win32' ? cadManagementOrigin() : undefined
+    const configuration = management
+      ? Promise.resolve({ provider: 'generic' as const, url: new URL('/cad/desktop/updates/', management).href })
+      : owner.configOnDisk.value
+    owner.clientPromise ??= configuration.then(create, (error: unknown) => {
       owner.clientPromise = null
       throw error
     })

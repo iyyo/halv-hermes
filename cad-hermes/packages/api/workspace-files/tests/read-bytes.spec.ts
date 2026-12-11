@@ -24,6 +24,13 @@ const endpoint = (caps?: { maxBytes?: number; maxFileBytes?: number }): ReturnTy
 const RAMP = Buffer.from(Array.from({ length: 256 }, (_, i) => i))
 
 describe('workspaceFiles.readBytes — the window', () => {
+  it('refuses to read a host file when the selected environment is unavailable', async () => {
+    await writeFile(join(workspace, 'ramp.bin'), RAMP)
+    const scope = { ...harness.scope, environment: { id: 'isolated', cwd: '/workspace' } }
+    const failure = await failureOf(endpoint().readBytes(scope, 'ramp.bin', { range: {} }, signal()))
+    expect(failure.code).toBe('workspace-file/environment-unavailable')
+  })
+
   it('returns the whole file as one window by default, with its absolute path, version, and size', async () => {
     await writeFile(join(workspace, 'ramp.bin'), RAMP)
     const result = await endpoint().readBytes(harness.scope, 'ramp.bin', { range: {} }, signal())

@@ -45,16 +45,19 @@ export class McpToolLoader {
    * @param serverName - the server's tool namespace.
    * @param descriptionMaxLength - maximum characters of each tool's catalog summary.
    * @param registrar - registers the loader tool and loaded tools for the instance's status handle.
+   * @param independent - whether the server uses HTTP independently of the selected session environment.
    */
   constructor(
     private readonly ctx: Context,
     private readonly serverName: string,
     private readonly descriptionMaxLength: number,
     private readonly registrar: McpToolRegistrar,
+    independent = false,
   ) {
     this.name = publicToolName(serverName, LOADER_RAW_NAME)
     this.tool = defineTool({
       name: this.name,
+      ...(independent ? { environment: 'independent' as const } : {}),
       description: `Add tools from MCP server ${serverName} to your tool list. The system prompt lists them under "On-demand tools from MCP server ${serverName}".`,
       guidance: { section: `mcp:${serverName}:tools`, order: 'MCP_SERVERS', text: () => this.catalog() },
       parameters: {

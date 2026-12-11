@@ -375,6 +375,9 @@ export function createRunCodeTransport(
         escalationGuidance(entry.sandboxMode()), undefined, toolName),
     },
     async execute(args, exec): Promise<RunCodeOutput> {
+      if (process.env.HALV_DESKTOP_ISOLATED === '1') {
+        throw new ToolContextUnavailableError('The managed HALV desktop requires a container-backed program runtime.')
+      }
       if (args.description.trim().length === 0) {
         throw new ToolArgsError(['invalid description: expected a non-empty string'])
       }

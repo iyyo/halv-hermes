@@ -20,6 +20,13 @@ import { runOperationReportJob } from '../src/operation-report-job.ts'
 type InvokeEvent = { sender?: unknown; senderFrame: { url: string } }
 type InvokeHandler = (event: InvokeEvent, ...args: unknown[]) => unknown
 
+const cadActivation = vi.hoisted(() => vi.fn<() => Promise<boolean>>())
+vi.mock('../src/cad-management.ts', () => ({
+  authorizeCadDesktop: cadActivation,
+  cadManagementAccess: async () => undefined,
+  cadManagementOrigin: () => undefined,
+}))
+
 const fileDrag = vi.hoisted(() => ({ dispose: vi.fn<() => Promise<void>>(), install: vi.fn() }))
 vi.mock('../src/file-drag.ts', () => ({ installDesktopFileDrag: () => { fileDrag.install(); return fileDrag.dispose } }))
 
@@ -456,6 +463,7 @@ vi.mock('../src/welcome-backend.ts', () => ({
       analyticsEnabled: async () => harness.analyticsEnabled,
       report: harness.analytics,
       readLocalePreference: async () => null,
+      readAppearance: async (): Promise<unknown> => (await harness.hosts.at(-1)!.fetch()).json(),
       read: async (): Promise<unknown> => (await harness.hosts.at(-1)!.fetch()).json() as Promise<unknown>,
       save: async () => ({ ok: true }),
       account: { watch: harness.watchAccount, state: async () => ({ status: 'signed-out', attempt: null }) },
@@ -491,6 +499,7 @@ function applicationMenuItems(): MenuItemConstructorOptions[] {
 beforeEach(() => {
   vi.resetModules()
   vi.clearAllMocks()
+  cadActivation.mockReset().mockResolvedValue(true)
   harness.dialog.showMessageBox.mockReset()
   harness.dialog.showMessageBox.mockResolvedValue({ response: 1 })
   testAuth.login.mockReset()
@@ -537,6 +546,19 @@ afterEach(async () => {
 })
 
 describe('desktop main startup', () => {
+  it('quits without starting the workspace when desktop activation is cancelled', async () => {
+    const activation = Promise.withResolvers<boolean>()
+    cadActivation.mockReturnValueOnce(activation.promise)
+    await import('../src/main.ts')
+    await vi.waitFor(() => { expect(cadActivation).toHaveBeenCalledOnce() })
+    expect(harness.windows).toHaveLength(0)
+    expect(harness.hosts).toHaveLength(0)
+    activation.resolve(false)
+    await harness.quitCompleted.promise
+    expect(harness.app.quit).toHaveBeenCalledOnce()
+    expect(harness.hosts).toHaveLength(0)
+  })
+
   it.each([true, false])('selects the package manager before Host startup (packaged=%s)', async (packaged) => {
     harness.app.isPackaged = packaged
     await readyForUpdate()
@@ -1210,9 +1232,11 @@ describe('desktop main startup', () => {
   it('accepts product IPC only from the current application top frame in the owned main window', async () => {
     await readyForUpdate()
     const sender = harness.windows[0]!.webContents
-    for (const channel of [DESKTOP_IPC.updatesStatus, DESKTOP_IPC.updatesChannelGet, DESKTOP_IPC.deviceInfo]) {
+    for (const channel of [DESKTOP_IPC.updatesStatus, DESKTOP_IPC.updatesChannelGet, DESKTOP_IPC.deviceInfo, DESKTOP_IPC.cadDrawing]) {
       const handler = harness.handlers.get(channel)!
-      expect(() => handler({ sender, senderFrame: sender.mainFrame })).not.toThrow()
+      const owned = () => handler({ sender, senderFrame: sender.mainFrame })
+      if (channel === DESKTOP_IPC.cadDrawing) await expect(owned()).rejects.toThrow('cad_management_unavailable')
+      else expect(owned).not.toThrow()
       for (const event of [
         { sender: {}, senderFrame: sender.mainFrame },
         { sender, senderFrame: { url: sender.mainFrame.url } },
@@ -1646,39 +1670,6 @@ describe('desktop main startup', () => {
     await Promise.resolve(invoke(DESKTOP_IPC.boot))
     await vi.waitFor(() => { expect(console.error).toHaveBeenCalledWith('desktop: legacy Host cookie cleanup failed', failure) })
     expect(harness.connectWelcome).toHaveBeenCalled()
-  })
-
-  it('shares login key discovery with onboarding and rejects foreign renderers', async () => {
-    await readyForUpdate()
-    const window = harness.windows[0]!
-    const handler = harness.handlers.get(DESKTOP_IPC.onboardingApiKey)!
-    const event = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
-    await vi.waitFor(async () => { expect(await handler(event)).toBe(true) })
-    harness.hosts.at(-1)!.fetch.mockResolvedValueOnce(Response.json({ hasApiKey: false }))
-    await expect(handler(event)).resolves.toBe(false)
-    await expect(handler({ ...event, sender: {} })).rejects.toThrow()
-  })
-
-  it('enlarges only an active onboarding window and keeps its size after completion', async () => {
-    await import('../src/main.ts')
-    await harness.preparing.promise
-    const window = harness.windows[0]!
-    const listener = harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.onboardingActive)![1]
-    const event = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
-    expect(window.setMinimumSize).not.toHaveBeenCalled()
-    listener({ ...event, sender: {} }, true)
-    listener(event, 'true')
-    expect(window.setMinimumSize).not.toHaveBeenCalled()
-    listener(event, true)
-    expect(window.setMinimumSize).toHaveBeenLastCalledWith(960, 600)
-    expect(window.setSize).toHaveBeenLastCalledWith(960, 700)
-    window.setSize.mockClear()
-    window.getBounds.mockReturnValue({ x: 0, y: 0, width: 1200, height: 800 })
-    listener(event, true)
-    expect(window.setSize).not.toHaveBeenCalled()
-    listener(event, false)
-    expect(window.setMinimumSize).toHaveBeenLastCalledWith(520, 600)
-    expect(window.setSize).not.toHaveBeenCalled()
   })
 
   it('registers the window-owned directory picker during startup and rejects foreign callers', async () => {
@@ -3124,6 +3115,8 @@ describe('desktop main startup', () => {
   })
 
   it('creates the Host only after the login-shell read and ends the read on quit', async () => {
+    vi.stubEnv('HALV_DESKTOP_MODEL_PATCH', 'stale-managed-models.yml')
+    vi.stubEnv('HALV_DESKTOP_MODEL_TOKEN', 'stale-model-token')
     let finishRead!: () => void
     const read = new Promise<void>((resolve) => { finishRead = resolve })
     harness.loginShell.mockImplementation(async (base) => { await read; return harness.readLoginShell(base) })
@@ -3136,6 +3129,8 @@ describe('desktop main startup', () => {
     finishRead()
     await harness.hostStarted.promise
     expect(harness.hosts[0]!.options.environment?.DSH_TEST_LOGIN_SHELL).toBe('login')
+    expect(harness.hosts[0]!.options.environment).not.toHaveProperty('HALV_DESKTOP_MODEL_PATCH')
+    expect(harness.hosts[0]!.options.environment).not.toHaveProperty('HALV_DESKTOP_MODEL_TOKEN')
     harness.hosts[0]!.ready.resolve()
     await Promise.all([boot, harness.navigated.promise])
     const { signal } = harness.loginShell.mock.calls[0]![2]

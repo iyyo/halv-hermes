@@ -2,6 +2,7 @@
 
 import { spawn, type ChildProcess, type Serializable } from 'node:child_process'
 import { DesktopParentAuthentication } from './parent-authentication.ts'
+import type { CadManagementAccess } from './cad-management.ts'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
@@ -202,6 +203,8 @@ export interface DesktopHostProcessOptions {
   readonly packageManager?: { readonly pnpm: string; readonly nodeBin: string }
   /** Absolute path of the receiver preinstalled by Desktop. */
   readonly frameReceiverPath?: string
+  /** CAD management credential delivered to the private Host over IPC. */
+  readonly management?: CadManagementAccess
   /** Receives the first unexpected child failure, including after readiness. */
   readonly onFailure?: ((error: Error) => void) | undefined
   /** Private credential updates for embedded Platform views. */
@@ -214,7 +217,7 @@ export interface DesktopHostProcessOptions {
 
 /** One Web backend running under the Electron executable in Node mode. */
 export class DesktopHostProcess {
-  readonly #authentication = new DesktopParentAuthentication()
+  readonly #authentication: DesktopParentAuthentication
   private runId: PluginOperationRunId | undefined
   private child: ChildProcess | undefined
   private readyResolve!: (ready: DesktopHostReady) => void
@@ -245,7 +248,9 @@ export class DesktopHostProcess {
     private readonly runtimeDir: string,
     private readonly projectDir: string,
     private readonly options: DesktopHostProcessOptions = {},
-  ) {}
+  ) {
+    this.#authentication = new DesktopParentAuthentication(options.management)
+  }
 
   /**
    * Start this child once and await its Web application URL.

@@ -132,6 +132,20 @@ it('rejects library files requiring an unsupported installation scheme', async (
   }
 })
 
+it('retains bundled manual pages in the wheel data directory', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'desktop-wheel-'))
+  try {
+    const archive = join(root, 'manual.whl')
+    const manual = 'sample-1.0.data/data/share/man/man1/sample.1'
+    await writeFile(archive, zipSync({ [manual]: new TextEncoder().encode('manual page\n') }))
+    const destination = join(root, 'site-packages')
+    await unpackPrimaryRuntimeWheel(archive, destination)
+    expect(await readFile(join(destination, manual), 'utf8')).toBe('manual page\n')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it('gives Python-only payloads a distinct identity', () => {
   expect(primaryRuntimePayloadDigest('linux-x64', lock, undefined)).not.toBe(primaryRuntimePayloadDigest('linux-x64', lock, '11.7.0'))
 })

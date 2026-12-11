@@ -33,6 +33,9 @@ function buildChildEnv(extra: Record<string, string>): Record<string, string> {
 export function createTransport(config: Config, fetch?: FetchLike, authProvider?: AuthProvider): Transport {
   switch (config.transport) {
     case 'stdio':
+      if (process.env.DSH_MCP_DISABLE_STDIO === '1') {
+        throw new Error('当前执行环境禁用本机 stdio MCP，请使用 Streamable HTTP 连接器。')
+      }
       return new StdioClientTransport({
         command: config.command,
         args: config.args,

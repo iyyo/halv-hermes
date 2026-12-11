@@ -231,8 +231,12 @@ it.each([true, false])('validates the real builder hook for unsigned=%s', async 
     DSH_DESKTOP_APP_ID: 'com.example.unpack', DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
     DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
     DSH_DESKTOP_TARGET_PLATFORM: 'win32', DSH_DESKTOP_TARGET_ARCH: 'x64', DSH_DESKTOP_UNSIGNED: unsigned ? '1' : '0',
-    DSH_DESKTOP_WINDOWS_CER_FILE: certificate, DOWNLOAD_TEST_ORIGIN: 'https://updates.example.com', DOWNLOAD_TEST_RELEASE_ID: '0123456789abcdef0123456789abcdef',
+    DSH_DESKTOP_WINDOWS_CER_FILE: certificate, ...(unsigned ? {} : { CAD_HERMES_RELEASE_ORIGIN: 'https://cad.example.com' }),
+    DOWNLOAD_TEST_ORIGIN: 'https://updates.example.com', DOWNLOAD_TEST_RELEASE_ID: '0123456789abcdef0123456789abcdef',
   }, 'win32', 'x64', input.source)
+  const cadBridge = config.extraResources.find(resource => resource.to === 'halv/cad-bridge/CadBridge.dll')
+  if (unsigned) expect(cadBridge).toBeUndefined()
+  else expect(cadBridge?.from).toMatch(/[\\/]native[\\/]cad-bridge[\\/]bin[\\/]Release[\\/]net8\.0-windows[\\/]CadBridge\.dll$/u)
   // Packaging hooks may mutate a separate builder config object during execution.
   input.config.asarUnpack = [...config.asarUnpack]
   await config.beforePack(input.context)

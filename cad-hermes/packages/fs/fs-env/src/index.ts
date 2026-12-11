@@ -20,7 +20,7 @@ import { z } from 'zod'
  * machine; the environment enforces it there, and an omitted policy runs the mutation unconfined.
  */
 export type EnvironmentFileOperations = Pick<FileSystem,
-  | 'resolve' | 'processPath' | 'stat' | 'lstat' | 'readText' | 'streamText' | 'readBytes' | 'listDir'
+  | 'resolve' | 'processPath' | 'stat' | 'lstat' | 'readText' | 'streamText' | 'readBytes' | 'readByteRange' | 'listDir'
   | 'writeText' | 'writeBytes' | 'editText' | 'patchText' | 'deleteFile' | 'moveFile'>
 
 const info = z.object({ version: z.string(), type: z.enum(['file', 'directory', 'symlink', 'other']), size: z.number(), mode: z.number() })
@@ -174,6 +174,27 @@ export class EnvironmentFiles {
         return (async function* () { yield await Promise.resolve(text) })()
       },
       readBytes: (target, signal, maxBytes) => reads.readBytes(target, signal, Math.min(maxBytes, 2 * capacity)),
+      async readByteRange(target, range, signal) {
+        const maxChunkBytes = 2 * capacity
+        if (maxChunkBytes <= 0) throw new FsError('Environment message limit is too small for binary file reads', 'FS_TOO_LARGE')
+        if (range.length <= maxChunkBytes) return reads.readByteRange(target, range, signal)
+        const chunks: Uint8Array[] = []
+        let received = 0
+        while (received < range.length) {
+          const length = Math.min(maxChunkBytes, range.length - received)
+          const chunk = await reads.readByteRange(target, { offset: range.offset + received, length }, signal)
+          chunks.push(chunk)
+          received += chunk.length
+          if (chunk.length < length) break
+        }
+        const data = new Uint8Array(received)
+        let offset = 0
+        for (const chunk of chunks) {
+          data.set(chunk, offset)
+          offset += chunk.length
+        }
+        return data
+      },
     }
   }
 }

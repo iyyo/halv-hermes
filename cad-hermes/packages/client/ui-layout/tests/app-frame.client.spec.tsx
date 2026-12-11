@@ -214,6 +214,13 @@ describe('AppFrame', () => {
     expect(document.title).toBe('DSH Local Build')
   })
 
+  it('uses HALV CAD for the desktop document title', () => {
+    vi.stubGlobal('__HALV_CAD_DESKTOP__', true)
+    vi.stubEnv('DSH_CLIENT_TITLE', 'Upstream Build')
+    mountFrame()
+    expect(document.title).toBe('HALV CAD')
+  })
+
   it('follows the selected durable Session title', () => {
     vi.stubEnv('DSH_CLIENT_TITLE', 'Product')
     selectedSessionTitle = 'First'

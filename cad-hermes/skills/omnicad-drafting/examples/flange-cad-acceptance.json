@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "units": "mm",
+  "title": "HALV CAD four-hole flange reference",
+  "drawing_id": "HALV-CAD-FLANGE-200",
+  "required_formats": ["dxf"],
+  "layers": {
+    "OUTLINE": { "color": 7 },
+    "HOLES": { "color": 7 },
+    "DIMENSIONS": { "color": 3 }
+  },
+  "entities": [
+    { "id": "outer", "type": "circle", "layer": "OUTLINE", "source": "CAD acceptance baseline", "center": [0, 0], "radius": 100 },
+    { "id": "bore", "type": "circle", "layer": "OUTLINE", "source": "CAD acceptance baseline", "center": [0, 0], "radius": 50 },
+    { "id": "hole-1", "type": "circle", "layer": "HOLES", "source": "CAD acceptance baseline", "center": [75, 0], "radius": 9 },
+    { "id": "hole-2", "type": "circle", "layer": "HOLES", "source": "CAD acceptance baseline", "center": [0, 75], "radius": 9 },
+    { "id": "hole-3", "type": "circle", "layer": "HOLES", "source": "CAD acceptance baseline", "center": [-75, 0], "radius": 9 },
+    { "id": "hole-4", "type": "circle", "layer": "HOLES", "source": "CAD acceptance baseline", "center": [0, -75], "radius": 9 },
+    { "id": "outer-dimension", "type": "linear_dimension", "layer": "DIMENSIONS", "source": "CAD acceptance baseline", "start": [-100, 0], "end": [100, 0], "base": [0, 117], "expected": 200, "angle": 0 },
+    { "id": "bore-dimension", "type": "linear_dimension", "layer": "DIMENSIONS", "source": "CAD acceptance baseline", "start": [0, -50], "end": [0, 50], "base": [25, 0], "expected": 100, "angle": 90 },
+    { "id": "hole-dimension", "type": "linear_dimension", "layer": "DIMENSIONS", "source": "CAD acceptance baseline", "start": [66, 0], "end": [84, 0], "base": [75, 25], "expected": 18, "angle": 0 },
+    { "id": "pitch-dimension", "type": "linear_dimension", "layer": "DIMENSIONS", "source": "CAD acceptance baseline", "start": [-75, 0], "end": [75, 0], "base": [0, -117], "expected": 150, "angle": 0 }
+  ],
+  "requirements": [
+    { "id": "CAD-FLANGE-OUTLINE", "statement": "Two concentric outlines with diameters 200 and 100 mm", "source": "CAD-DEVELOPMENT-REQUIREMENTS.md 1.1", "scope": "required", "entities": ["outer", "bore", "outer-dimension", "bore-dimension"] },
+    { "id": "CAD-FLANGE-HOLES", "statement": "Four 18 mm holes on a 150 mm pitch circle, spaced by 90 degrees", "source": "CAD-DEVELOPMENT-REQUIREMENTS.md 1.1", "scope": "required", "entities": ["hole-1", "hole-2", "hole-3", "hole-4", "hole-dimension", "pitch-dimension"] }
+  ]
+}

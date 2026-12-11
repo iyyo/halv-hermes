@@ -8,11 +8,8 @@ import { parseArgs } from 'node:util'
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../src/host-protocol.ts'
 import type { DesktopRelease } from '../src/release.ts'
 import { developmentRuntimeDirectory, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
-import { prepareDevelopmentProject } from './development-project.ts'
 import { prepareDevelopmentApp } from './development-app.ts'
-import { prepareDevelopmentState } from './development-state.ts'
 import { buildNativePackage, nativeBuildEnvironment, nativePackageBuildAt, type NativePackageBuild } from './native-package-builds.mjs'
-import { preparePrimaryRuntime } from './prepare-primary-runtime.ts'
 
 const APP_ROOT = resolve(import.meta.dirname, '..')
 const REPOSITORY_ROOT = resolve(APP_ROOT, '..', '..')
@@ -74,9 +71,15 @@ async function launchElectron(): Promise<void> {
   const mainPort = debugPort('DSH_DESKTOP_MAIN_INSPECT_PORT', 9229)
   const rendererPort = debugPort('DSH_DESKTOP_RENDERER_DEBUG_PORT', 9222)
   const hostPort = debugPort('DSH_DESKTOP_HOST_INSPECT_PORT', 9230)
-  const { home, userData } = prepareDevelopmentState(APP_ROOT)
+  const { prepareDevelopmentState } = await import('./development-state.ts')
+  const { home, userData } = prepareDevelopmentState(APP_ROOT, {
+    ...process.env,
+    DSH_HOME: process.env.DSH_HOME?.trim() || join(APP_ROOT, '.desktop-dev', 'halv-cad-home'),
+  })
   const environment: NodeJS.ProcessEnv = {
     ...process.env,
+    HALV_DESKTOP_SKILL_PATCH: join(REPOSITORY_ROOT, 'cad-hermes.patch.yml'),
+    HALV_DESKTOP_SKILL_DIR: join(REPOSITORY_ROOT, 'skills'),
     DSH_HOME: home,
     DSH_DESKTOP_PRIMARY_RUNTIME_DIR: process.env.DSH_DESKTOP_PRIMARY_RUNTIME_DIR ?? developmentRuntimeDirectory(),
     DSH_DESKTOP_HOST_INSPECT_PORT: String(hostPort),
@@ -132,6 +135,7 @@ async function main(): Promise<void> {
       { encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }).trim(),
     pnpmVersion,
   }
+  const { prepareDevelopmentProject } = await import('./development-project.ts')
   prepareDevelopmentProject({
     projectDir: join(DEVELOPMENT_ROOT, 'project'),
     cliDir: join(REPOSITORY_ROOT, 'apps', 'cli'),
@@ -140,6 +144,7 @@ async function main(): Promise<void> {
     release,
     target: resolveDesktopBuildTarget(),
   })
+  const { preparePrimaryRuntime } = await import('./prepare-primary-runtime.ts')
   await preparePrimaryRuntime()
   await launchElectron()
 }

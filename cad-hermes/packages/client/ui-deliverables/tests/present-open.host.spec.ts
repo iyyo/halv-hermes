@@ -76,6 +76,16 @@ async function fixture() {
 }
 
 describe('Presented workspace file native open route', () => {
+  it('refuses native actions for isolated files even when a host file has the same path', async () => {
+    const { ctx, cwd, open, opener, applications } = await fixture()
+    vi.spyOn(ctx.workspaceFiles, 'scopeOf').mockResolvedValue({
+      sessionId: brandString<SessionId>('owner'), workspaceRoot: cwd, environment: { id: 'isolated', cwd },
+    })
+    expect((await open()).status).toBe(422)
+    expect(opener).not.toHaveBeenCalled()
+    expect(applications).not.toHaveBeenCalled()
+  })
+
   it('opens the source itself with current bytes and leaves it intact at disposal', async () => {
     const { browserPeer, cwd, open, file, fiber, opener, handler, ctx } = await fixture()
     const source = await realpath(join(cwd, file.path))

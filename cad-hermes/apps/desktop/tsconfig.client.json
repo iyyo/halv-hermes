@@ -6,6 +6,9 @@
   },
   "include": [
     "src/client",
+    "src/cad-drawing-events.ts",
+    "src/cad-flange.ts",
+    "src/cad-native-status.ts",
     "src/welcome-api.ts",
     "src/locale.ts"
   ],

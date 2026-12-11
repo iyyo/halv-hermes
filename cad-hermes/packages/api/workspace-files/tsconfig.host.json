@@ -14,6 +14,7 @@
     "src/search.ts"
   ],
   "references": [
+    { "path": "../../fs/fs-env" },
     { "path": "../../util/native-command" },
     {
       "path": "../../../vendor/cordis"

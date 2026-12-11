@@ -85,6 +85,15 @@ describe('desktop welcome Web operations', () => {
     expect(host.send.mock.calls[0]![0]).toContain('/api/settings/describe')
   })
 
+  it('loads HALV CAD startup appearance without account or model requests', async () => {
+    const host = transport('zh')
+    host.namespaces.push({ ns: 'ui-theme', value: { preference: 'dark' } })
+    const backend = connectDesktopWelcome(url, cookie, host.send)
+    expect(await backend.readAppearance()).toEqual({ localePreference: 'zh', themePreference: 'dark' })
+    expect(host.send).toHaveBeenCalledOnce()
+    expect(host.send.mock.calls[0]![0]).toContain('/api/settings/describe')
+  })
+
   it('allows profiles without the official provider and retains custom key detection', async () => {
     const host = transport()
     host.namespaces.splice(0, 1)

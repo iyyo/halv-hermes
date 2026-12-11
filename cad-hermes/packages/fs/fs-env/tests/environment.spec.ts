@@ -235,6 +235,14 @@ describe.each([
       await expect(files.readBytes(await at('missing'), undefined, 4)).rejects.toEqual(rejectsWith('FS_NOT_FOUND'))
     })
 
+    it('reads a binary window across the transport message limit', async () => {
+      const content = Uint8Array.from({ length: maxMessageBytes + 12 }, (_, index) => index % 251)
+      await writeFile(file('archive.bin'), content)
+      const target = await at('archive.bin')
+      await expect(files.readByteRange(target, { offset: 7, length: maxMessageBytes + 32 }))
+        .resolves.toEqual(content.subarray(7))
+    })
+
     it.skipIf(cannotDenyByMode)('maps a stat permission failure', async () => {
       await writeFile(file('a'), '')
       const target = await at('a')

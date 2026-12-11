@@ -37,6 +37,16 @@ const runnerIn = (dir: string): FileOperationRunner => async <R extends FileOper
 
 
 describe('fileOperation', () => {
+  it('reads a binary window without applying the whole-file size limit', async (context) => {
+    const dir = await testDirectory(context)
+    const file = path.join(dir, 'archive.bin')
+    await writeFile(file, Uint8Array.of(1, 2, 3, 4, 5))
+    const request = { op: 'bytes', path: file, display: 'archive.bin', maxBytes: 3 } as const
+    await expect(fileOperation({ ...request, offset: 1 }, machine(dir))).resolves.toEqual(Uint8Array.of(2, 3, 4))
+    await expect(fileOperation({ ...request, offset: 4 }, machine(dir))).resolves.toEqual(Uint8Array.of(5))
+    await expect(fileOperation({ ...request, offset: 5 }, machine(dir))).resolves.toEqual(new Uint8Array())
+  })
+
   it('reports a permission denial of the machine as FS_PERMISSION_DENIED', async (context) => {
     const dir = await testDirectory(context)
     const file = path.join(dir, 'locked.txt')

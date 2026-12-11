@@ -13,12 +13,12 @@ $expected = Get-Content (Join-Path $PSScriptRoot 'expected/windows-uninstall.jso
 $roaming = [Environment]::GetFolderPath('ApplicationData')
 $local = [Environment]::GetFolderPath('LocalApplicationData')
 $installPath = Join-Path $OutputDirectory 'Uninstall App'
-$homePath = Join-Path $OutputDirectory 'Harness Home'
 $externalPath = Join-Path $OutputDirectory 'External Project'
 $productDataPath = Join-Path $roaming $ProductName
 # Electron nests user data under the package scope; electron-builder strips the separator from the updater cache name.
 $scopePath = Join-Path $roaming $PackageName.Split('/')[0]
 $userDataPath = Join-Path $roaming ($PackageName -replace '/', '\')
+$homePath = Join-Path $local ($ProductName + ' Home')
 $cachePath = Join-Path $local (($PackageName -replace '[/\\?<>:*|"]', '').ToLowerInvariant() + '-updater')
 $uninstaller = Join-Path $OutputDirectory 'uninstall-copy.exe'
 $environmentKey = "Software\DSHUninstallTests\$RegistryKey\CommandEnvironment"
@@ -58,6 +58,14 @@ try {
         $setup.Dispose(); $setup = $null
         $entry = Get-ItemProperty ('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\' + $RegistryKey)
         if ($entry.InstallLocation.TrimEnd('\') -ne $installPath) { throw 'Uninstall entry lacks InstallLocation' }
+        if ($mode -eq 'missing-location-short') {
+            $uninstallFile = Join-Path $installPath ('Uninstall ' + $ProductName + '.exe')
+            $shortFile = (New-Object -ComObject Scripting.FileSystemObject).GetFile($uninstallFile).ShortPath
+            if ($shortFile -ceq $uninstallFile) {
+                Write-Warning 'Skipping the short-name case because the fixture volume did not assign an alternate name.'
+                continue
+            }
+        }
         $deepAsset = Join-Path $installPath (('nested-' * 20) + '\' + ('asset-' * 15) + '.txt')
         if ($deepAsset.Length -le 260) { throw 'Uninstall fixture must exceed MAX_PATH' }
         [IO.Directory]::CreateDirectory('\\?\' + [IO.Path]::GetDirectoryName($deepAsset)) | Out-Null
@@ -83,9 +91,6 @@ try {
             Set-ItemProperty $arpKey UninstallString $alternateCommand
         }
         if ($mode -eq 'missing-location-short') {
-            $uninstallFile = Join-Path $installPath ('Uninstall ' + $ProductName + '.exe')
-            $shortFile = (New-Object -ComObject Scripting.FileSystemObject).GetFile($uninstallFile).ShortPath
-            if ($shortFile -ceq $uninstallFile) { throw 'Short-name fixture has no alternate name' }
             Set-ItemProperty $arpKey UninstallString ('"' + $shortFile + '" /currentuser')
         }
         $desktopLink = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) ($ProductName + '.lnk')
@@ -367,7 +372,7 @@ try {
     }
     [Environment]::SetEnvironmentVariable('DSH_HOME', $originalHome, 'Process')
     # Only unique test identities below known application-data parents are removed.
-    foreach ($pair in @(@($productDataPath, $roaming), @($scopePath, $roaming), @($cachePath, $local))) {
+    foreach ($pair in @(@($productDataPath, $roaming), @($scopePath, $roaming), @($cachePath, $local), @($homePath, $local))) {
         $target = [IO.Path]::GetFullPath($pair[0])
         if ([IO.Path]::GetDirectoryName($target) -ne $pair[1] -or -not ([IO.Path]::GetFileName($target).StartsWith('Harness Installer Test ') -or [IO.Path]::GetFileName($target).StartsWith('@harness-installer-test'))) { throw 'Unexpected fixture cleanup path' }
         if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }

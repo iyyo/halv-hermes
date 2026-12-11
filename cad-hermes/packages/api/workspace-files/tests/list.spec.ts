@@ -1,7 +1,10 @@
 /** The `list` endpoint: file-kind gates, the workspace check for directories, and the entry cap. */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
+import WorkspaceFiles from '../src/index.ts'
 import { failureOf, openWorkspace, signal, type Harness } from './harness.ts'
 
 let harness: Harness
@@ -25,6 +28,50 @@ const directoryLink = (target: string, link: string): Promise<void> =>
   symlink(target, link, process.platform === 'win32' ? 'junction' : 'dir')
 
 describe('workspaceFiles.list — the happy path', () => {
+  it('lists and reads files in the selected environment and rejects an external directory symlink', async ({ onTestFinished }) => {
+    const info = { version: 'v1', type: 'directory', size: 0, mode: 0 }
+    const fileInfo = { ...info, type: 'file', size: 5 }
+    const run = vi.fn(async (_handle: string, request: { op: string; path?: string }) => {
+      switch (request.op) {
+        case 'resolve': return request.path === 'escape'
+          ? { display: '/workspace/escape', real: '/outside' }
+          : request.path === 'remote.txt'
+            ? { display: '/workspace/remote.txt', real: '/workspace/remote.txt' }
+            : { display: '/workspace', real: '/workspace' }
+        case 'lstat':
+          if (request.path === 'escape') return { ...info, type: 'symlink' }
+          return request.path === 'remote.txt' ? fileInfo : info
+        case 'stat': return fileInfo
+        case 'bytes': return Uint8Array.of(10, 20, 30, 40, 50)
+        case 'list': return [{ name: 'remote.txt', display: '/workspace/remote.txt', real: '/workspace/remote.txt',
+          info: fileInfo }]
+        default: throw new Error(`Unexpected file operation ${request.op}`)
+      }
+    })
+    harness.ctx.provide('environments', { limits: { maxMessageBytes: 65536 }, define: () => run, handle: (id: string) => id } as never)
+    const sessions = await harness.ctx.plugin(SessionStore)
+    const registry = await harness.ctx.plugin(TypertRegistry)
+    const service = await harness.ctx.plugin(WorkspaceFiles, {
+      maxBytes: 1024, maxFileBytes: 1024, maxLines: 100, maxEntries: 100,
+      search: { maxResults: 100, maxEntries: 1000, graceMs: 3000, timeoutMs: 30000, stderrMaxBytes: 65536 },
+    })
+    onTestFinished(async () => {
+      await service.dispose()
+      await registry.dispose()
+      await sessions.dispose()
+    })
+    const scope = { ...harness.scope, environment: { id: 'isolated', cwd: '/workspace' } }
+    const files = harness.ctx.workspaceFiles
+    expect(await files.list(scope, '.', signal())).toEqual({
+      path: '', entries: [{ name: 'remote.txt', type: 'file', size: 5 }], truncated: false, isolated: true,
+    })
+    await writeFile(join(workspace, 'remote.txt'), 'host file')
+    const file = await files.readBytes(scope, 'remote.txt', {}, signal())
+    expect([...file.data]).toEqual([10, 20, 30, 40, 50])
+    expect((await failureOf(files.list(scope, 'escape', signal()))).code).toBe('workspace-file/outside-workspace')
+    expect(run.mock.calls.filter(([, request]) => request.op === 'list')).toHaveLength(1)
+  })
+
   it('lists the root as the empty workspace path, with types and file sizes', async () => {
     await mkdir(join(workspace, 'src'))
     await writeFile(join(workspace, 'notes.txt'), 'hello', 'utf8')

@@ -176,7 +176,7 @@ onBeforeUnmount(() => {
 .lock-container {
   position: fixed;
   inset: 0;
-  background: linear-gradient(135deg, #0f0c29, #302b63, #24243e);
+  background: #103a34;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -318,7 +318,7 @@ onBeforeUnmount(() => {
   width: 42px;
   height: 42px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #667eea, #764ba2);
+  background: var(--el-color-primary);
   border: none;
   color: #fff;
   font-size: 18px;

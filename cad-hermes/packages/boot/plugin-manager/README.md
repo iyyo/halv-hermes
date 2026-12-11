@@ -149,6 +149,8 @@ The `@deepseek-ai/dsh-plugin-manager/diagnostic` entry supplies Desktop Host and
 <a id="model-experience"></a>
 ## Model Experience
 
+The managed HALV desktop omits the Agent's `plugin_manager` tool. Users manage connectors from the Plugins page.
+
 ### Management tool
 
 #### What the model sees

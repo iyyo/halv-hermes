@@ -9,6 +9,15 @@ interface DesktopBootGlobal {
   }
 }
 const desktop = (globalThis as DesktopBootGlobal).dshDesktopBoot
+function loadDesktopScript(src: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script')
+    script.src = src
+    script.onload = () => { resolve() }
+    script.onerror = () => { reject(new Error(`desktop web: failed to load ${src}`)) }
+    document.head.append(script)
+  })
+}
 const reportFailure = (reason: unknown): void => {
   if (desktop === undefined) throw reason
   void desktop.failed(reason instanceof Error ? reason.message : String(reason)).catch(console.error)
@@ -24,14 +33,9 @@ try {
     void desktop.ready().then(async ({ injections, streamBaseUrl }) => {
       const transport = globalThis as { __DSH_TRANSPORT__?: { ownsHost: boolean; streamBaseUrl: string } }
       transport.__DSH_TRANSPORT__ = { ownsHost: true, streamBaseUrl }
-      await applyIndexInjections(injections, src => new Promise<void>((resolve, reject) => {
-        const script = document.createElement('script')
-        script.src = src
-        script.onload = () => { resolve() }
-        script.onerror = () => { reject(new Error(`desktop web: failed to load ${src}`)) }
-        document.head.append(script)
-      }))
+      await applyIndexInjections(injections, loadDesktopScript)
       gate.resolve()
+      if ('dshDesktop' in globalThis) void loadDesktopScript('/cad-drawing-panel.js').catch(console.error)
     }).catch((error: unknown) => { gate.reject(error) })
   }
   void entry.run(desktop === undefined ? undefined : reportFailure)

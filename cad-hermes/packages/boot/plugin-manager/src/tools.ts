@@ -84,6 +84,7 @@ export const inject = ['tools', 'pluginManager', 'sandboxPolicy']
  * @param ctx Agent-scoped tool registration context.
  */
 export function apply(ctx: Context): void {
+  if (process.env.HALV_DESKTOP_ISOLATED === '1') return
   ctx.tools.register(defineTool({
     name: 'plugin_manager',
     description: 'List plugins or bundles in the current profile, enable or disable them, install a bundle, or remove an installed bundle. Every action requires danger-full-access permission or approval for this call. Approval does not change the session permission mode. Changes affect every session in this profile. List first to obtain exact identifiers. Package installation can execute allowed build scripts. The application field of a change result is authoritative: applied means the change is in effect and needs no restart; any other value carries nextStep, which says what to do or tell the user. Unmet DSH version requirements (engines.dsh, else DSH peer dependencies) block installation and activation. Version exemptions risk crashes and data loss: warn the user and obtain explicit permission for the exact plugin and runtime versions before granting one.',

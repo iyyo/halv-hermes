@@ -45,6 +45,7 @@ function fixture(overrides: Partial<Config> = {}) {
   const effects = vi.spyOn(ctx.fiber, 'effect')
   const sandboxPolicy = { defaultMode: 'danger-full-access', workspaceRoot: '/workspace', resolve: vi.fn((): SandboxExecutionPolicy => ({ mode: 'danger-full-access', workspaceRoot: '/workspace' })) }
   const workingDirectory = {
+    environment: vi.fn<() => { id: string; cwd: string } | undefined>(),
     get: vi.fn<(session: Agent['session']) => string>(session => session.header.cwd ?? '/workspace'),
     ensure: vi.fn<(agent: Agent, signal?: AbortSignal) => Promise<string>>(async agent => agent.session.header.cwd ?? '/workspace'),
   }
@@ -70,6 +71,33 @@ function fixture(overrides: Partial<Config> = {}) {
 }
 
 describe('TerminalController', () => {
+  it('rejects new terminals for a selected environment without starting a host shell', async () => {
+    const { controller, agent, subprocess, workingDirectory } = fixture()
+    workingDirectory.environment.mockReturnValue({ id: 'isolated', cwd: '/remote' })
+    expect(() => controller.shells(agent, signal())).toThrow(expect.objectContaining({ code: 'terminal/environment-unsupported' }))
+    await expect(controller.create(agent, request, signal())).rejects.toMatchObject({ code: 'terminal/environment-unsupported' })
+    expect(subprocess.terminalEnvironment).not.toHaveBeenCalled()
+    expect(subprocess.spawnTerminal).not.toHaveBeenCalled()
+  })
+
+  it('opens a managed user terminal without querying or starting the host shell', async () => {
+    const { controller, agent, subprocess, workingDirectory } = fixture()
+    const { checked } = fakeHandle()
+    const shell = { path: '/bin/bash', args: ['-i'], name: 'Bash' }
+    const open = vi.fn(async () => checked)
+    workingDirectory.environment.mockReturnValue({ id: 'isolated', cwd: '/workspace' })
+    const dispose = controller.registerManagedTerminal(agent.id, { cwd: '/workspace', shell, open })
+    expect(controller.environment(agent, signal())).toMatchObject({ cwd: '/workspace' })
+    await expect(controller.shells(agent, signal())).resolves.toEqual([shell])
+    await expect(controller.create(agent, request, signal())).resolves.toMatchObject({ cwd: '/workspace', shell })
+    expect(open).toHaveBeenCalledWith(request.cols, request.rows, expect.any(AbortSignal))
+    expect(subprocess.terminalEnvironment).not.toHaveBeenCalled()
+    expect(subprocess.spawnTerminal).not.toHaveBeenCalled()
+    await controller.close(agent, id)
+    dispose()
+    expect(() => controller.shells(agent, signal())).toThrow(expect.objectContaining({ code: 'terminal/environment-unsupported' }))
+  })
+
   it('resolves execution services from an Agent plugin context without consumer injections', async () => {
     const { ctx, controller } = fixture()
     let agent: Agent | undefined
@@ -1020,7 +1048,7 @@ it.skipIf(process.platform === 'win32')('runs a command typed by the agent in a 
   const ctx = new Context()
   await ctx.plugin(LocalSubprocessRuntime)
   ctx.provide('sandboxPolicy', { defaultMode: 'danger-full-access', workspaceRoot: cwd } as never)
-  ctx.provide('workingDirectory', { get: () => cwd, ensure: async () => cwd } as never)
+  ctx.provide('workingDirectory', { get: () => cwd, ensure: async () => cwd, environment: () => undefined } as never)
   const controller = new TerminalController(ctx, { ...config, shell: { path: '/bin/sh', name: 'sh', args: ['-i'] } })
   try {
     const terminal = await controller.openForAgent(owner(ctx, 'real-session', cwd), {

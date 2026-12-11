@@ -1,9 +1,9 @@
 <template>
-  <div class="container">
+  <div class="form-builder">
     <div class="left-board">
       <div class="logo-wrapper">
         <div class="logo">
-          <img :src="logo" alt="logo"> Form Generator
+          <img :src="logo" alt=""> 表单构建
         </div>
       </div>
       <el-scrollbar class="left-scrollbar">
@@ -314,11 +314,14 @@ onUnmounted(() => {
 </script>
 
 <style lang='scss'>
-$lighterBlue: #409EFF;
+$lighterBlue: var(--el-color-primary);
 
-.container {
+.form-builder {
   position: relative;
   width: 100%;
+  --form-builder-outline: var(--el-border-color);
+  --form-builder-muted: var(--el-text-color-secondary);
+  --form-builder-danger: var(--el-color-danger);
   background-color: var(--el-bg-color-overlay);
   height: calc(100vh - 50px - 40px);
   overflow: hidden;
@@ -341,7 +344,7 @@ $lighterBlue: #409EFF;
         left: 12px;
         top: 6px;
         line-height: 30px;
-        color: #00afff;
+        color: var(--el-text-color-primary);
         font-weight: 600;
         font-size: 17px;
         white-space: nowrap;
@@ -411,11 +414,11 @@ $lighterBlue: #409EFF;
                 }
 
                 &:hover {
-                  border: 1px dashed #787be8;
-                  color: #787be8;
+                  border: 1px dashed var(--el-color-primary);
+                  color: var(--el-color-primary);
 
                   .svg-icon {
-                    color: #787be8;
+                    color: var(--el-color-primary);
                   }
                 }
               }
@@ -448,7 +451,7 @@ $lighterBlue: #409EFF;
       justify-content: flex-end;
 
       u .delete-btn {
-        color: #F56C6C;
+        color: var(--form-builder-danger);
       }
     }
 
@@ -535,7 +538,7 @@ $lighterBlue: #409EFF;
             cursor: move;
 
             &.unfocus-bordered:not(.activeFromItem)>div:first-child {
-              border: 1px dashed #ccc;
+              border: 1px dashed var(--form-builder-outline);
             }
 
             .el-form-item {
@@ -547,7 +550,7 @@ $lighterBlue: #409EFF;
             position: relative;
             cursor: move;
             box-sizing: border-box;
-            border: 1px dashed #ccc;
+            border: 1px dashed var(--form-builder-outline);
             border-radius: 3px;
             padding: 0 2px;
             margin-bottom: 15px;
@@ -580,7 +583,7 @@ $lighterBlue: #409EFF;
               top: 0;
               left: 0;
               font-size: 12px;
-              color: #bbb;
+              color: var(--form-builder-muted);
               display: inline-block;
               padding: 0 6px;
             }
@@ -620,7 +623,7 @@ $lighterBlue: #409EFF;
               right: 56px;
               border-color: $lighterBlue;
               color: $lighterBlue;
-              background: #fff;
+              background: var(--el-bg-color);
 
               &:hover {
                 background: $lighterBlue;
@@ -630,12 +633,12 @@ $lighterBlue: #409EFF;
 
             &>.drawing-item-delete {
               right: 24px;
-              border-color: #F56C6C;
-              color: #F56C6C;
-              background: #fff;
+              border-color: var(--form-builder-danger);
+              color: var(--form-builder-danger);
+              background: var(--el-bg-color);
 
               &:hover {
-                background: #F56C6C;
+                background: var(--form-builder-danger);
                 color: #fff;
               }
             }
@@ -648,13 +651,51 @@ $lighterBlue: #409EFF;
             right: 0;
             text-align: center;
             font-size: 18px;
-            color: #ccb1ea;
+            color: var(--form-builder-muted);
             letter-spacing: 4px;
           }
 
         }
       }
     }
+  }
+}
+</style>
+
+<style scoped>
+@media (max-width: 1250px) {
+  .form-builder {
+    height: auto;
+  }
+
+  .form-builder .left-board,
+  .form-builder .center-board,
+  .form-builder :deep(.right-board) {
+    position: relative;
+    width: 100%;
+    height: auto;
+    margin: 0;
+  }
+
+  .form-builder .left-board .left-scrollbar {
+    height: 180px;
+  }
+
+  .form-builder .center-board .action-bar {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 4px;
+    height: auto;
+    min-height: 42px;
+    padding: 4px 8px;
+  }
+
+  .action-bar :deep(.el-button + .el-button) {
+    margin-inline-start: 0;
+  }
+
+  .form-builder .center-board .center-scrollbar {
+    height: clamp(240px, 50dvh, 480px);
   }
 }
 </style>

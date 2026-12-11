@@ -1,4 +1,5 @@
 import { readInstallerLocales } from '../scripts/installer-locales.mjs'
+import { resolveDesktopProductName } from '../scripts/desktop-release-environment.mjs'
 import { tmpdir } from 'node:os'
 import { readFileSync } from 'node:fs'
 import { Arch, Platform } from 'electron-builder'
@@ -18,12 +19,26 @@ vi.mock('node:fs/promises', async importOriginal => ({
 }))
 
 describe('installer preparation preserves application dependencies', () => {
-  it.each(['win32', 'darwin'] as const)('rejects a missing production policy before signing on %s', async (platform) => {
+  it.each([
+    [{ CAD_HERMES_LOCAL_INSTALLER: '1' }, 'HALV CAD 本地测试'],
+    [{ CAD_HERMES_RELEASE_ORIGIN: 'https://cad.example.com' }, 'HALV CAD'],
+    [{}, 'DeepSeek Harness'],
+  ])('resolves the packaged application name for %j', (environment, name) => {
+    expect(resolveDesktopProductName(environment)).toBe(name)
+  })
+
+  it('requires a HALV management origin for signed Windows installers', async () => {
+    const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
+    expect(() => createElectronBuilderConfig({ DSH_DESKTOP_APP_ID: 'com.example.installer' }, 'win32', 'x64'))
+      .toThrow('CAD_HERMES_RELEASE_ORIGIN is required for signed Windows releases')
+  })
+
+  it('rejects a missing production update policy before macOS signing', async () => {
     const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
     expect(() => createElectronBuilderConfig({ DSH_DESKTOP_APP_ID: 'com.example.installer',
       DSH_DESKTOP_AUTO_UPDATE_ENV: 'production',
       DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://test.example.com',
-    }, platform, 'x64')).toThrow('DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN')
+    }, 'darwin', 'x64')).toThrow('DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN')
   })
   it.each(['win32', 'darwin'] as const)('preserves installer metadata and dependency ownership on %s', async (platform) => {
     execute.mockClear()

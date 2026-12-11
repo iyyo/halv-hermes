@@ -171,6 +171,7 @@ function harness(placement: Placement, controller: AbortController, book: Worksp
     useContextMenu: contextMenuHook(openMenu),
     renderFactorySlot: (name: string, input: object) => name === 'sidebar.files.tree' ? <TreeFixture {...input as FileTreeInput} t={t} /> : null,
     sessionId: SESSION,
+    useProjection: () => undefined,
     useSessions: <S,>(sel: (s: SessionListState) => S) => sel(sessionsAt(placement.cwd)),
     useStore: hookOf(instance),
     actions: instance.actions,
@@ -247,7 +248,6 @@ function unusedFrameworkProp(): never {
 const unusedFactoryProps = {
   useFactorySlot: unusedFrameworkProp,
   useSession: unusedFrameworkProp,
-  useProjection: unusedFrameworkProp,
   useAccess: unusedFrameworkProp,
   useSessionStatus: unusedFrameworkProp,
   useSessionRetainInfo: unusedFrameworkProp,

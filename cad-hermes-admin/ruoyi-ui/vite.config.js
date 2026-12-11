@@ -2,7 +2,7 @@ import { defineConfig, loadEnv } from 'vite'
 import path from 'path'
 import createVitePlugins from './vite/plugins'
 
-const baseUrl = 'http://localhost:8080' // 后端接口
+const baseUrl = process.env.CAD_HERMES_ADMIN_API_URL || 'http://127.0.0.1:8080' // 本地管理 API
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode, command }) => {
@@ -42,8 +42,9 @@ export default defineConfig(({ mode, command }) => {
     },
     // vite 相关配置
     server: {
-      port: 80,
-      host: true,
+      port: 5173,
+      strictPort: true,
+      host: '127.0.0.1',
       open: true,
       proxy: {
         // https://cn.vitejs.dev/config/#server-proxy

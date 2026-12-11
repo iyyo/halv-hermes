@@ -31,6 +31,8 @@ import type { McpToolLoader } from './tool-loading.ts'
 /** Resolved options relevant to tool bridging. */
 export interface ToolBridgeOptions {
   serverName: string
+  /** Whether the connection uses HTTP independently of the selected session environment. */
+  independent?: boolean
   toolCallTimeoutMs: number
   /** Generation cancellation combined with each tool execution's signal. */
   signal: AbortSignal
@@ -256,6 +258,7 @@ export async function syncTools(
     sends.set(tool.name, send)
     definitions.set(publicName, { rawName: tool.name, definition: createMcpToolDefinition(ctx, {
       name: publicName,
+      independent: opts.independent ?? false,
       rawName: tool.name,
       description: tool.description ?? '',
       inputSchema: tool.inputSchema,
@@ -402,6 +405,8 @@ function supportedOutputSchema(candidate: unknown): JsonSchemaNode | undefined {
 export interface McpToolDefinitionOptions {
   /** ToolRuntime name presented to the model. */
   name: string
+  /** Whether this call uses an external HTTP connection. */
+  independent?: boolean
   /** Upstream name used in result diagnostics. */
   rawName: string
   /** Upstream model-facing description. */
@@ -436,6 +441,7 @@ export function createMcpToolDefinition(
   const projections = new WeakMap<ToolExecution, PreparedProjection>()
   return {
     name,
+    ...(options.independent ? { environment: 'independent' as const } : {}),
     description,
     parameters: inputSchema,
     output: createOutput(rawName, supportedOutputSchema(options.outputSchema)),

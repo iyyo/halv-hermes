@@ -5,6 +5,7 @@ import { DESKTOP_HOST_PROTOCOL_VERSION } from '../src/host-protocol.ts'
 import { parseDesktopRelease } from '../src/release.ts'
 import type { DesktopUpdateState } from '../src/ipc.ts'
 import { DesktopUpdatePreparationError } from '../src/update-error.ts'
+import { NoManagedDesktopRelease } from '../src/updates/electron-updater/provider.ts'
 import { zh } from '../src/locale.ts'
 
 vi.mock('electron', () => ({ app: { isPackaged: false } }))
@@ -73,6 +74,14 @@ function fixture(channel: 'nightly' | 'stable' | 'develop' = 'nightly', version 
 }
 
 describe('desktop update coordinator', () => {
+  it('clears an available update when the managed feed has no release', async () => {
+    const f = fixture()
+    expect(await f.coordinator.check()).toMatchObject({ phase: 'available' })
+    f.checkForUpdates.mockRejectedValueOnce(new NoManagedDesktopRelease())
+    expect(await f.coordinator.check(true)).toEqual({ phase: 'idle' })
+    await expect(f.coordinator.download('1.1.0-rc.2')).rejects.toThrow(/no checked update/u)
+  })
+
   it.each(['stop-failed', 'fullscreen-timeout'] as const)('keeps safe %s diagnostics separate and clears them on an explicit retry', async (kind) => {
     const f = fixture()
     await f.coordinator.check()

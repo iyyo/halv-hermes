@@ -16,6 +16,11 @@ const CAPS = {
   search: { maxResults: 100, maxEntries: 1000, graceMs: 3000, timeoutMs: 30000, stderrMaxBytes: 65536 },
 }
 
+const openEmptyLog = async () => ({
+  read: async () => ({ events: [] }),
+  [Symbol.asyncDispose]: async () => {},
+})
+
 function header(id: SessionId, cwd?: string): SessionHeader {
   return {
     version: SESSION_FORMAT_VERSION,
@@ -31,6 +36,7 @@ describe('Workspace Files Session scope lookup', () => {
   it('prefers the recorded workspace root of a live or stored Session over its header directory', async () => {
     const liveId = brandString<SessionId>('live-relocated')
     const coldId = brandString<SessionId>('cold-relocated')
+    const isolatedId = brandString<SessionId>('cold-isolated')
     const plainId = brandString<SessionId>('cold-plain')
     const liveRoot = resolve('live-workspace')
     const liveWorktree = resolve('live-workspace', '.agents', 'worktrees', 'topic')
@@ -38,6 +44,7 @@ describe('Workspace Files Session scope lookup', () => {
     const coldWorktree = resolve('elsewhere', 'cold-topic')
     const stat = vi.fn(async (id: SessionId) => {
       if (id === coldId) return { header: header(coldId, coldRoot) }
+      if (id === isolatedId) return { header: header(isolatedId, coldRoot) }
       if (id === plainId) return { header: header(plainId, coldRoot) }
       return undefined
     })
@@ -48,7 +55,14 @@ describe('Workspace Files Session scope lookup', () => {
     // A live Session's root is the one the sandbox policy bounds it by.
     const resolvePolicy = vi.fn(() => ({ mode: 'workspace-write', workspaceRoot: liveWorktree }))
     ctx.provide('sandboxPolicy', { workspaceRoot: resolve('fallback-workspace'), resolve: resolvePolicy } as never)
-    ctx.provide('sessionPersistence', { stat } as never)
+    const environment = { id: 'isolated', cwd: '/workspace' }
+    const open = async (id: SessionId) => ({
+      ...await openEmptyLog(),
+      read: async () => ({ events: id === isolatedId
+        ? [{ type: 'workspace-root/change', data: { cwd: coldWorktree, environment } }]
+        : [] }),
+    })
+    ctx.provide('sessionPersistence', { stat, open } as never)
     ctx.provide('sessionProjectionCache', { cachedSnapshot } as never)
     const sessions = await ctx.plugin(SessionStore)
     await ctx.plugin(MemorySessionDataService)
@@ -59,6 +73,7 @@ describe('Workspace Files Session scope lookup', () => {
       await expect(ctx.workspaceFiles.scopeOf(liveId)).resolves.toEqual({ sessionId: liveId, workspaceRoot: liveWorktree })
       expect(resolvePolicy).toHaveBeenCalledWith({ session: live })
       await expect(ctx.workspaceFiles.scopeOf(coldId)).resolves.toEqual({ sessionId: coldId, workspaceRoot: coldWorktree })
+      await expect(ctx.workspaceFiles.scopeOf(isolatedId)).resolves.toEqual({ sessionId: isolatedId, workspaceRoot: coldWorktree, environment })
       await expect(ctx.workspaceFiles.scopeOf(plainId)).resolves.toEqual({ sessionId: plainId, workspaceRoot: coldRoot })
       expect(cachedSnapshot).toHaveBeenCalledWith(expect.objectContaining({ id: coldId }), ['workingDirectory'])
       const lookup = ctx.typert.lookups.get('workspaceFileScope')
@@ -89,7 +104,7 @@ describe('Workspace Files Session scope lookup', () => {
     ctx.provide('fs', {} as never)
     const resolvePolicy = ({ session }: { session: { header: SessionHeader } }) => ({ mode: 'read-only', workspaceRoot: session.header.cwd ?? fallbackRoot })
     ctx.provide('sandboxPolicy', { workspaceRoot: fallbackRoot, resolve: resolvePolicy } as never)
-    ctx.provide('sessionPersistence', { stat } as never)
+    ctx.provide('sessionPersistence', { stat, open: openEmptyLog } as never)
     const sessions = await ctx.plugin(SessionStore)
     await ctx.plugin(MemorySessionDataService)
     const typert = await ctx.plugin(TypertRegistry)

@@ -135,14 +135,15 @@ export function primaryRuntimePayloadDigest(
  * Unpack a locked library wheel, retaining auxiliary scripts in its distribution data directory.
  * @param archive - Hash-verified wheel archive.
  * @param destination - Absolute site-packages directory.
- * @returns Resolves after extraction without command wrappers; rejects other wheel installation schemes.
+ * @returns Resolves after extraction without command wrappers. Manual pages remain in the wheel data directory.
  */
 export async function unpackPrimaryRuntimeWheel(archive: string, destination: string): Promise<void> {
   await extractZip(archive, {
     dir: destination,
     onEntry: (entry) => {
       const [directory, scheme] = entry.fileName.split('/')
-      if (directory?.endsWith('.data') && scheme !== '' && scheme !== 'scripts') {
+      const manualPage = /^[^/]+\.data\/data\/share\/man\/man[1-9]\/[^/]+\.[1-9]$/u.test(entry.fileName)
+      if (directory?.endsWith('.data') && scheme !== '' && scheme !== 'scripts' && !manualPage) {
         throw new Error(`primary runtime: wheel requires unsupported installation paths: ${entry.fileName}`)
       }
     },

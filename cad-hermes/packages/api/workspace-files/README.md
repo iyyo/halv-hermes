@@ -9,6 +9,8 @@ English | [中文](README.zh.md)
 
 ## Summary
 
+For Sessions with a selected execution environment, file previews, metadata, byte reads, and directory listings use that environment. Stored Sessions resolve the selection from their event log. An environment listing requires the resolved directory to stay under its resolved workspace root. Search and change notifications require a local Session.
+
 Use this package to preview files readable through a Session's filesystem from the web client. `workspaceFiles` reads UTF-8 text by page, bounded byte windows, or complete files, resolves related files from a base file's directory, reports metadata, follows file and directory changes, and searches the workspace by name or relative path. Reads and watches may target paths outside the workspace; listings and directory watches start at its root, and search stays inside it. `workspaceFiles` never mutates files. `desktopFiles` opens or reveals a verified Host path in a native desktop application and lists that file's registered applications.
 
 ## Table of Contents
@@ -32,7 +34,7 @@ Mount the package beside `dsh-fs`, `dsh-sandbox-policy`, the Session store, and 
 | `stat(path)` | `WorkspaceFileStat { absolutePath, version, bytes? }` | Identity, version, and size of one regular file, without content |
 | `read(path, { offset?, limit? })` | `WorkspaceFileText` = stat + `{ offset, text, lines, eof }` | One window of lines from a UTF-8 text file; `lines` counts them, so one empty line and a page past the end read differently |
 | `readBytes(path, { range?, baseFile? })` | `WorkspaceFileBytes` = stat + `{ offset, data, eof }` | Complete file or bounded byte range as `Uint8Array`; optionally resolve from another file's directory |
-| `list(path)` | `WorkspaceDirectoryListing { path, entries, truncated }` | Direct children of one directory |
+| `list(path)` | `WorkspaceDirectoryListing { path, entries, truncated, isolated? }` | Direct children of one directory. `isolated: true` marks directories outside the host execution environment |
 | `search({ query, excludedPaths, includeHidden, respectGitignore })` | `WorkspaceFileSearchResult { matches, truncated, incomplete }` | Entries anywhere in the workspace whose name or relative path contains the query |
 | `changes(path)` | stream of `WorkspaceFileWatchFrame` | Subscription readiness, then invalidations of one file or a directory's direct entries |
 

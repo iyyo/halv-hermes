@@ -117,6 +117,7 @@ async function handlePresentOpen(ctx: Context, request: Request): Promise<Respon
     request.signal.throwIfAborted()
     const scope = await ctx.workspaceFiles.scopeOf(id as SessionId, request.signal)
     if (scope === undefined) return new Response('Presented file Session not found.', { status: 404 })
+    if (scope.environment !== undefined) return new Response('Use Download or Save As for files in this execution environment.', { status: 422 })
     const { absolutePath: path } = await ctx.workspaceFiles.stat(scope, file.path, request.signal)
     return await openVerified(ctx, request, path, action)
   } catch (error: unknown) {
@@ -176,6 +177,9 @@ async function handleChangesOpen(ctx: Context, request: Request): Promise<Respon
     const workspaceRoot = changes.cwd
     const file = changes.files[index]
     if (file === undefined) return new Response('Changed file not found in this summary.', { status: 404 })
+    const scope = await ctx.workspaceFiles.scopeOf(id, request.signal)
+    if (scope === undefined) return new Response('Changed file Session not found.', { status: 404 })
+    if (scope.environment !== undefined) return new Response('Use Download or Save As for files in this execution environment.', { status: 422 })
     const { absolutePath: path } = await ctx.workspaceFiles.stat({ sessionId: id, workspaceRoot }, file.path, request.signal)
     return await openVerified(ctx, request, path, action)
   } catch (error: unknown) {

@@ -7,7 +7,7 @@ ruoyi:
   # 版权年份
   copyrightYear: 2026
   # 文件路径 示例（ Windows配置D:/ruoyi/uploadPath，Linux配置 /home/ruoyi/uploadPath）
-  profile: D:/ruoyi/uploadPath
+  profile: ${user.home}/.cad-hermes-admin/uploads
   # 获取ip地址开关
   addressEnabled: false
   # 验证码类型 math 数字计算 char 字符验证
@@ -21,6 +21,7 @@ server:
     # 应用的访问路径
     context-path: /
   tomcat:
+    max-http-form-post-size: 1025MB
     # tomcat的URI编码
     uri-encoding: UTF-8
     # 连接数满后的排队数，默认为100
@@ -57,9 +58,9 @@ spring:
   servlet:
     multipart:
       # 单个文件大小
-      max-file-size: 10MB
+      max-file-size: 1GB
       # 设置总上传的文件大小
-      max-request-size: 20MB
+      max-request-size: 1025MB
   jackson:
     time-zone: GMT+8
     date-format: yyyy-MM-dd HH:mm:ss
@@ -145,3 +146,12 @@ xss:
   excludes: /system/notice
   # 匹配链接
   urlPatterns: /system/*,/monitor/*,/tool/*
+cad:
+  desktop:
+    download-origin: ${CAD_DESKTOP_DOWNLOAD_ORIGIN:http://127.0.0.1:8080}
+    key-encryption-secret: ${CAD_DESKTOP_KEY_ENCRYPTION_SECRET:${token.secret}}
+    environment:
+      docker: ${HALV_CAD_DOCKER_COMMAND:docker}
+      image: ${HALV_CAD_ENVIRONMENT_IMAGE:halv-cad-environment:local}
+      daemon-path: ${HALV_CAD_ENVIRONMENT_DAEMON_PATH:${user.dir}/../cad-hermes/packages/experimental/environment/lib/daemon.js}
+

@@ -1,8 +1,8 @@
 <template>
   <div class="app-container">
-    <el-row :gutter="10">
-      <el-col :span="8">
-        <el-card style="height: calc(100vh - 125px)">
+    <el-row :gutter="16" style="row-gap: 16px">
+      <el-col :span="24" :lg="8">
+        <el-card>
           <template #header>
             <Collection style="width: 1em; height: 1em; vertical-align: middle;" /> <span style="vertical-align: middle;">缓存列表</span>
             <el-button
@@ -16,7 +16,7 @@
           <el-table
             v-loading="loading"
             :data="cacheNames"
-            :height="tableHeight"
+            max-height="720"
             highlight-current-row
             @row-click="getCacheKeys"
             style="width: 100%"
@@ -60,8 +60,8 @@
         </el-card>
       </el-col>
 
-      <el-col :span="8">
-        <el-card style="height: calc(100vh - 125px)">
+      <el-col :span="24" :lg="8">
+        <el-card>
           <template #header>
             <Key style="width: 1em; height: 1em; vertical-align: middle;" /> <span style="vertical-align: middle;">键名列表</span>
             <el-button
@@ -75,7 +75,7 @@
           <el-table
             v-loading="subLoading"
             :data="cacheKeys"
-            :height="tableHeight"
+            max-height="720"
             highlight-current-row
             @row-click="handleCacheValue"
             style="width: 100%"
@@ -111,8 +111,8 @@
         </el-card>
       </el-col>
 
-      <el-col :span="8">
-        <el-card :bordered="false" style="height: calc(100vh - 125px)">
+      <el-col :span="24" :lg="8">
+        <el-card>
           <template #header>
             <Document style="width: 1em; height: 1em; vertical-align: middle;" /> <span style="vertical-align: middle;">缓存内容</span>
             <el-button
@@ -165,7 +165,6 @@ const cacheForm = ref({})
 const loading = ref(true)
 const subLoading = ref(false)
 const nowCacheName = ref("")
-const tableHeight = ref(window.innerHeight - 200)
 
 /** 查询缓存名称列表 */
 function getCacheNames() {

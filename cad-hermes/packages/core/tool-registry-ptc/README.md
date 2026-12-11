@@ -25,6 +25,8 @@ Use this root registry when models should call tools through `run_code` programs
 <a id="use-this-package"></a>
 ## Use this package
 
+The managed HALV desktop requires a container-backed program runtime. The host PTC runtime is unavailable in this profile.
+
 Add this row to a composition with `dsh-tools` mounted. The plugin installs a PTC root in the mounting scope: its only entry, `run_code`, runs programs that call every tool the scope's Agents see, and the system prompt declares those tools as a generated SDK. Agents use the nearest root, and each scope allows one; the [tools package](../tools/README.md#compose-registries) owns root selection and unavailable roots.
 
 ```yaml

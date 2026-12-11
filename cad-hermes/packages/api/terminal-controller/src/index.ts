@@ -4,6 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { SubprocessTerminalHandle } from '@deepseek-ai/dsh-subprocess'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-working-directory'
@@ -89,8 +90,24 @@ interface TerminalLaunch {
   readonly argv: readonly string[]
   readonly env: Record<string, string>
   readonly info: WebTerminalInfo
+  readonly open?: (signal: AbortSignal) => Promise<SubprocessTerminalHandle>
   /** Removes files the launch created once the process has ended; it must not throw. */
   readonly release?: () => Promise<void>
+}
+
+/** Opens a user terminal inside a Session's selected managed environment. */
+export interface ManagedTerminalProvider {
+  /** Directory used by the managed shell. */
+  readonly cwd: string
+  /** Shell offered by the managed provider. */
+  readonly shell: TerminalShell
+  /**
+   * @param cols - Initial terminal width.
+   * @param rows - Initial terminal height.
+   * @param signal - Allocation cancellation.
+   * @returns A live managed terminal process.
+   */
+  open(cols: number, rows: number, signal: AbortSignal): Promise<SubprocessTerminalHandle>
 }
 
 /**
@@ -128,6 +145,7 @@ export class TerminalController extends TypertRemoteService {
   private readonly owners = new Map<SessionId, OwnedSession>()
   private readonly rosters = new Map<SessionId, Set<() => void>>()
   private readonly lifetime = new AbortController()
+  private readonly managedTerminals = new Map<SessionId, ManagedTerminalProvider>()
 
   /**
    * @param ctx - Host context carrying typed Remote and execution providers.
@@ -144,6 +162,18 @@ export class TerminalController extends TypertRemoteService {
   }
 
   /**
+   * Register an isolated user terminal provider for one Session.
+   * @param id - Owning Session identity.
+   * @param provider - Transport bound to that Session's remote workspace.
+   * @returns The provider's disposer.
+   */
+  registerManagedTerminal(id: SessionId, provider: ManagedTerminalProvider): () => void {
+    if (this.managedTerminals.has(id)) throw new Error('Session already has a managed terminal provider')
+    this.managedTerminals.set(id, provider)
+    return () => { this.managedTerminals.delete(id) }
+  }
+
+  /**
    * Read the Session's current directory and terminal limits without filesystem validation or shell lookup.
    * @param agent - Session owner supplied by the Gateway.
    * @param signal - request cancellation.
@@ -152,8 +182,8 @@ export class TerminalController extends TypertRemoteService {
   @Remote
   environment(agent: Agent, signal: AbortSignal): TerminalEnvironment {
     signal.throwIfAborted()
-    const { workingDirectory } = this.execution(agent)
-    return { cwd: workingDirectory.get(agent.session),
+    const cwd = this.managedTerminals.get(agent.id)?.cwd ?? this.execution(agent).workingDirectory.get(agent.session)
+    return { cwd,
       maxInputBytes: this.config.maxInputBytes, maxBufferedBytes: this.config.maxBufferedBytes, maxCols: this.config.maxCols,
       maxRows: this.config.maxRows, scrollback: this.config.scrollback }
   }
@@ -167,6 +197,8 @@ export class TerminalController extends TypertRemoteService {
   @Remote
   shells(agent: Agent, signal: AbortSignal): Promise<TerminalShell[]> {
     signal.throwIfAborted()
+    const managed = this.managedTerminals.get(agent.id)
+    if (managed !== undefined) return Promise.resolve([managed.shell])
     return discoverShells(this.execution(agent).subprocess, this.config.shell, this.config.shellCandidates, signal)
   }
 
@@ -433,6 +465,15 @@ export class TerminalController extends TypertRemoteService {
   }
 
   private async userLaunch(agent: Agent, request: TerminalCreateRequest, signal: AbortSignal): Promise<TerminalLaunch> {
+    const managed = this.managedTerminals.get(agent.id)
+    if (managed !== undefined) {
+      const { cwd, shell } = managed
+      if (request.shellPath !== undefined && request.shellPath !== shell.path) throw new Error('Selected shell is not available in this execution environment')
+      return {
+        argv: [], env: {}, open: allocationSignal => managed.open(request.cols, request.rows, allocationSignal),
+        info: { id: request.id, shell, title: shell.name, cwd, cols: request.cols, rows: request.rows, state: 'running', exitCode: null, origin: 'user', control: 'user' },
+      }
+    }
     const { subprocess, workingDirectory } = this.execution(agent)
     const cwd = await workingDirectory.ensure(agent, signal)
     const shell = request.shellPath === undefined
@@ -530,14 +571,17 @@ export class TerminalController extends TypertRemoteService {
     if (subprocess === undefined || sandboxPolicy === undefined) throw new Error('The Session execution environment requires subprocess and sandbox policy providers')
     const workingDirectory = agent.ctx.get('workingDirectory')
     if (workingDirectory === undefined) throw new Error('The Session execution environment requires a working-directory provider')
+    if (workingDirectory.environment(agent.session) !== undefined) {
+      throw new RemoteError('terminal/environment-unsupported', 'Interactive terminals are unavailable in the selected execution environment', {})
+    }
     return { subprocess, sandboxPolicy, workingDirectory }
   }
 
   private async spawn(
     agent: Agent, owner: OwnedSession, id: WebTerminalId, prepare: (signal: AbortSignal) => Promise<TerminalLaunch>, signal: AbortSignal,
   ): Promise<BrowserTerminal> {
-    const { info, argv, env, release } = await prepare(signal)
-    const handle = await this.execution(agent).subprocess.spawnTerminal({
+    const { info, argv, env, release, open } = await prepare(signal)
+    const handle = open !== undefined ? await open(signal) : await this.execution(agent).subprocess.spawnTerminal({
       argv, cwd: info.cwd, cols: info.cols, rows: info.rows,
       terminalType: 'xterm-256color', env,
       shellActivity: true,

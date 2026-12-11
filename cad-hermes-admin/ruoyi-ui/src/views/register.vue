@@ -156,24 +156,27 @@ getCode()
 
 <style lang='scss' scoped>
 .register {
-  display: flex;
-  justify-content: center;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  justify-items: center;
   align-items: center;
-  height: 100%;
-  background-image: url("../assets/images/login-background.jpg");
-  background-size: cover;
+  min-height: 100dvh;
+  padding: 24px;
+  background: var(--el-bg-color-page);
 }
 .title {
-  margin: 0px auto 30px auto;
-  text-align: center;
-  color: #707070;
+  margin: 0 0 24px;
+  color: var(--el-text-color-primary);
+  font-size: 24px;
+  line-height: 1.25;
 }
 
 .register-form {
-  border-radius: 6px;
-  background: #ffffff;
-  width: 400px;
-  padding: 25px 25px 5px 25px;
+  width: min(100%, 432px);
+  padding: 24px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 12px;
+  background: var(--el-bg-color);
   .el-input {
     height: 40px;
     input {
@@ -181,7 +184,7 @@ getCode()
     }
   }
   .input-icon {
-    height: 39px;
+    height: 14px;
     width: 14px;
     margin-left: 0px;
   }
@@ -189,7 +192,7 @@ getCode()
 .register-tip {
   font-size: 13px;
   text-align: center;
-  color: #bfbfbf;
+  color: var(--el-text-color-secondary);
 }
 .register-code {
   width: 33%;
@@ -201,16 +204,10 @@ getCode()
   }
 }
 .el-register-footer {
-  height: 40px;
-  line-height: 40px;
-  position: fixed;
-  bottom: 0;
-  width: 100%;
+  padding-top: 16px;
   text-align: center;
-  color: #fff;
-  font-family: Arial;
+  color: var(--el-text-color-secondary);
   font-size: 12px;
-  letter-spacing: 1px;
 }
 .register-code-img {
   height: 40px;

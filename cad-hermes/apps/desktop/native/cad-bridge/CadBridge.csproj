@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <Target Name="CheckAutoCAD" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(AutoCADDir)/accoremgd.dll') Or !Exists('$(AutoCADDir)/acdbmgd.dll') Or !Exists('$(AutoCADDir)/acmgd.dll')" Text="Set AutoCADDir to the AutoCAD 2026 managed assembly directory." />
+  </Target>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+    <Compile Remove="tests/**/*.cs" />
+    <Reference Include="accoremgd" HintPath="$(AutoCADDir)/accoremgd.dll" Private="false" />
+    <Reference Include="acdbmgd" HintPath="$(AutoCADDir)/acdbmgd.dll" Private="false" />
+    <Reference Include="acmgd" HintPath="$(AutoCADDir)/acmgd.dll" Private="false" />
+  </ItemGroup>
+</Project>

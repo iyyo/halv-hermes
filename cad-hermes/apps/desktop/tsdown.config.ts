@@ -55,6 +55,7 @@ export default defineConfig([
   },
   {
     entry: ['lib/types/main.js'],
+    alias: { '@deepseek-ai/dsh-desktop-host/cad-draft-tool': fileURLToPath(new URL('../desktop-host/lib/types/cad-draft-tool.js', import.meta.url)) },
     plugins: [packagedImportsPlugin(mainProcessImports)],
     define: clientVersionDefine,
     onSuccess: async () => {
@@ -87,6 +88,16 @@ export default defineConfig([
           },
         },
       })
+      await build({
+        configFile: false,
+        root: fileURLToPath(new URL('.', import.meta.url)),
+        esbuild: { jsx: 'automatic' },
+        define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+        build: {
+          outDir: 'lib/welcome', emptyOutDir: false,
+          lib: { entry: 'src/client/cad-drawing-panel.tsx', formats: ['iife'], name: 'CadDrawingPanel', fileName: () => 'cad-drawing-panel.js' },
+        },
+      })
     },
     outDir: 'lib',
     format: ['esm'],
@@ -97,7 +108,7 @@ export default defineConfig([
     clean: false,
     deps: { neverBundle: ['electron'] },
   },
-  ...(['preload-app', 'preload-welcome', 'preload-platform-account', 'preload-mandatory', 'preload-update-dialog'] as const).map(name => ({
+  ...(['preload-app', 'preload-welcome', 'preload-platform-account', 'preload-mandatory', 'preload-update-dialog', 'preload-cad-activation'] as const).map(name => ({
     // Sandboxed Electron preloads run as CommonJS even though the application package is ESM.
     entry: { [name]: `lib/types/${name}.js` },
     plugins: [packagedImportsPlugin(preloadImports)],

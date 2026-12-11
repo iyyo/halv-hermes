@@ -39,7 +39,13 @@ async function boot() {
       open: vi.fn(async () => ({ ok: true as const, value: undefined })),
     },
     workspaceFiles: {
-      stat: vi.fn(async (_sessionId: SessionId, path: string) => ({ ok: true as const, value: { absolutePath: path.startsWith('/') ? path : `/workspace/${path}` } })),
+      list: vi.fn(async (_sessionId: SessionId, path: string) => ({ ok: true as const, value: {
+        ...(path === '/isolated' ? { isolated: true as const } : {}),
+      } })),
+      stat: vi.fn(async (_sessionId: SessionId, path: string) => ({ ok: true as const, value: {
+        absolutePath: path.startsWith('/') ? path : `/workspace/${path}`,
+        ...(path === 'isolated.svg' ? { isolated: true as const } : {}),
+      } })),
       readBytes: vi.fn(async () => ({ ok: true as const, value: { data: [...new TextEncoder().encode('<svg/>')] } })),
     },
   }
@@ -83,6 +89,29 @@ async function boot() {
   return { registry, resolve, choose, remote, fileActions, paths, directories, directoryFetch, sessions,
     sidebar, browserTab, notify, failure, writeText, report }
 }
+
+it('keeps host reveal available only for local directories', async () => {
+  const h = await boot()
+  const isolated = await h.resolve({ kind: 'directory', value: { sessionId, path: '/isolated' } })
+  expect(isolated.source.getSnapshot().map(action => action.id)).toEqual(['open-in-app.directory/copyPath'])
+  isolated.dispose()
+  const local = await h.resolve({ kind: 'directory', value: { sessionId, path: '/workspace' } })
+  expect(local.source.getSnapshot().find(action => action.id === 'open-in-app.directory/reveal')?.disabled).toBe(false)
+  local.dispose()
+})
+
+it('allows preview and saving for isolated files without querying native applications', async () => {
+  const h = await boot()
+  const file = { kind: 'file', value: { sessionId, path: 'isolated.svg' } } as const
+  const menu = await h.resolve(file)
+  const entry = (id: string) => menu.source.getSnapshot().find(item => item.id === id)
+  expect(entry('open-in-app.file/open')?.disabled).toBe(true)
+  expect(entry('open-in-app.file/reveal')?.disabled).toBe(true)
+  expect(entry('open-in-app.file/sidebar')?.disabled).toBe(false)
+  expect(entry('file-actions.file/saveAs')?.disabled).toBe(false)
+  expect(h.remote.desktopFiles.applications).not.toHaveBeenCalled()
+  menu.dispose()
+})
 
 it('routes file actions through an explicit host, the line, native association and original bytes', async () => {
   const h = await boot()

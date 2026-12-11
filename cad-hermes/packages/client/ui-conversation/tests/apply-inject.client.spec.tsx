@@ -632,6 +632,21 @@ describe('Conversation inject API', () => {
     }
   })
 
+  it('uploads native files from HALV Desktop without inserting their local paths', async () => {
+    vi.stubGlobal('__HALV_CAD_DESKTOP__', true)
+    const pathFor = vi.fn(() => '/local/flange.json')
+    vi.stubGlobal('__DSH_HOST_PATHS__', { pathFor })
+    onTestFinished(() => { vi.unstubAllGlobals(); cleanup() })
+    const desktop = await bench()
+    onTestFinished(() => desktop.runtime.dispose())
+    const file = new File(['{}'], 'flange.json', { type: 'application/json' })
+
+    expect(desktop.composerApi(ROOT).addFiles?.([file])).toBeNull()
+    expect(desktop.inputApi(ROOT).state.getSnapshot().draft).toBe('')
+    expect(pathFor).not.toHaveBeenCalled()
+    await vi.waitFor(() => { expect(desktop.rootUpload).toHaveBeenCalledOnce() })
+  })
+
   it('preserves selected text and file order and restores pasted directory chips from the draft', async () => {
     vi.stubGlobal('__DSH_HOST_PATHS__', { pathFor: (file: File) => `/proj/${file.name}` })
     onTestFinished(() => { vi.unstubAllGlobals(); cleanup() })

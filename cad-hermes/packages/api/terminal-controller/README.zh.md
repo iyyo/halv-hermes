@@ -23,6 +23,8 @@ kind: "package-reference"
 -----
 
 <a id="use-this-package"></a>
+
+桌面 Host 可通过 `registerManagedTerminal` 为单个 Session 注册终端提供方。该 Session 的终端发现和用户终端创建走此提供方。Agent 控制的终端仍要求执行提供方能够实施 Agent 沙箱策略。
 ## 使用此包
 
 Web bundle 将此包与 subprocess provider、working-directory 服务、sandbox policy 和 Typert Gateway 一起挂载。`remote.terminal` 提供 `environment`、`shells`、`list`、`watch`、`create`、`retain`、`attach`、`rename` 和 `close`；每个操作均按 Session 标识限定范围。列表直接读取 Host 保留的终端，因此查看离线 Session 不会激活 Agent，也不会产生恢复错误。`watch` 在终端创建、移除以及每次状态发布后，以完整集合推送同一列表。
@@ -96,6 +98,8 @@ Client 在分配前将每条 Session/内容与终端身份的关联保存到独�
 目录恢复追加用户上下文，不替换 system-prompt 前缀；控制器不向模型请求添加其他内容。
 
 ## 已知限制与延期工作
+
+会话选用独立工具执行环境时，打开终端或发现 shell 会返回 `terminal/environment-unsupported`。该执行环境尚未接入交互式 PTY。
 
 <a id="known-limitations-and-deferred-work"></a>
 

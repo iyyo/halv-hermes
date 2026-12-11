@@ -31,6 +31,8 @@ export interface WorkspaceFileStat {
    * workspace-relative path resolves to against that Session's root.
    */
   readonly absolutePath: string
+  /** Present when this path belongs to a separate execution environment. */
+  readonly isolated?: true
   /** Opaque freshness token at the time of the stat; never parsed. */
   readonly version: string
   /** Byte size of the complete file, when the backend reports it. */
@@ -110,6 +112,8 @@ export interface WorkspaceDirectoryEntry {
 
 /** Direct children of one workspace directory. */
 export interface WorkspaceDirectoryListing {
+  /** Present when the directory belongs to a separate execution environment. */
+  readonly isolated?: true
   /**
    * The listed directory as a workspace path, relative to the workspace root
    * and empty for the root itself: the resolved directory when it is inside the
@@ -212,6 +216,8 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'workspace-file/watch-unsupported': { readonly path: string }
     /** No entry exists at that path inside the workspace. */
     'workspace-file/not-found': { readonly path: string }
+    'workspace-file/environment-unavailable': { readonly id: string }
+    'workspace-file/environment-unsupported': Record<never, never>
     /**
      * The directory listing or watch path resolves outside the Session's
      * workspace root, and the path the backend resolved does not descend from that root.

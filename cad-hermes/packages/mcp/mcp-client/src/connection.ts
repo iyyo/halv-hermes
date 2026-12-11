@@ -147,8 +147,9 @@ export function startConnection(
   const diagnostic = (error: unknown, operation: string): string => binding.diagnostic(error, operation)
   const lifetime = new AbortController()
   const readiness = Promise.withResolvers<ConnectionOutcome>()
+  const independent = config.transport === 'streamable-http'
   const loader = config.toolLoading === 'on-demand'
-    ? new McpToolLoader(ctx, config.serverName, config.catalogDescriptionMaxLength, status)
+    ? new McpToolLoader(ctx, config.serverName, config.catalogDescriptionMaxLength, status, independent)
     : undefined
   type Generation = {
     wire: McpGeneration
@@ -234,6 +235,7 @@ export function startConnection(
         // Closure waits for this task to take ownership, even if cancellation rejects its caller first.
         disposers = await syncTools(record.wire.client, ctx, {
           serverName: config.serverName,
+          independent,
           toolCallTimeoutMs: config.toolCallTimeoutMs,
           signal,
           recovery: { refusal: error => refusal(record, error), publish: (next) => { sends = next } },

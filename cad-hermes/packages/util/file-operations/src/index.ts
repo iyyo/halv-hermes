@@ -104,7 +104,7 @@ export type FileOperationRequest =
     readonly final: boolean
     readonly display: string
   }
-  | { readonly op: 'bytes'; readonly path: string; readonly display: string; readonly maxBytes: number }
+  | { readonly op: 'bytes'; readonly path: string; readonly display: string; readonly maxBytes: number; readonly offset?: number }
   | {
     readonly op: 'write'
     readonly path: string
@@ -673,8 +673,30 @@ export async function fileOperation(
       throw fail('FS_NOT_TEXT', `cannot read "${display}": invalid UTF-8 text`)
     }
     case 'bytes': {
-      const { path, display, maxBytes } = request
+      const { path, display, maxBytes, offset } = request
       const info = await statRegular(path, display)
+      if (offset !== undefined) {
+        const data = new Uint8Array(Math.min(maxBytes, Math.max(0, Number(info.size) - offset)))
+        if (data.length === 0) return result('bytes', data)
+        try {
+          const handle = await fs.open(path, 'r')
+          try {
+            let total = 0
+            while (total < data.length) {
+              checkAborted('read')
+              const { bytesRead } = await handle.read(data, total, data.length - total, offset + total)
+              if (bytesRead === 0) break
+              total += bytesRead
+            }
+            checkAborted('read')
+            return result('bytes', data.subarray(0, total))
+          } finally {
+            await handle.close()
+          }
+        } catch (error) {
+          throw classify('read', display, error)
+        }
+      }
       if (info.size > maxBytes) throw fail('FS_TOO_LARGE', `cannot read "${display}": ${info.size} bytes exceeds the ${maxBytes}-byte limit`)
       await hooks.inspectReadBytesAfterStat?.(path)
       // Reading one byte beyond the bound detects growth after the size check; chunks hold only what the file has.
@@ -796,7 +818,7 @@ export type FileOperationRunner = <R extends FileOperationRequest>(request: R, s
 
 /** The `FileSystem` operations built on a {@link FileOperationRunner}. */
 export type SharedFileOperations = Pick<FileSystem,
-  | 'resolve' | 'processPath' | 'stat' | 'lstat' | 'readText' | 'readBytes' | 'listDir'
+  | 'resolve' | 'processPath' | 'stat' | 'lstat' | 'readText' | 'readBytes' | 'readByteRange' | 'listDir'
   | 'writeText' | 'writeBytes' | 'editText' | 'patchText' | 'deleteFile' | 'moveFile'>
 
 /**
@@ -859,6 +881,7 @@ export function fileOperations(run: FileOperationRunner, options: {
     },
     readText: (target, signal) => run({ op: 'read', path: pathOf(target), display: target.displayPath }, signal),
     readBytes: (target, signal, maxBytes) => run({ op: 'bytes', path: pathOf(target), display: target.displayPath, maxBytes }, signal),
+    readByteRange: (target, range, signal) => run({ op: 'bytes', path: pathOf(target), display: target.displayPath, maxBytes: range.length, offset: range.offset }, signal),
     async listDir(target, signal): Promise<FsDirEntry[]> {
       const entries = await run({ op: 'list', path: pathOf(target), display: target.displayPath }, signal)
       return entries.map(({ name, display, real, info }) => ({

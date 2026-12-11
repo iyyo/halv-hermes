@@ -1,7 +1,7 @@
 <template>
    <div class="app-container">
-      <el-row :gutter="20">
-         <el-col :span="6" :xs="24">
+      <el-row :gutter="16" class="profile-grid">
+         <el-col :span="24" :md="9" :xl="7">
             <el-card class="box-card">
                <template v-slot:header>
                  <div class="clearfix">
@@ -41,7 +41,7 @@
                </div>
             </el-card>
          </el-col>
-         <el-col :span="18" :xs="24">
+         <el-col :span="24" :md="15" :xl="17">
             <el-card>
                <template v-slot:header>
                  <div class="clearfix">
@@ -92,3 +92,19 @@ onMounted(() => {
   getUser()
 })
 </script>
+
+<style scoped>
+.profile-grid {
+   row-gap: 16px;
+}
+
+.list-group-item {
+   display: flow-root;
+}
+
+.list-group-item .pull-right {
+   max-width: 65%;
+   text-align: end;
+   overflow-wrap: anywhere;
+}
+</style>

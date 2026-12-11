@@ -149,6 +149,8 @@ service 运行若在 `idleTimeoutMs` 内没有任何捕获输出即被终止，�
 <a id="model-experience"></a>
 ## 模型体验
 
+受管 HALV 桌面端不向 Agent 提供 `plugin_manager` 工具。用户在插件页管理连接器。
+
 ### 管理工具
 
 #### 模型看到什么

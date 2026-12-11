@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 import type { DesktopFileDrag, FileDragHandle, FileDragRequestId } from '@deepseek-ai/dsh-util-file-drag'
-import { JSDOM } from 'jsdom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { installMandatoryUpdateOverlay } from '../src/preload-mandatory-overlay.ts'
 import { syncWindowsAppearance } from '../src/preload-windows.ts'
 import { DESKTOP_IPC, type DshDesktopProductApi } from '../src/ipc.ts'
+import { CadDrawingIpc } from '../src/cad-drawing-ipc.ts'
+import { createDrawingPlanner } from '../src/cad-drawing-planner.ts'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 const electron = vi.hoisted(() => ({
   contextBridge: { exposeInMainWorld: vi.fn() },
@@ -24,22 +28,11 @@ beforeEach(() => {
 })
 afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); vi.resetModules() })
 
-it('reads only native login API-key presence through the onboarding bridge', async () => {
-  vi.stubGlobal('location', new URL('dsh-app://app/'))
-  electron.ipcRenderer.invoke.mockResolvedValueOnce(true)
-  await import('../src/preload-app.ts')
-  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshOnboarding')?.[1] as { hasApiKey(): Promise<boolean> }
-  expect(await api.hasApiKey()).toBe(true)
-  expect(electron.ipcRenderer.invoke).toHaveBeenCalledWith(DESKTOP_IPC.onboardingApiKey)
-})
-
-it('exposes onboarding size activation to the application document', async () => {
+it('marks the HALV CAD application without exposing upstream account onboarding', async () => {
   vi.stubGlobal('location', new URL('dsh-app://app/'))
   await import('../src/preload-app.ts')
-  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshOnboarding')?.[1] as { setActive(active: boolean): void }
-  api.setActive(true)
-  api.setActive(false)
-  expect(electron.ipcRenderer.send.mock.calls).toEqual([[DESKTOP_IPC.onboardingActive, true], [DESKTOP_IPC.onboardingActive, false]])
+  expect(electron.contextBridge.exposeInMainWorld).toHaveBeenCalledWith('__HALV_CAD_DESKTOP__', true)
+  expect(electron.contextBridge.exposeInMainWorld.mock.calls.some(([name]) => name === 'dshOnboarding')).toBe(false)
 })
 
 it('routes original-file requests through the trusted application bridge', async () => {
@@ -53,6 +46,325 @@ it('routes original-file requests through the trusted application bridge', async
     [DESKTOP_IPC.fileSave, request],
     [DESKTOP_IPC.clipboardImageRead, 'https://images.example/original.gif'],
   ])
+})
+
+it('routes managed drawing commands through the production preload and session dispatcher', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  const directory = mkdtempSync(join(tmpdir(), 'halv-cad-ipc-'))
+  let connection: string | undefined
+  const readiness = { current: () => connection }
+  let endpoint = new CadDrawingIpc(directory, readiness, 10, () => true)
+  electron.ipcRenderer.invoke.mockImplementation(async (channel, request) => {
+    expect(channel).toBe(DESKTOP_IPC.cadDrawing)
+    return endpoint.invoke(request)
+  })
+  try {
+    await import('../src/preload-app.ts')
+    const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+    const send = api.cadDrawing!
+    const recipe = { units: 'mm', outerDiameter: 200, boreDiameter: 100, holeCount: 4,
+      holeDiameter: 18, pitchDiameter: 150, startAngleDegrees: 0, direction: 'counterclockwise' }
+    const start = { action: 'start', sessionId: 'session-a', recipe }
+    await expect(send(start)).rejects.toThrow('cad_not_ready')
+    expect(readdirSync(directory)).toEqual([])
+    connection = 'test-cad'
+    const jobId = await send(start) as string
+    const confirm = { action: 'confirm', sessionId: 'session-a', jobId, revision: 1 }
+    await expect(send({ ...confirm, sessionId: 'session-b' })).rejects.toThrow('drawing_requires_reconciliation')
+    await send({ ...confirm, action: 'revise', recipe: { outerDiameter: 210 } })
+    await expect(send(confirm)).rejects.toThrow('stale_recipe_revision')
+    await send({ ...confirm, revision: 2 })
+    const forkId = await send({ ...confirm, action: 'fork', revision: 2, recipe })
+    const forkRead = { action: 'read', sessionId: 'session-a', jobId: forkId, afterSeq: 0 }
+    await expect(send(forkRead)).resolves.toMatchObject({ snapshot: { sourceJobId: jobId } })
+    await send({ ...forkRead, action: 'cancel' })
+    await expect(send(forkRead)).resolves.toMatchObject({ phase: 'cancelled', cadReady: false })
+    const batch = endpoint.nextBatch('session-a', jobId, 'draft')!
+    const receipt = { ...batch, entityCount: 2, checkpointSaved: true }
+    endpoint.acknowledge('session-a', receipt)
+    endpoint.acknowledge('session-a', receipt)
+    const read = { action: 'read', sessionId: 'session-a', jobId, afterSeq: 4 }
+    await expect(send({ ...read, sessionId: 'session-b' })).rejects.toThrow('unknown_drawing_job')
+    endpoint = new CadDrawingIpc(directory, readiness, 10, () => true)
+    await expect(send(read)).resolves.toMatchObject({ phase: 'reconciling', events: [{ seq: 5, data: { type: 'batch_applied' } }] })
+    await expect(send(forkRead)).resolves.toMatchObject({ phase: 'cancelled', cadReady: false })
+  } finally {
+    electron.ipcRenderer.invoke.mockReset()
+    rmSync(directory, { recursive: true })
+  }
+})
+
+it('binds through the managed drawing IPC before inference and recovers the same job after reopening', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  const directory = mkdtempSync(join(tmpdir(), 'halv-cad-bound-'))
+  const bindIds: string[] = []
+  const planIds: string[] = []
+  let reject = true
+  let truncate = true
+  vi.stubGlobal('fetch', vi.fn(async (url: URL, options: RequestInit) => {
+    const payload = JSON.parse(String(options.body))
+    const headers = new Headers(options.headers)
+    expect(headers.get('x-cad-desktop-device')).toBe('test-device')
+    if (url.pathname === '/cad/desktop/drawing-jobs') {
+      bindIds.push(payload.jobId)
+      return reject ? new Response(null, { status: 409 }) : Response.json({ code: 200, data: { profileVersion: 2, protocolVersion: 1 } })
+    }
+    expect(url.pathname).toBe('/cad/desktop/v1/chat/completions')
+    planIds.push(headers.get('x-cad-job-id') ?? '')
+    const frame = (data: object) => `data: ${JSON.stringify({ choices: [data] })}\n\n`
+    const args = payload.messages[1].content as string
+    const delta = (fragment: string, name?: string) => frame({ delta: { tool_calls: [{ index: 0, function: { name, arguments: fragment } }] } })
+    const first = delta(args.slice(0, 10), 'propose_flange_dimensions')
+    const body = truncate ? first : first + delta(args.slice(10)) + frame({ finish_reason: 'tool_calls' }) + 'data: [DONE]\n\n'
+    return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+  }))
+  const planner = createDrawingPlanner(async () => ({ origin: 'http://127.0.0.1', key: 'test-key', device: 'test-device' }), () => '1.2.3')
+  const reopen = () => new CadDrawingIpc(directory, { current: () => 'test-native' }, 10, () => true, planner)
+  let endpoint = reopen()
+  electron.ipcRenderer.invoke.mockImplementation(async (channel, request) => {
+    expect(channel).toBe(DESKTOP_IPC.cadDrawing)
+    return endpoint.invoke(request)
+  })
+  try {
+    await import('../src/preload-app.ts')
+    const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+    const send = api.cadDrawing!
+    const sessionId = 'binding-test'
+    const jobId = await send({ action: 'start', sessionId, recipe: { outerDiameter: 200 } }) as string
+    const run = (action: string, extra = {}) => send({ action, sessionId, jobId, ...extra })
+    const read = () => run('read', { afterSeq: 0 })
+    await vi.waitFor(async () => expect(await read()).toMatchObject({ snapshot: { planning: { error: 'cad_binding_rejected_409' } } }))
+    await expect(run('confirm', { revision: 1 })).rejects.toThrow('cad_recipe_not_ready')
+    expect(planIds).toEqual([])
+    reject = false
+    await run('retry')
+    await vi.waitFor(async () => expect(await read()).toMatchObject({ snapshot: { planning: { error: 'cad_stream_interrupted' }, confirmed: false, batches: [] } }))
+    await expect(read()).resolves.toMatchObject({ snapshot: { planning: { error: 'cad_stream_interrupted' }, confirmed: false, batches: [] } })
+    await expect(run('confirm', { revision: 1 })).rejects.toThrow('cad_recipe_not_ready')
+    endpoint = reopen()
+    truncate = false
+    await run('retry')
+    await vi.waitFor(async () => expect(await read()).toMatchObject({ snapshot: { planning: { stage: 'missing', profileVersion: 2 } } }))
+    await expect(read()).resolves.toMatchObject({ snapshot: { planning: { stage: 'missing', profileVersion: 2 } } })
+    await expect(run('confirm', { revision: 1 })).rejects.toThrow('cad_recipe_not_ready')
+    await run('revise', { revision: 1, recipe: { boreDiameter: 100, holeCount: 4, holeDiameter: 18, pitchDiameter: 150,
+      startAngleDegrees: 0, direction: 'counterclockwise' } })
+    await vi.waitFor(async () => expect(await read()).toMatchObject({ snapshot: { planning: { stage: 'ready' } } }))
+    await expect(run('confirm', { revision: 1 })).rejects.toThrow('stale_recipe_revision')
+    expect(bindIds).toEqual([jobId, jobId, jobId, jobId])
+    expect(planIds).toEqual([jobId, jobId, jobId])
+    endpoint = reopen()
+    await run('confirm', { revision: 2 })
+    const revisionId = await run('fork', { revision: 2, recipe: { outerDiameter: 210 } })
+    expect(bindIds.at(-1)).toBe(revisionId)
+    await vi.waitFor(async () => expect(planIds.at(-1)).toBe(revisionId))
+    expect(planIds.at(-1)).toBe(revisionId)
+    await expect(send({ action: 'read', sessionId, jobId: revisionId, afterSeq: 0 })).resolves.toMatchObject({
+      snapshot: { sourceJobId: jobId, recipe: { outerDiameter: 210 }, confirmed: false },
+    })
+    const batch = endpoint.nextBatch(sessionId, jobId, 'saved-draft')!
+    await run('cancel')
+    await expect(read()).resolves.toMatchObject({ phase: 'reconciling', snapshot: { cancellationRequested: true } })
+    endpoint.acknowledge(sessionId, { ...batch, entityCount: 2, checkpointSaved: true })
+    endpoint = reopen()
+    await expect(read()).resolves.toMatchObject({ phase: 'cancelled', snapshot: { documentId: 'saved-draft' } })
+  } finally {
+    electron.ipcRenderer.invoke.mockReset()
+    rmSync(directory, { recursive: true })
+  }
+})
+
+it('accepts during a slow binding and prevents late planning from replacing a cancelled revised task', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  const directory = mkdtempSync(join(tmpdir(), 'halv-cad-async-bind-'))
+  let finishBinding!: (response: Response) => void
+  let bindingSignal: AbortSignal | null | undefined
+  let delayBinding = true
+  let planningCalls = 0
+  const finishOldPlanning: Array<(response: Response) => void> = []
+  const oldPlanningResponses = [0, 1].map(() => new Promise<Response>(resolve => { finishOldPlanning.push(resolve) }))
+  const planningStreams: ReadableStreamDefaultController<Uint8Array>[] = []
+  const planningSignals: AbortSignal[] = []
+  const dimensions = { units: 'mm', outerDiameter: 210, boreDiameter: 100, holeCount: 4,
+    holeDiameter: 18, pitchDiameter: 150, startAngleDegrees: 0, direction: 'counterclockwise' }
+  const streamResponse = (content: string, proposal: object) => {
+    const frame = (data: object) => `data: ${JSON.stringify({ choices: [data] })}\n\n`
+    const args = JSON.stringify(proposal)
+    const body = frame({ delta: { content } }) +
+      frame({ delta: { tool_calls: [{ index: 0, function: { name: 'propose_flange_dimensions', arguments: args } }] } }) +
+      frame({ finish_reason: 'tool_calls' }) + 'data: [DONE]\n\n'
+    return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+  }
+  vi.stubGlobal('fetch', vi.fn(async (url: URL, options: RequestInit) => {
+    if (url.pathname === '/cad/desktop/drawing-jobs') {
+      bindingSignal = options.signal
+      if (delayBinding) return new Promise<Response>(resolve => { finishBinding = resolve })
+      return Response.json({ code: 200, data: { profileVersion: 2, protocolVersion: 1 } })
+    }
+    planningSignals.push(options.signal as AbortSignal)
+    planningCalls += 1
+    if (planningCalls <= oldPlanningResponses.length) return oldPlanningResponses[planningCalls - 1]
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        planningStreams.push(controller)
+        const content = planningCalls === 2 ? 'superseded revision' : 'current revision'
+        const frame = `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`
+        controller.enqueue(new TextEncoder().encode(frame))
+      },
+    })
+    return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+  }))
+  const planner = createDrawingPlanner(async () => ({ origin: 'http://127.0.0.1', key: 'test-key', device: 'test-device' }), () => '1.2.3')
+  let endpoint = new CadDrawingIpc(directory, { current: () => 'test-native' }, 10, () => true, planner)
+  electron.ipcRenderer.invoke.mockImplementation(async (channel, request) => {
+    expect(channel).toBe(DESKTOP_IPC.cadDrawing)
+    return endpoint.invoke(request)
+  })
+  try {
+    await import('../src/preload-app.ts')
+    const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+    const send = api.cadDrawing!
+    const sessionId = 'slow-binding'
+    const startTime = performance.now()
+    const jobId = await send({ action: 'start', sessionId, recipe: { outerDiameter: 200 } }) as string
+    expect(performance.now() - startTime).toBeLessThan(1000)
+    await vi.waitFor(() => expect(bindingSignal).toBeDefined())
+    expect(bindingSignal?.aborted).toBe(false)
+    await expect(send({ action: 'confirm', sessionId, jobId, revision: 1 })).rejects.toThrow('cad_recipe_not_ready')
+    expect(planningCalls).toBe(0)
+    await send({ action: 'cancel', sessionId, jobId })
+    expect(bindingSignal?.aborted).toBe(true)
+    delayBinding = false
+    finishBinding(Response.json({ code: 200, data: { profileVersion: 2, protocolVersion: 1 } }))
+    await vi.waitFor(async () => {
+      const read = await send({ action: 'read', sessionId, jobId, afterSeq: 0 }) as { phase: string; snapshot: { phase: string } }
+      expect(read.phase).toBe('cancelled')
+      expect(read.snapshot.phase).toBe('cancelled')
+    })
+    expect(planningCalls).toBe(0)
+
+    endpoint = new CadDrawingIpc(directory, { current: () => 'test-native' }, 10, () => true, planner)
+    const revisedJob = await send({ action: 'start', sessionId: 'revision-race', recipe: { outerDiameter: 200 } }) as string
+    await vi.waitFor(() => expect(planningCalls).toBe(1))
+    const revise = send({ action: 'revise', sessionId: 'revision-race', jobId: revisedJob, revision: 1, recipe: dimensions })
+    await revise
+    expect(planningSignals[0]?.aborted).toBe(true)
+    await vi.waitFor(() => expect(planningCalls).toBe(2))
+    const nextRevision = { ...dimensions, outerDiameter: 220 }
+    await send({ action: 'revise', sessionId: 'revision-race', jobId: revisedJob, revision: 2, recipe: nextRevision })
+    expect(planningSignals[1]?.aborted).toBe(true)
+    await vi.waitFor(() => expect(planningCalls).toBe(3))
+    await vi.waitFor(async () => {
+      const read = await send({ action: 'read', sessionId: 'revision-race', jobId: revisedJob, afterSeq: 0 }) as {
+        snapshot: { message?: string }
+      }
+      expect(read.snapshot.message).toBe('current revision')
+    })
+    const cancel = send({ action: 'cancel', sessionId: 'revision-race', jobId: revisedJob })
+    await cancel
+    expect(planningSignals[2]?.aborted).toBe(true)
+    await expect(send({ action: 'read', sessionId: 'revision-race', jobId: revisedJob, afterSeq: 0 }))
+      .resolves.toMatchObject({ phase: 'cancelled', snapshot: { phase: 'cancelled' } })
+    const [finishFirst, finishSecond] = finishOldPlanning
+    if (!finishFirst || !finishSecond) throw new Error('expected two outstanding plans')
+    finishFirst(streamResponse('stale revision 1', { outerDiameter: 200 }))
+    finishSecond(streamResponse('stale revision 2', dimensions))
+    for (const stream of planningStreams) stream.error(new Error('cancelled'))
+    await vi.waitFor(async () => {
+      const read = await send({ action: 'read', sessionId: 'revision-race', jobId: revisedJob, afterSeq: 0 }) as {
+        phase: string; snapshot: { revision: number; message?: string; planning?: { stage: string }; recipe: { outerDiameter: number } }
+      }
+      expect(read.phase).toBe('cancelled')
+      expect(read.snapshot.revision).toBe(3)
+      expect(read.snapshot.recipe.outerDiameter).toBe(220)
+      expect(read.snapshot.message).toBe('current revision')
+      expect(read.snapshot.planning?.stage).not.toBe('ready')
+    })
+    endpoint = new CadDrawingIpc(directory, { current: () => 'test-native' }, 10, () => true, planner)
+    await expect(send({ action: 'read', sessionId: 'revision-race', jobId: revisedJob, afterSeq: 0 })).resolves.toMatchObject({
+      phase: 'cancelled', snapshot: { revision: 3, phase: 'cancelled', message: 'current revision', recipe: { outerDiameter: 220 } },
+    })
+  } finally {
+    electron.ipcRenderer.invoke.mockReset()
+    rmSync(directory, { recursive: true })
+  }
+})
+
+it('returns after job acceptance and persists each SSE text delta before renderer notification', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  const directory = mkdtempSync(join(tmpdir(), 'halv-cad-stream-'))
+  let endpoint: CadDrawingIpc
+  let streamController: ReadableStreamDefaultController<Uint8Array> | undefined
+  let planStarted = false
+  let planningSignal: AbortSignal | null | undefined
+  const handlers = new Map<string, (event: unknown, update: unknown) => void>()
+  electron.ipcRenderer.on.mockImplementation((channel, listener) => {
+    handlers.set(String(channel), listener as (event: unknown, update: unknown) => void)
+    return electron.ipcRenderer
+  })
+  vi.stubGlobal('fetch', vi.fn(async (url: URL, options: RequestInit) => {
+    if (url.pathname === '/cad/desktop/drawing-jobs') {
+      return Response.json({ code: 200, data: { profileVersion: 7, protocolVersion: 1 } })
+    }
+    expect(url.pathname).toBe('/cad/desktop/v1/chat/completions')
+    expect(new Headers(options.headers).get('x-cad-job-id')).toBeTruthy()
+    planningSignal = options.signal
+    planStarted = true
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { streamController = controller },
+    })
+    return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+  }))
+  const planner = createDrawingPlanner(async () => ({ origin: 'http://127.0.0.1', key: 'test-key', device: 'test-device' }), () => '1.2.3')
+  endpoint = new CadDrawingIpc(directory, { current: () => 'test-native' }, 10, () => true, planner)
+  endpoint.subscribe(update => handlers.get(DESKTOP_IPC.cadDrawingEvent)?.({}, update))
+  electron.ipcRenderer.invoke.mockImplementation(async (channel, request) => {
+    expect(channel).toBe(DESKTOP_IPC.cadDrawing)
+    return endpoint.invoke(request)
+  })
+  try {
+    await import('../src/preload-app.ts')
+    const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+    const updates: Array<{ jobId: string; seq: number; type: string; text?: string }> = []
+    const unsubscribe = api.cadDrawingSubscribe!(update => updates.push(update))
+    let acceptanceTimer: ReturnType<typeof setTimeout> | undefined
+    const accepted = await Promise.race([
+      api.cadDrawing!({ action: 'start', sessionId: 'stream-test', recipe: { outerDiameter: 200 } })
+        .then(jobId => ({ kind: 'accepted' as const, jobId: jobId as string })),
+      new Promise<{ kind: 'timeout' }>(resolve => { acceptanceTimer = setTimeout(() => resolve({ kind: 'timeout' }), 1000) }),
+    ])
+    if (acceptanceTimer) clearTimeout(acceptanceTimer)
+    expect(accepted.kind).toBe('accepted')
+    if (accepted.kind !== 'accepted') throw new Error('drawing_acceptance_timeout')
+    expect(accepted.jobId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(updates).toContainEqual(expect.objectContaining({
+      jobId: accepted.jobId, type: 'accepted',
+    }))
+    await vi.waitFor(() => expect(planStarted).toBe(true))
+    expect(streamController).toBeDefined()
+    const data = new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { content: '正在分析法兰尺寸' } }] })}\n\n`)
+    streamController!.enqueue(data)
+    await vi.waitFor(() => expect(updates).toContainEqual(expect.objectContaining({
+      jobId: accepted.jobId, type: 'text_delta', text: '正在分析法兰尺寸',
+    })))
+    const read = await api.cadDrawing!({ action: 'read', sessionId: 'stream-test', jobId: accepted.jobId, afterSeq: 0 }) as {
+      snapshot: { message?: string; lastSeq: number; planning?: { stage: string } }
+    }
+    expect(read.snapshot.message).toBe('正在分析法兰尺寸')
+    expect(read.snapshot.planning?.stage).toBe('planning')
+    const textUpdate = updates.find(update => update.type === 'text_delta')
+    expect(textUpdate?.seq).toBeGreaterThan(0)
+    expect(textUpdate?.seq).toBeGreaterThan(updates.find(update => update.type === 'accepted')?.seq ?? 0)
+    const cancelled = api.cadDrawing!({ action: 'cancel', sessionId: 'stream-test', jobId: accepted.jobId })
+    await cancelled
+    expect(planningSignal?.aborted).toBe(true)
+    streamController!.error(new Error('test_stream_aborted'))
+    unsubscribe()
+  } finally {
+    electron.ipcRenderer.invoke.mockReset()
+    electron.ipcRenderer.on.mockReset()
+    rmSync(directory, { recursive: true })
+  }
 })
 
 it('limits product documents to update status and a native confirmation action', async () => {
@@ -152,26 +464,6 @@ it.each(['dsh-app://app/', 'dsh-app://shell/plugin-manager.html', 'https://examp
     expect(syncWindowsAppearance).toHaveBeenCalledTimes(url === 'dsh-app://app/' ? 1 : 0)
   },
 )
-
-it('moves welcome-entry focus to the document without changing keyboard tab order', async () => {
-  const dom = new JSDOM('<body><button>Sidebar</button><input></body>')
-  try {
-    vi.stubGlobal('document', dom.window.document)
-    vi.stubGlobal('location', new URL('dsh-app://app/'))
-    await import('../src/preload-app.ts')
-    const enter = electron.ipcRenderer.on.mock.calls.find(([channel]) => channel === DESKTOP_IPC.enterWorkspace)![1] as () => void
-    const button = dom.window.document.querySelector('button')!
-    button.focus()
-    enter()
-    expect(dom.window.document.activeElement).toBe(dom.window.document.body)
-    expect(dom.window.document.body.hasAttribute('tabindex')).toBe(false)
-    expect(button.tabIndex).toBe(0)
-    dom.window.document.body.setAttribute('tabindex', '-1')
-    button.focus()
-    enter()
-    expect(dom.window.document.body.getAttribute('tabindex')).toBe('-1')
-  } finally { dom.window.close() }
-})
 
 it.each(['win32', 'darwin'] as const)('installs the embedded mandatory UI only in the Windows app document (%s)', async (platform) => {
   vi.stubGlobal('process', { ...process, platform })

@@ -457,6 +457,24 @@ describe('mode-aware wire contribution', () => {
     expect(runtime.lastRequest).toBeUndefined()
   })
 
+  it('rejects host programs before starting the runtime in the managed desktop', async () => {
+    const { ctx, runtime } = await setup({ mode: 'ptc' })
+    const { agent } = await mintAgentScope(ctx, 'managed-desktop')
+    const previous = process.env.HALV_DESKTOP_ISOLATED
+    process.env.HALV_DESKTOP_ISOLATED = '1'
+    try {
+      const result = await executeCall(ctx, {
+        agent, signal: testToolSignal, callId: brandString<ToolCallId>('managed-desktop-program'),
+        name: RUN_CODE_NAME, arguments: { code: 'program', description: 'Run a program' },
+      })
+      expect(result.error?.message).toContain('requires a container-backed program runtime')
+      expect(runtime.lastRequest).toBeUndefined()
+    } finally {
+      if (previous === undefined) delete process.env.HALV_DESKTOP_ISOLATED
+      else process.env.HALV_DESKTOP_ISOLATED = previous
+    }
+  })
+
   it('waits for its runtime and follows runtime withdrawal and replacement', async () => {
     const ctx = new Context()
     onTestFinished(async () => { await ctx.fiber.dispose() })

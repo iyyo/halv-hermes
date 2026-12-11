@@ -1,11 +1,14 @@
 /** Parent-process ownership of the private Desktop authentication handshake. */
 import { randomBytes } from 'node:crypto'
 import type { ChildProcess } from 'node:child_process'
+import type { CadManagementAccess } from './cad-management.ts'
 
 /** One credential and one delivery operation for an owned Host process. */
 export class DesktopParentAuthentication {
   readonly #secret = randomBytes(32).toString('base64url')
   #delivery: Promise<void> | undefined
+
+  constructor(private readonly management?: CadManagementAccess) {}
 
   /**
    * Deliver the private credential once after the Host announces startup.
@@ -16,7 +19,7 @@ export class DesktopParentAuthentication {
     return this.#delivery ??= new Promise<void>((resolve, reject) => {
       const failed = (): void => { reject(new Error('dsh desktop host authentication handoff failed')) }
       try {
-        channel.send({ type: 'desktop-auth', secret: this.#secret }, (error) => {
+        channel.send({ type: 'desktop-auth', secret: this.#secret, ...(this.management ? { management: this.management } : {}) }, (error) => {
           if (error !== null) failed()
           else resolve()
         })

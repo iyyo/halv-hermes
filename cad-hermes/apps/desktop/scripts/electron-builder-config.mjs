@@ -10,6 +10,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import {
   resolveDesktopAppId,
+  resolveDesktopProductName,
   resolveMacOSNotarizationEnvironment,
   resolveMacOSSigningEnvironment,
 } from './desktop-release-environment.mjs'
@@ -38,6 +39,8 @@ import {
   verifyMacOSAppUpdateConfig,
   writeMacOSAppUpdateConfig,
 } from './macos-app-update-config.mjs'
+
+const APP_ROOT = fileURLToPath(new URL('..', import.meta.url))
 
 /**
  * Create electron-builder configuration from one release environment.
@@ -68,7 +71,13 @@ export function createElectronBuilderConfig(
   if (skipNotarization && (unsigned || resolvedPlatform !== 'darwin')) throw new Error('Skipping notarization requires a signed macOS build')
   const packagesMacOS = targetPlatform === 'darwin' || (targetPlatform === undefined && hostPlatform === 'darwin')
   const packagesWindows = resolvedPlatform === 'win32'
-  const policy = packagesMacOS && unsigned ? undefined : resolveDesktopPolicyEnvironment(env)
+  const cadOrigin = env.CAD_HERMES_RELEASE_ORIGIN
+  const cadLocalTest = env.CAD_HERMES_LOCAL_INSTALLER === '1'
+  if (cadLocalTest && (!packagesWindows || !unsigned || cadOrigin)) {
+    throw new Error('CAD_HERMES_LOCAL_INSTALLER requires an unsigned Windows build without a release origin')
+  }
+  if (packagesWindows && !unsigned && !cadOrigin) throw new Error('CAD_HERMES_RELEASE_ORIGIN is required for signed Windows releases')
+  const policy = cadOrigin || cadLocalTest || (packagesMacOS && unsigned) ? undefined : resolveDesktopPolicyEnvironment(env)
   if (resolvedPlatform === 'win32') installWindowsDirectoryInstaller()
   const macOSSigning = packagesMacOS && !unsigned ? resolveMacOSSigningEnvironment(env) : undefined
   if (packagesMacOS && !unsigned && !skipNotarization) resolveMacOSNotarizationEnvironment(env)
@@ -102,10 +111,23 @@ export function createElectronBuilderConfig(
         },
       })
     : undefined
+  const cadBridgeDll = join(APP_ROOT, 'native', 'cad-bridge', 'bin', 'Release', 'net8.0-windows', 'CadBridge.dll')
   if (windowsSigner !== undefined) {
     installWindowsNsisBootstrapSigner({ sign: windowsSigner })
   }
-  const update = unsigned ? undefined : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
+  let update
+  if (cadOrigin) {
+    const url = new URL(cadOrigin)
+    if (url.protocol !== 'https:' || url.href !== url.origin + '/') {
+      throw new Error('CAD_HERMES_RELEASE_ORIGIN must be an HTTPS origin')
+    }
+    if (resolvedPlatform !== 'win32' || unsigned || windowsSigner === undefined) {
+      throw new Error('HALV CAD managed releases require a signed Windows installer')
+    }
+    update = { publicUrl: new URL('/cad/desktop/updates/', url).href, channel: 'stable' }
+  } else if (!unsigned) {
+    update = resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
+  }
   if (preparedRuntime !== undefined) buildPaths.dsh = preparedRuntime
   // electron-builder merges extraMetadata into the packaged manifest, so a build version here reaches
   // the artifact names, the update feed, and the installed app.getVersion() the updater compares against.
@@ -114,19 +136,21 @@ export function createElectronBuilderConfig(
   const packaged = resolveDesktopBuildCommit(env)
   return {
     appId,
-    protocols: [{ name: 'DeepSeek Harness', schemes: ['dsh'] }],
+    protocols: [{ name: cadOrigin ? 'HALV CAD' : 'DeepSeek Harness', schemes: ['dsh'] }],
     extraMetadata: {
       dshDesktopAppId: appId,
+      ...(cadOrigin ? { cadHermesManagementOrigin: cadOrigin } : {}),
+      ...(cadLocalTest ? { cadHermesLocalInstaller: true } : {}),
       dshDesktopUpdateChannel: update?.channel ?? resolveDesktopUpdateChannel(env),
       ...(policy === undefined ? {} : { dshMandatoryUpdatePolicy: policy }),
       ...buildVersion === productVersion ? {} : { version: buildVersion },
       ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },
     },
-    productName: 'DeepSeek Harness',
+    productName: resolveDesktopProductName(env),
     // The default copyright uses author.name; this line names the product instead.
     copyright: `Copyright © ${new Date().getFullYear()} \${productName}`,
     // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
-    artifactName: `deepseek-harness-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
+    artifactName: `${cadLocalTest ? 'halv-cad-local' : cadOrigin ? 'halv-cad' : 'deepseek-harness'}-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
     directories: { output: output.directory },
     asar: true,
     electronDist: buildPaths.electron,
@@ -153,6 +177,7 @@ export function createElectronBuilderConfig(
       'lib/preload-mandatory.cjs',
       'lib/preload-platform-account.cjs',
       'lib/preload-update-dialog.cjs',
+      'lib/preload-cad-activation.cjs',
       'lib/preload-welcome.cjs',
       ...sharedTextureAddonNames(resolvedPlatform).map(name => `lib/native/${resolvedPlatform}-${resolvedArch}/${name}.node`),
       ...(sharedTextureAddonNames(resolvedPlatform).includes('frame-forwarding') ? [`${receiverBase}.json`, `${receiverBase}.LICENSE`] : []),
@@ -168,9 +193,12 @@ export function createElectronBuilderConfig(
     asarUnpack: unpack,
     extraResources: [
       { from: buildPaths.runtime, to: 'runtime' },
+      { from: fileURLToPath(new URL('../../../skills/', import.meta.url)), to: 'halv/skills' },
+      { from: fileURLToPath(new URL('../../../cad-hermes.patch.yml', import.meta.url)), to: 'halv/cad-hermes.patch.yml' },
       { from: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)), to: 'icon.png' },
       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
       ...(packagesWindows ? [{ from: fileURLToPath(new URL('../resources/tray-windows.ico', import.meta.url)), to: 'tray.ico' }] : []),
+      ...(windowsSigner === undefined ? [] : [{ from: cadBridgeDll, to: 'halv/cad-bridge/CadBridge.dll' }]),
     ],
     mac: {
       icon: fileURLToPath(new URL('../resources/icon-macos.png', import.meta.url)),
@@ -197,6 +225,9 @@ export function createElectronBuilderConfig(
       writeUpdateInfo: false,
     },
     beforePack: async context => {
+      if (windowsSigner !== undefined) await readFile(cadBridgeDll).catch(error => {
+        throw new Error('desktop package: signed Windows CAD bridge build is missing', { cause: error })
+      })
       await verifySharedTextureAddons(fileURLToPath(new URL('..', import.meta.url)), { platform: resolvedPlatform, arch: resolvedArch })
       const office = await officePackageDirectories(buildPaths.dsh, { platform: resolvedPlatform, arch: resolvedArch })
       const patterns = office.map(directory => `**/${relative(buildPaths.dsh, directory).split(sep).join('/')}/**/*`)

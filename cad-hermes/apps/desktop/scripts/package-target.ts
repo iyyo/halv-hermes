@@ -420,6 +420,10 @@ export async function packageTarget(
   run: ReturnType<typeof createPackagingRun> | undefined,
 ): Promise<void> {
   const { target } = invocation
+  const autoCadDir = target.platform === 'win32' && !invocation.unsigned ? environment.CAD_BRIDGE_AUTOCAD_DIR : undefined
+  if (target.platform === 'win32' && !invocation.unsigned && (autoCadDir === undefined || autoCadDir.trim() === '')) {
+    throw new Error('desktop package: signed Windows CAD bridge build requires CAD_BRIDGE_AUTOCAD_DIR on the release runner')
+  }
   const execute = (args: readonly string[], env: NodeJS.ProcessEnv, cwd: string = APP_ROOT) => runPnpm(args, env, cwd, run)
   const journal = target.platform === 'darwin' ? process.env.DSH_DESKTOP_PACKAGING_RUN_DIR : undefined
   const proxyEvent = (status: string) => { if (journal) recordPackagingEvent(journal, { type: 'notarization-proxy', status }) }
@@ -480,6 +484,13 @@ export async function packageTarget(
   }
   await execute(invocation.unsigned ? ['run', 'build', '--profile', 'local'] : ['run', 'build:official'], buildEnv, REPOSITORY_ROOT)
   if (target.platform === 'darwin' || target.platform === 'win32') await execute(['run', 'build:native', '--arch', target.arch], buildEnv)
+  if (target.platform === 'win32' && !invocation.unsigned) {
+    if (run === undefined) throw new Error('desktop package: signed Windows CAD bridge build requires a supervised run')
+    await run.run('build:cad-bridge', 'dotnet', [
+      'build', join(APP_ROOT, 'native', 'cad-bridge', 'CadBridge.csproj'), '-c', 'Release',
+      `-p:AutoCADDir=${autoCadDir}`,
+    ], { cwd: APP_ROOT, env: { ...buildEnv, DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false' }, timeoutMs: 120_000 })
+  }
   let preparationFailure: { error: unknown } | undefined
   const executePreparation = async (args: readonly string[], env: NodeJS.ProcessEnv, cwd?: string): Promise<void> => {
     if (preparationFailure !== undefined) throw preparationFailure.error
