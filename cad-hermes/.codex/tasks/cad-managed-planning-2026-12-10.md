@@ -1,0 +1,6 @@
+# HALV CAD 受管绘图规划接线
+
+- 正式 Electron `dshDesktop.cadDrawing` preload 进入主进程 `CadDrawingIpc`。任务先 POST `/cad/desktop/drawing-jobs` 固定配置版本，成功后才以相同 UUID 和 `X-Cad-Job-Id` POST `/cad/desktop/v1/chat/completions`。HTTP 拒绝、无效绑定、SSE 断流或模型错误均持久化规划失败并阻止尺寸确认。凭据只从主进程 activation 获取，renderer 不持有凭据或模型请求能力。
+- SSE `text_delta` 到达后立即持久化并通过主进程事件通道推送 renderer，planner 继续读取 tool-call 增量并只在 `tool_calls` 结束及 `[DONE]` 后解析配方 JSON。后台绑定成功后持久化并推送 `accepted`，start IPC 随即返回 `jobId`，完整规划在后台运行。规划参数必须与用户已提交尺寸一致。缺项显示破折号并可补全，修订产生新 revision，旧 revision 拒绝确认，已确认任务可创建带 `sourceJobId` 的改版任务。取消会中止仍在运行的规划控制器。CAD 写入仍受生产 `readiness.current()` 门控。
+- 正式 preload + 主进程 IPC 集成场景模拟 HTTP/SSE，验证后台拒绝不调用模型、断流不生成配方或批次、重复绑定复用 jobId、缺项确认拒绝、旧修订拒绝、改版任务引用来源、在途取消、进程重开持久化、慢绑定时 1 秒内受理、旧规划忽略 abort 后迟到结果不污染新修订或取消终态、首个文本增量落盘后推送及增量游标顺序。`pnpm exec vitest run apps/desktop/tests/preload-app.spec.ts --reporter=verbose` 32 项通过。主进程 `pnpm exec tsc --project apps/desktop/tsconfig.host.json --noEmit` 与渲染进程 `pnpm exec tsc --project apps/desktop/tsconfig.client.json --noEmit` 均通过。
+- 当前测试模拟后台和 CAD 回执，不能算 AutoCAD 实机验收。运行时 Node 为 22.17.0，低于仓库声明的 `^24.22.3 || >=26.13.1`，这些测试尚待受支持 Node 版本复验。`main.ts` 的生产 CAD readiness 仍固定返回 undefined，故真实 CAD 绘图继续关闭。未启动后台服务或操作数据库，未部署、合并。全仓 `git diff --check` 另被工作区既有 admin 兄弟项目 CRLF/trailing-space 改动报错，未改这些文件。
