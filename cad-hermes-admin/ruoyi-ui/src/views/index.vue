@@ -27,8 +27,8 @@ const permission = usePermissionStore()
 const modules = [
   { title: '桌面端', icon: Monitor, featured: true, paths: ['/desktop-management'] },
   { title: '系统管理', icon: Setting, paths: ['/system/user', '/system/role', '/system/menu', '/system/config'] },
-  { title: '系统监控', icon: DataAnalysis, paths: ['/monitor/online', '/monitor/job', '/monitor/server'] },
-  { title: '系统工具', icon: Tools, paths: ['/tool/build', '/tool/gen', '/tool/swagger'] },
+  { title: '系统监控', icon: DataAnalysis, paths: ['/monitor/online', '/monitor/server'] },
+  { title: '系统工具', icon: Tools, paths: ['/tool/build', '/tool/swagger'] },
 ]
 
 const sections = computed(() => {

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "skillId": "omnicad-drafting",
+  "version": "1.0.1",
+  "name": "CAD 图纸",
+  "description": "生成可编辑的 CAD 图纸。",
+  "minClientVersion": "0.0.0",
+  "entry": "SKILL.md",
+  "runtime": { "kind": "host-tool", "tools": ["halv_cad_draft"] }
+}

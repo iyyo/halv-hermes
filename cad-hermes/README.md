@@ -14,6 +14,10 @@ DeepSeek Harness is in _developer preview_ and iterating rapidly. **THERE WILL B
 
 Review the [safety notice](SAFETY.md) before running the project.
 
+>
+> 已配置 start-halv-cad.cmd。以后双击它，或在 PowerShell 运行： 'E:\halv\cad-hermes\start-halv-cad.cmd'
+
+
 ## Run
 
 ### Run from `npm`

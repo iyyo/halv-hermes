@@ -7,13 +7,23 @@ window.addEventListener('DOMContentLoaded', () => {
   const button = form?.querySelector('button')
   const status = document.getElementById('status')
   if (!form || !input || !button || !status) return
-  ipcRenderer.on('cad-activation:message', (_event, message: string) => { status.textContent = message })
+  let retrySaved = false
+  ipcRenderer.on('cad-activation:message', (_event, message: string, retry: boolean) => {
+    retrySaved = retry
+    input.closest('label')?.toggleAttribute('hidden', retry)
+    input.required = !retry
+    button.textContent = retry ? '重试连接' : '激活'
+    document.title = retry ? 'HALV CAD 连接管理服务' : '激活 HALV CAD'
+    const heading = document.querySelector('h1')
+    if (heading) heading.textContent = retry ? '管理服务暂时不可用' : '激活 HALV CAD'
+    status.textContent = message
+  })
   form.addEventListener('submit', event => {
     event.preventDefault()
     if (button.disabled) return
     button.disabled = true
     input.disabled = true
-    status.textContent = '正在验证激活码…'
+    status.textContent = retrySaved ? '正在重试连接…' : '正在验证激活码…'
     void ipcRenderer.invoke('cad-activation:submit', input.value).then((message: string) => {
       status.textContent = message
     }).catch(() => {

@@ -58,13 +58,13 @@
     </div>
     <div class="center-board">
       <div class="action-bar">
-        <el-button icon="Download" type="primary" text @click="download">
+        <el-button icon="Download" @click="download">
           导出vue文件
         </el-button>
-        <el-button class="copy-btn-main" icon="DocumentCopy" type="primary" text @click="copy">
+        <el-button class="copy-btn-main" icon="DocumentCopy" @click="copy">
           复制代码
         </el-button>
-        <el-button class="delete-btn" icon="Delete" text @click="empty" type="danger">
+        <el-button class="delete-btn" icon="Delete" plain @click="empty" type="danger">
           清空
         </el-button>
       </div>
@@ -144,7 +144,7 @@ function download() {
   operationType.value = 'download'
 }
 function empty() {
-  proxy.$modal.confirm('确定要清空所有组件吗？', '提示', { type: 'warning' }).then(() => {
+  proxy.$modal.confirm('确定要清空所有组件吗？', { confirmButtonType: 'danger', confirmButtonText: '清空' }).then(() => {
       idGlobal.value = 100
       drawingList.value = []
       cleanDrawingDefaultValue()

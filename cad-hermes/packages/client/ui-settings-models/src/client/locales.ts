@@ -6,6 +6,8 @@ export const en = {
   deepSeekAccount: 'DeepSeek Account',
   title: 'Models',
   intro: 'Enter your API keys to use models from the following providers.',
+  managedIntro: 'Models are managed in the HALV CAD admin console.',
+  managedEmpty: 'No enabled models in the admin console.',
   edit: 'Edit',
   editProvider: 'Edit {provider}',
   remove: 'Delete',
@@ -185,6 +187,8 @@ export const zh: { [Key in keyof typeof en]: string } = {
   deepSeekAccount: 'DeepSeek 账号',
   title: '模型',
   intro: '填入各提供商的 API 密钥即可使用其模型。',
+  managedIntro: '模型由 HALV CAD 管理后台统一配置。',
+  managedEmpty: '管理后台暂无已启用的模型。',
   edit: '编辑',
   editProvider: '编辑 {provider}',
   remove: '删除',
@@ -357,6 +361,8 @@ export const zh: { [Key in keyof typeof en]: string } = {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  managedIntro: en.managedIntro,
+  managedEmpty: en.managedEmpty,
   'nav': 'モデル',
   'deepSeekAccount': 'DeepSeekアカウント',
   'title': 'モデル',
@@ -533,6 +539,8 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  managedIntro: en.managedIntro,
+  managedEmpty: en.managedEmpty,
   nav: 'Modelos',
   deepSeekAccount: 'Cuenta DeepSeek',
   title: 'Modelos',
@@ -709,6 +717,8 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  managedIntro: en.managedIntro,
+  managedEmpty: en.managedEmpty,
   nav: 'Modèles',
   deepSeekAccount: 'Compte DeepSeek',
   title: 'Modèles',
@@ -885,6 +895,8 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  managedIntro: en.managedIntro,
+  managedEmpty: en.managedEmpty,
   nav: 'Modelle',
   deepSeekAccount: 'DeepSeek-Konto',
   title: 'Modelle',
@@ -1061,6 +1073,8 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  managedIntro: en.managedIntro,
+  managedEmpty: en.managedEmpty,
   nav: 'Модели',
   deepSeekAccount: 'DeepSeek Аккаунт',
   title: 'Модели',
@@ -1237,6 +1251,8 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  managedIntro: en.managedIntro,
+  managedEmpty: en.managedEmpty,
   nav: 'Modelos',
   deepSeekAccount: 'DeepSeek Conta',
   title: 'Modelos',

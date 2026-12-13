@@ -4,8 +4,10 @@ import type { CadDrawingSaveRunner } from './cad-drawing-save.ts'
 import type { DrawingSave, DrawingSaveResult } from './cad-drawing-events.ts'
 import type { CadNativeReadiness } from './cad-native-readiness.ts'
 import { nativeSaveResult } from './cad-native-protocol.ts'
+import type { FlangeOperation } from './cad-flange.ts'
 
 export interface CadSystemFiles {
+  archive?(jobId: string, path: string, preview: readonly FlangeOperation[]): Promise<void>
   choosePath(): Promise<string | undefined>
   open(path: string, reveal: boolean): Promise<void>
 }
@@ -13,6 +15,10 @@ export interface CadSystemFiles {
 export class CadNativeSaveRunner implements CadDrawingSaveRunner {
   readonly #outcomes = new Map<string, { request: DrawingSave; connection: string; result: DrawingSaveResult }>()
   readonly timeoutMs = 30_000
+
+  async archive(request: DrawingSave, preview: readonly FlangeOperation[]): Promise<void> {
+    await this.files.archive?.(request.jobId, request.path, preview)
+  }
 
   constructor(private readonly native: CadNativeReadiness, private readonly files: CadSystemFiles) {}
 

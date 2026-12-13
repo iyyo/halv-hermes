@@ -35,7 +35,6 @@ try {
       transport.__DSH_TRANSPORT__ = { ownsHost: true, streamBaseUrl }
       await applyIndexInjections(injections, loadDesktopScript)
       gate.resolve()
-      if ('dshDesktop' in globalThis) void loadDesktopScript('/cad-drawing-panel.js').catch(console.error)
     }).catch((error: unknown) => { gate.reject(error) })
   }
   void entry.run(desktop === undefined ? undefined : reportFailure)

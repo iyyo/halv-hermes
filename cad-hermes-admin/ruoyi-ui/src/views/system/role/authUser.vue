@@ -21,7 +21,7 @@
             />
          </el-form-item>
          <el-form-item>
-            <el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button>
+            <el-button type="primary" icon="Search" @click="handleQuery">查询</el-button>
             <el-button icon="Refresh" @click="resetQuery">重置</el-button>
          </el-form-item>
       </el-form>
@@ -30,7 +30,7 @@
          <el-col :span="1.5">
             <el-button
                type="primary"
-               plain
+
                icon="Plus"
                @click="openSelectUser"
                v-hasPermi="['system:role:add']"
@@ -48,8 +48,8 @@
          </el-col>
          <el-col :span="1.5">
             <el-button 
-               type="warning" 
-               plain 
+
+
                icon="Close"
                @click="handleClose"
             >关闭</el-button>
@@ -75,7 +75,7 @@
          </el-table-column>
          <el-table-column label="操作" align="center" class-name="small-padding fixed-width">
             <template #default="scope">
-               <el-button link type="primary" icon="CircleClose" @click="cancelAuthUser(scope.row)" v-hasPermi="['system:role:remove']">取消授权</el-button>
+               <el-button link type="danger" icon="CircleClose" @click="cancelAuthUser(scope.row)" v-hasPermi="['system:role:remove']">取消授权</el-button>
             </template>
          </el-table-column>
       </el-table>
@@ -155,7 +155,7 @@ function openSelectUser() {
 
 /** 取消授权按钮操作 */
 function cancelAuthUser(row) {
-  proxy.$modal.confirm('确认要取消该用户"' + row.userName + '"角色吗？').then(function () {
+  proxy.$modal.confirm('确认要取消该用户"' + row.userName + '"角色吗？', { confirmButtonType: 'danger', confirmButtonText: '取消授权' }).then(function () {
     return authUserCancel({ userId: row.userId, roleId: queryParams.roleId })
   }).then(() => {
     getList()
@@ -167,7 +167,7 @@ function cancelAuthUser(row) {
 function cancelAuthUserAll() {
   const roleId = queryParams.roleId
   const uIds = userIds.value.join(",")
-  proxy.$modal.confirm("是否取消选中用户授权数据项?").then(function () {
+  proxy.$modal.confirm("是否取消选中用户授权数据项?", { confirmButtonType: 'danger', confirmButtonText: '取消授权' }).then(function () {
     return authUserCancelAll({ roleId: roleId, userIds: uIds })
   }).then(() => {
     getList()

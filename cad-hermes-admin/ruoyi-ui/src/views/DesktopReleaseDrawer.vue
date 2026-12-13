@@ -7,7 +7,7 @@
       </el-form-item>
       <el-form-item label="安装包">
         <el-upload v-model:file-list="files" accept=".exe" :auto-upload="false" :limit="1" :disabled="publishing">
-          <el-button :disabled="publishing">选择 EXE</el-button>
+          <el-button icon="Upload" :disabled="publishing">选择 EXE</el-button>
           <template #tip><div class="el-upload__tip">签名 Windows 安装包，最大 1 GB</div></template>
         </el-upload>
       </el-form-item>
@@ -16,8 +16,8 @@
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button :disabled="publishing" @click="open = false">取消</el-button>
-      <el-button type="primary" :disabled="!version || !files.length" :loading="publishing" @click="publishRelease">
+      <el-button icon="Close" :disabled="publishing" @click="open = false">取消</el-button>
+      <el-button icon="Upload" type="primary" :disabled="!version || !files.length" :loading="publishing" @click="publishRelease">
         上传并发布
       </el-button>
     </template>

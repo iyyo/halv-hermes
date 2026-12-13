@@ -43,6 +43,8 @@ import type { PluginPackageRef, PluginRowRef, PluginsSubject } from './slot-cont
 import type { ConfigPageForm } from './slot-contract.ts'
 import { UpdateDialog, VersionSection } from './versions.tsx'
 import { BuildApproval } from './BuildApproval.tsx'
+import { CardHead } from './CardHead.tsx'
+import { HalvCadPlugins } from './HalvCadPlugins.tsx'
 import { BundleDetailSection } from './BundleDetailSection.tsx'
 import { ClientSyncNotice } from './ClientSyncNotice.tsx'
 import { FailureNotice } from './FailureNotice.tsx'
@@ -468,32 +470,6 @@ function packageStatus(pkg: PackageView): PackageStatus {
 function StatusTag({ status, t }: { readonly status: PackageStatus; readonly t: Translate }): ReactNode {
   const key = STATUS_TAG_KEYS[status]
   return key === undefined ? null : <Tag className={css.statusTag} tone="danger">{t(key)}</Tag>
-}
-
-/** The head every card shares: the artwork, the name that opens the page beside its tags, its one-liner, and what sits at the end. */
-function CardHead({ title, t, onOpen, icon, tags, description, end }: {
-  readonly title: string
-  readonly t: Translate
-  readonly onOpen: () => void
-  readonly icon: ReactNode
-  readonly tags?: ReactNode
-  readonly description: ReactNode
-  readonly end?: ReactNode
-}): ReactNode {
-  const descriptionId = useId()
-  return (
-    <div className={css.cardHead}>
-      <span className={css.cardIcon} aria-hidden="true">{icon}</span>
-      <div className={css.cardMain}>
-        <div className={css.titleRow}>
-          <button type="button" className={`${css.cardTitle} ${css.cardOpen}`} aria-label={t('openDetail', { name: title })} aria-describedby={description === undefined ? undefined : descriptionId} onClick={onOpen}>{title}</button>
-          {tags}
-        </div>
-        {description === undefined ? null : <span className={css.cardDesc} id={descriptionId}>{description}</span>}
-      </div>
-      {end === undefined ? null : <div className={css.cardEnd}>{end}</div>}
-    </div>
-  )
 }
 
 /** First-read placeholders share the core configuration group's card and text-line layout. */
@@ -1636,6 +1612,10 @@ function ConfirmDialog({ name, t, onConfirm, onCancel }: {
 
 /** Render the plugin manager: the official plugins and installed bundles, their pages, the install dialog, and the confirmation. */
 export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
+  return '__HALV_CAD_DESKTOP__' in window ? <HalvCadPlugins t={props.t} /> : <StandardPluginManagerPage {...props} />
+}
+
+function StandardPluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const { t, ensure, renderSlot, resolveText } = props
   const Portal = props.useDocumentPortal()
   const configurations = props.useConfigurations(snapshot => snapshot.view?.namespaces)

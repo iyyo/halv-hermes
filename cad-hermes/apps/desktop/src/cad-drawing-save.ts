@@ -1,8 +1,10 @@
 /** Coordinate final export through a trusted CAD runner. */
 import type { DrawingSave, DrawingSaveResult } from './cad-drawing-events.ts'
 import type { CadDrawingSession } from './cad-drawing-session.ts'
+import type { FlangeOperation } from './cad-flange.ts'
 
 export interface CadDrawingSaveRunner {
+  archive?(request: DrawingSave, preview: readonly FlangeOperation[]): Promise<void>
   /** Return the absolute DWG destination selected in the native dialog. */
   choosePath(): Promise<string | undefined>
   /** Write only through the specified connection and report saved after reopening and verifying the export. */
@@ -42,4 +44,14 @@ export async function saveDrawing(session: CadDrawingSession, jobId: string, run
     session.pause(jobId)
     throw error
   }
+  if (result === 'saved') archiveSavedDrawing(session, request, runner)
+}
+
+export function archiveSavedDrawing(session: CadDrawingSession, request: DrawingSave, runner: CadDrawingSaveRunner): void {
+  if (!runner.archive) return
+  const { snapshot } = session.read(request.jobId, Number.MAX_SAFE_INTEGER)
+  const preview = snapshot.batches.flatMap(({ batch }) => batch.operations)
+  void runner.archive(request, preview).catch(_archiveError => {
+    console.warn('CAD 图纸已保存在本机，后台归档失败')
+  })
 }

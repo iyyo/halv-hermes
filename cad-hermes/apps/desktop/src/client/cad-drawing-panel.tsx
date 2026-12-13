@@ -1,13 +1,16 @@
 /** Mount the desktop drawing controls beside the production session composer. */
 import { useEffect, useState, type FormEvent } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
+import { Input } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Input.tsx'
+import './cad-drawing-panel.css'
 import { CadDrawingCard, type CadDrawingCardCopy } from './CadDrawingCard.tsx'
 import { drawingIsTerminal, type DrawingSnapshot } from '../cad-drawing-events.ts'
 import type { CadNativeStatus } from '../cad-native-status.ts'
 import { DraftRetry, nativeDiagnosis, nativeStatus, stages } from './cad-drawing-native.tsx'
+import { LocalCadProgress } from './cad-local-progress.tsx'
 
-const zh = document.documentElement.lang.startsWith('zh')
-const copy: CadDrawingCardCopy = zh ? {
+const drawingCopy = (zh: boolean): CadDrawingCardCopy => zh ? {
   title: '法兰图纸', outline: '轮廓', holes: '孔位', dimensions: '尺寸', outerDiameter: '外径', boreDiameter: '内径',
   holeCount: '孔数', holeDiameter: '孔径', pitchDiameter: '孔中心圆直径', startAngle: '起始角', direction: '方向',
   clockwise: '顺时针', counterclockwise: '逆时针', confirm: '确认尺寸', confirmationFailed: '确认失败，请刷新配方后重试。',
@@ -25,6 +28,15 @@ type View = { snapshot: DrawingSnapshot; cadReady: boolean; phase: DrawingSnapsh
 const desktop = (window as Window & { dshDesktop?: { cadDrawing(request: unknown): Promise<unknown> } }).dshDesktop
 const dimensions = ['outerDiameter', 'boreDiameter', 'holeCount', 'holeDiameter', 'pitchDiameter', 'startAngleDegrees'] as const
 function Panel({ sessionId }: { sessionId: string }) {
+  const [zh, setZh] = useState(() => document.documentElement.lang.startsWith('zh'))
+  const copy = drawingCopy(zh)
+  useEffect(() => {
+    const update = () => setZh(document.documentElement.lang.startsWith('zh'))
+    const observer = new MutationObserver(update)
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] })
+    update()
+    return () => observer.disconnect()
+  }, [])
   const [views, setViews] = useState<View[]>()
   const [ready, setReady] = useState(false)
   const [native, setNative] = useState<CadNativeStatus>()
@@ -66,8 +78,10 @@ function Panel({ sessionId }: { sessionId: string }) {
       }
     }
     void refresh()
-    const unsubscribe = (window as Window & { dshDesktop?: { cadDrawingSubscribe?: (listener: (event: { sessionId: string }) => void) => () => void } })
-      .dshDesktop?.cadDrawingSubscribe?.(event => { if (event.sessionId === sessionId || event.sessionId === '') void refresh() })
+    const unsubscribe = (window as Window & { dshDesktop?: { cadDrawingSubscribe?: (listener: (event: { sessionId: string; type: string }) => void) => () => void } })
+      .dshDesktop?.cadDrawingSubscribe?.(event => {
+        if (!event.type.startsWith('local-') && (event.sessionId === sessionId || event.sessionId === '')) void refresh()
+      })
     return () => { stopped = true; clearTimeout(timer); unsubscribe?.() }
   }, [sessionId])
   const start = async (event: FormEvent<HTMLFormElement>) => {
@@ -101,12 +115,16 @@ function Panel({ sessionId }: { sessionId: string }) {
     }
   }
   if (!views) return historyFailure ? <p role="alert">{zh ? '无法读取绘图历史，请检查会话日志' : 'Could not read drawing history. Check the session journal.'} ({historyFailure})</p> : null
-  return <details>
-    <summary>{zh ? '受管绘图' : 'Managed drawing'}</summary>
-    {!ready && <p role="status">{copy.cadUnavailable}</p>}
-    {native && <div>
-      <p role="status">{checkingNative ? (zh ? '正在检查 AutoCAD' : 'Checking AutoCAD') : nativeStatus(native.state)}</p>
-      {nativeDiagnosis(native) && <p role="alert">{nativeDiagnosis(native)}</p>}
+  const diagnosis = native && nativeDiagnosis(native, zh)
+  return <details className="halv-drawing">
+    <summary>
+      {zh ? 'CAD 绘图' : 'CAD drawing'}
+      <span data-ready={ready}>{ready ? (zh ? '已就绪' : 'Ready') : copy.cadUnavailable}</span>
+    </summary>
+    <div className="halv-drawing-body">
+    {native && <div className="halv-drawing-status">
+      <p role="status">{checkingNative ? (zh ? '正在检查 AutoCAD' : 'Checking AutoCAD') : nativeStatus(native.state, zh)}</p>
+      {diagnosis && <p role="alert">{diagnosis}</p>}
       {native.candidates.some(candidate => candidate.signature !== 'Valid' && candidate.signature !== 'MissingExecutable') &&
         <p role="status">{zh
           ? 'AutoCAD 主程序签名状态为警告，不单独阻止连接；绘图桥接签名与管道安全校验仍必须通过。'
@@ -116,11 +134,11 @@ function Panel({ sessionId }: { sessionId: string }) {
           ? (zh ? 'Autodesk Authenticode 有效' : 'Autodesk Authenticode valid')
           : `${zh ? '主程序签名警告' : 'Executable signature warning'} (${candidate.signature})`}
       </li>)}</ul>}
-      <button type="button" disabled={checkingNative} onClick={() => {
+      <Button size="sm" variant="outline" disabled={checkingNative} onClick={() => {
         setCheckingNative(true)
         void desktop?.cadDrawing({ action: 'refresh-native', sessionId }).then(result => setNative(result as CadNativeStatus))
           .catch(() => setNative({ state: 'scan_failed', candidates: [] })).finally(() => setCheckingNative(false))
-      }}>{native.failure ? (zh ? '重试 CAD 连接' : 'Retry CAD connection') : (zh ? '重新检测' : 'Check again')}</button>
+      }}>{native.failure ? (zh ? '重试 CAD 连接' : 'Retry CAD connection') : (zh ? '重新检测' : 'Check again')}</Button>
     </div>}
     {failure && <p role="alert">{failure}</p>}
     <form key={editing ? `${editing.jobId}:${editing.revision}` : 'new'} onSubmit={event => { void start(event) }}>
@@ -128,12 +146,12 @@ function Panel({ sessionId }: { sessionId: string }) {
         <legend>{editing ? (editing.confirmed ? (zh ? '改版尺寸（毫米）' : 'Revised dimensions (mm)')
           : (zh ? '补充或修改尺寸（毫米）' : 'Edit dimensions (mm)')) : (zh ? '法兰尺寸（毫米）' : 'Flange dimensions (mm)')}</legend>
         {dimensions.map(key =>
-          <label key={key}>{copy[key === 'startAngleDegrees' ? 'startAngle' : key]} <input name={key} type="number"
+          <label key={key}>{copy[key === 'startAngleDegrees' ? 'startAngle' : key]} <Input name={key} type="number"
             defaultValue={editing?.recipe[key]} step={key === 'holeCount' ? 1 : 'any'} /></label>)}
         <label>{copy.direction} <select name="direction" defaultValue={editing?.recipe.direction ?? 'counterclockwise'}>
           <option value="counterclockwise">{copy.counterclockwise}</option><option value="clockwise">{copy.clockwise}</option>
         </select></label>
-        <button type="submit">{zh ? '提交尺寸' : 'Submit dimensions'}</button>
+        <Button size="sm" variant="primary" type="submit">{zh ? '提交尺寸' : 'Submit dimensions'}</Button>
         {editing && <button type="button" onClick={() => setEditing(undefined)}>{zh ? '返回新建' : 'Back to new task'}</button>}
       </fieldset>
     </form>
@@ -142,7 +160,7 @@ function Panel({ sessionId }: { sessionId: string }) {
         retry={() => { void command('retry-draft', snapshot.jobId) }} />}
       {snapshot.sourceJobId && <p>{zh ? '改版来源' : 'Revised from'} {snapshot.sourceJobId}</p>}
       {phase === 'waiting_confirmation' && snapshot.planning && <p role={snapshot.planning.error ? 'alert' : 'status'}>
-        {stages[snapshot.planning.stage]} {snapshot.planning.error}
+        {stages(zh)[snapshot.planning.stage]} {snapshot.planning.error}
       </p>}
       {snapshot.message && <p>{snapshot.message}</p>}
       {phase === 'waiting_confirmation' && (!snapshot.planning || snapshot.planning.stage === 'failed' ||
@@ -174,10 +192,15 @@ function Panel({ sessionId }: { sessionId: string }) {
         <button type="button" onClick={() => { void command('reveal', snapshot.jobId) }}>{zh ? '打开所在文件夹' : 'Show in folder'}</button>
       </>}
     </div>)}
+    </div>
   </details>
 }
 
 if (desktop?.cadDrawing) {
+  const stylesheet = document.createElement('link')
+  stylesheet.rel = 'stylesheet'
+  stylesheet.href = '/cad-drawing-panel.css'
+  document.head.append(stylesheet)
   const mounted = new Map<HTMLElement, { root: Root; id: string; node: HTMLElement }>()
   const refresh = () => {
     for (const [host, { root, id, node }] of mounted) {
@@ -194,11 +217,14 @@ if (desktop?.cadDrawing) {
       seat.prepend(node)
       const root = createRoot(node)
       mounted.set(host, { root, id, node })
-      root.render(<Panel sessionId={id} />)
+      root.render(<>
+        <LocalCadProgress sessionId={id} />
+        <Panel sessionId={id} />
+      </>)
     }
   }
   const observer = new MutationObserver(refresh)
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-conversation-session'] })
   refresh()
-  window.addEventListener('pagehide', () => { observer.disconnect() }, { once: true })
+  window.addEventListener('pagehide', () => { observer.disconnect(); stylesheet.remove() }, { once: true })
 }

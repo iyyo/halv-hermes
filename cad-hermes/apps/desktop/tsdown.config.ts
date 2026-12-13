@@ -95,7 +95,7 @@ export default defineConfig([
         define: { 'process.env.NODE_ENV': JSON.stringify('production') },
         build: {
           outDir: 'lib/welcome', emptyOutDir: false,
-          lib: { entry: 'src/client/cad-drawing-panel.tsx', formats: ['iife'], name: 'CadDrawingPanel', fileName: () => 'cad-drawing-panel.js' },
+          lib: { entry: 'src/client/cad-drawing-panel.tsx', formats: ['iife'], name: 'CadDrawingPanel', fileName: () => 'cad-drawing-panel.js', cssFileName: 'cad-drawing-panel' },
         },
       })
     },

@@ -13,6 +13,7 @@ import type { SharedTextureClientExport } from '@deepseek-ai/dsh-shared-texture/
 export const DESKTOP_IPC = {
   cadDrawing: 'dsh-desktop:cad-drawing',
   cadDrawingEvent: 'dsh-desktop:cad-drawing-event',
+  cadFileOpen: 'dsh-desktop:cad-file-open',
   fileSave: 'dsh-desktop:file-save',
   clipboardImageRead: 'dsh-desktop:clipboard-image-read',
   shortcutsInput: 'dsh-desktop:shortcuts-input',

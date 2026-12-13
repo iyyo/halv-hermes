@@ -1,7 +1,8 @@
 /** Desktop-main connection to the CAD Hermes management API. */
 import { readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { logCadRequest } from './cad-request-log.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
@@ -20,6 +21,7 @@ export interface CadManagementAccess {
 
 /** The server rejected the current activation code or device. */
 export class CadActivationRejected extends Error {}
+class CadManagementUnavailable extends Error {}
 
 /**
  * Resolve the locally provisioned management origin.
@@ -60,16 +62,30 @@ export async function requestCadManagement(origin: URL, path: string, options?: 
 async function requestWithKey(origin: URL, path: string, key: string, options?: { body: string; signal: AbortSignal }): Promise<Response> {
   if (!/^cad_[A-Za-z0-9_-]{43}$/.test(key)) throw new CadActivationRejected('激活码格式无效')
   const device = await readWindowsDeviceFingerprint()
-  const response = await fetch(new URL(path, origin), {
-    method: path === activationPath || options ? 'POST' : 'GET',
-    headers: { 'x-cad-desktop-key': key, 'x-cad-desktop-device': device,
-      ...(options ? { 'content-type': 'application/json' } : {}) },
-    ...(options ? { body: options.body } : {}),
-    redirect: 'error',
-    signal: options?.signal ?? AbortSignal.timeout(10_000),
-  })
+  const requestId = randomUUID()
+  const method = path === activationPath || options ? 'POST' : 'GET'
+  const metadata = { requestId, method, path: new URL(path, origin).pathname }
+  const start = performance.now()
+  logCadRequest('request_start', metadata)
+  let response: Response
+  try {
+    response = await fetch(new URL(path, origin), {
+      method,
+      headers: { 'x-request-id': requestId, 'x-cad-desktop-key': key, 'x-cad-desktop-device': device,
+        ...(options ? { 'content-type': 'application/json' } : {}) },
+      ...(options ? { body: options.body } : {}),
+      redirect: 'error',
+      signal: options?.signal ?? AbortSignal.timeout(10_000),
+    })
+  } catch (error) {
+    logCadRequest('request_failed', { ...metadata, durationMs: Math.round(performance.now() - start),
+      errorType: error instanceof Error ? error.name : 'unknown' })
+    throw error
+  }
+  logCadRequest('response_headers', { ...metadata, status: response.status, durationMs: Math.round(performance.now() - start) })
   if (options) return response
   if (response.status === 401) throw new CadActivationRejected('激活码无效、已停用、已过期或已绑定其他设备')
+  if (response.status >= 500 || response.status === 429) throw new CadManagementUnavailable()
   if (!response.ok) throw new Error(`CAD Hermes management request failed (HTTP ${response.status})`)
   return response
 }
@@ -99,7 +115,8 @@ async function verifyKey(origin: URL, path: string, key: string): Promise<void> 
 }
 
 /** Verify the saved credential or ask for activation before opening the workspace. */
-export async function authorizeCadDesktop(prompt: (activate: (key: string) => Promise<void>, message: string) => Promise<boolean>): Promise<boolean> {
+export async function authorizeCadDesktop(prompt: (activate: (key: string) => Promise<void>, message: string,
+  retry?: () => Promise<void>) => Promise<boolean>): Promise<boolean> {
   const { app, safeStorage } = await import('electron')
   const manifest: unknown = app.isPackaged ? JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8')) : undefined
   const localInstaller = typeof manifest === 'object' && manifest !== null &&
@@ -122,6 +139,7 @@ export async function authorizeCadDesktop(prompt: (activate: (key: string) => Pr
   }
   const file = join(app.getPath('userData'), 'cad-activation.bin')
   let message = ''
+  let retry: (() => Promise<void>) | undefined
   try {
     const encrypted = await readFile(file)
     let key: string | undefined
@@ -132,23 +150,28 @@ export async function authorizeCadDesktop(prompt: (activate: (key: string) => Pr
       message = '无法读取此设备保存的激活码，请重新输入。'
     }
     if (key !== undefined) {
-      await verifyKey(origin, '/cad/desktop/access', key)
-      activeKey = key
+      const savedKey = key
+      retry = async () => {
+        await verifyKey(origin, '/cad/desktop/access', savedKey)
+        activeKey = savedKey
+      }
+      await retry()
       return true
     }
   } catch (error) {
-    if (error instanceof CadActivationRejected) message = error.message
-    else if ((error instanceof DOMException && error.name === 'TimeoutError') ||
+    if (error instanceof CadActivationRejected) { message = error.message; retry = undefined }
+    else if (error instanceof CadManagementUnavailable || (error instanceof DOMException && error.name === 'TimeoutError') ||
       (error instanceof TypeError && error.cause instanceof Error)) {
       message = '无法连接 HALV CAD 管理服务。请检查连接后重试。'
     }
     else if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
   }
-  return prompt(async key => {
+  const activate = async (key: string): Promise<void> => {
     if (!safeStorage.isEncryptionAvailable()) throw new Error('Windows 凭据加密不可用')
     await verifyKey(origin, activationPath, key)
     await writeFile(file + '.tmp', safeStorage.encryptString(key))
     await rename(file + '.tmp', file)
     activeKey = key
-  }, message)
+  }
+  return retry ? prompt(activate, message, retry) : prompt(activate, message)
 }

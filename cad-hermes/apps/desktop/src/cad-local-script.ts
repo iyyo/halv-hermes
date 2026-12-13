@@ -1,0 +1,188 @@
+/** Fixed automation code. Drawing input is JSON on stdin, never executable code. */
+export const cadLocalScript = String.raw`
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$stage = 'connect'
+$document = $null
+$count = 0
+$retryExhausted = $false
+function Point($value) { return ,([double[]]@($value[0], $value[1], 0)) }
+function InvokeCadWhenReady([scriptblock]$operation) {
+  $rejections = 0
+  while ($true) {
+    try { return & $operation }
+    catch {
+      $cause = $_.Exception
+      while ($null -ne $cause.InnerException) { $cause = $cause.InnerException }
+      if ($cause.HResult -notin @(-2147418111, -2147417846)) { throw }
+      if ($rejections -ge 3) {
+        $script:retryExhausted = $true
+        throw
+      }
+      $rejections++
+      Start-Sleep -Milliseconds 500
+    }
+  }
+}
+try {
+  $job = [Console]::In.ReadToEnd() | ConvertFrom-Json
+  $request = $job.drawing
+  $deadline = [DateTime]::UtcNow.AddSeconds(90)
+  $cad = $null
+  $launched = $false
+  while ($null -eq $cad) {
+    try { $cad = InvokeCadWhenReady { [Runtime.InteropServices.Marshal]::GetActiveObject('AutoCAD.Application') } }
+    catch {
+      if ($retryExhausted) { throw }
+      if (!$launched) {
+        $launched = $true
+        try { $cad = InvokeCadWhenReady { New-Object -ComObject AutoCAD.Application } } catch {
+          if ($retryExhausted) { throw }
+          if ($_.Exception.HResult -eq -2147221164) {
+            if (Get-Process -Name acad -ErrorAction SilentlyContinue) {
+              throw '检测到 AutoCAD 已运行，但无法连接自动化接口。'
+            }
+            @{ unavailable = $true } | ConvertTo-Json -Compress
+            exit 0
+          }
+          if ($_.Exception.HResult -ne -2147418111) { throw }
+        }
+      }
+    }
+    if ($null -eq $cad) {
+      if ([DateTime]::UtcNow -gt $deadline) { throw 'AutoCAD 启动超时，请检查 CAD 启动窗口和授权提示。' }
+      Start-Sleep -Milliseconds 500
+    }
+  }
+  InvokeCadWhenReady { $cad.Visible = $true }
+  while (!(InvokeCadWhenReady { $cad.GetAcadState().IsQuiescent })) {
+    if ([DateTime]::UtcNow -gt $deadline) { throw 'AutoCAD 正忙，请结束当前命令后重试。' }
+    Start-Sleep -Milliseconds 500
+  }
+  $stage = 'document'
+  [Console]::Error.WriteLine('connected')
+  $document = InvokeCadWhenReady { $cad.Documents.Add() }
+  InvokeCadWhenReady { $document.ActiveSpace = 1 }
+  InvokeCadWhenReady { $document.SetVariable('INSUNITS', 4) }
+  $fontPath = Join-Path $env:SystemRoot 'Fonts\simhei.ttf'
+  if (!(Test-Path -LiteralPath $fontPath)) { throw '系统缺少 SimHei 中文字体，无法保证图纸文字正确显示' }
+  $standardStyle = InvokeCadWhenReady { $document.TextStyles.Item('Standard') }
+  InvokeCadWhenReady { $standardStyle.FontFile = $fontPath }
+  InvokeCadWhenReady { $document.Activate() }
+  $space = InvokeCadWhenReady { ,$document.ModelSpace }
+  $stage = 'draw'
+  $layers = @{}
+  foreach ($item in $request.entities) {
+    $entity = $null
+    $relatedEntities = [Collections.Generic.List[object]]::new()
+    switch ($item.type) {
+      'line' { $entity = InvokeCadWhenReady { $space.AddLine((Point $item.start), (Point $item.end)) } }
+      'circle' { $entity = InvokeCadWhenReady { $space.AddCircle((Point $item.center), [double]$item.radius) } }
+      'arc' { $entity = InvokeCadWhenReady { $space.AddArc((Point $item.center), [double]$item.radius, [double]$item.start_angle * [Math]::PI / 180, [double]$item.end_angle * [Math]::PI / 180) } }
+      'polyline' {
+        $coordinates = [Collections.Generic.List[double]]::new()
+        foreach ($point in $item.points) { $coordinates.Add($point[0]); $coordinates.Add($point[1]) }
+        $entity = InvokeCadWhenReady { $space.AddLightWeightPolyline([double[]]$coordinates.ToArray()) }
+        InvokeCadWhenReady { $entity.Closed = [bool]$item.closed }
+      }
+      'spline' {
+        $coordinates = [Collections.Generic.List[double]]::new()
+        foreach ($point in $item.points) { $coordinates.Add($point[0]); $coordinates.Add($point[1]); $coordinates.Add(0) }
+        $entity = InvokeCadWhenReady { $space.AddSpline([double[]]$coordinates.ToArray(), [double[]]@(0,0,0), [double[]]@(0,0,0)) }
+      }
+      'text' {
+        $text = ([string]$item.text).Replace('⌀', '%%c')
+        $entity = InvokeCadWhenReady { $space.AddText($text, (Point $item.insert), [double]$item.height) }
+        if ($item.rotation) { InvokeCadWhenReady { $entity.Rotation = [double]$item.rotation * [Math]::PI / 180 } }
+      }
+      'linear_dimension' { $entity = InvokeCadWhenReady { $space.AddDimRotated((Point $item.start), (Point $item.end), (Point $item.base), [double]$item.angle * [Math]::PI / 180) } }
+      'feature_control_frame' {
+        $x = [double]$item.insert[0]
+        $y = [double]$item.insert[1]
+        $height = [double]$item.height
+        $cursor = $x
+        $totalWidth = 0.0
+        for ($cellIndex = 0; $cellIndex -lt $item.cells.Count; $cellIndex++) {
+          $totalWidth = [double]$totalWidth + [double]$item.cells[$cellIndex].width
+        }
+        $bottomStart = Point @($x, $y)
+        $bottomEnd = Point @(([double]$x + [double]$totalWidth), $y)
+        $topStart = Point @($x, ([double]$y + [double]$height))
+        $topEnd = Point @(([double]$x + [double]$totalWidth), ([double]$y + [double]$height))
+        $entity = InvokeCadWhenReady { $space.AddLine($bottomStart, $bottomEnd) }
+        $relatedEntities.Add($entity)
+        $relatedEntities.Add((InvokeCadWhenReady { $space.AddLine($topStart, $topEnd) }))
+        foreach ($cell in $item.cells) {
+          $cellWidth = [double]$cell.width
+          $cellBottom = Point @($cursor, $y)
+          $cellTop = Point @($cursor, ([double]$y + [double]$height))
+          $relatedEntities.Add((InvokeCadWhenReady { $space.AddLine($cellBottom, $cellTop) }))
+          if ($cell.symbol) {
+            $symbols = @{ straightness = '—'; flatness = '▱'; circularity = '○'; cylindricity = '⌭'; profile_line = '⌒'; profile_surface = '⌓'; parallelism = '∥'; perpendicularity = '⟂'; angularity = '∠'; position = '⌖'; concentricity = '◎'; symmetry = '≡'; circular_runout = '↗'; total_runout = '↗' }
+            $label = $symbols[[string]$cell.symbol]
+          } elseif ($cell.value) { $label = [string]$cell.value }
+          else { $label = [string]$cell.datum }
+          $textInsert = Point @(([double]$cursor + 0.45), ([double]$y + 0.45))
+          $textHeight = [Math]::Min($height * 0.58, $cellWidth * 0.62)
+          $relatedEntities.Add((InvokeCadWhenReady { $space.AddText($label, $textInsert, $textHeight) }))
+          $cursor = [double]$cursor + [double]$cellWidth
+        }
+        $rightBottom = Point @($cursor, $y)
+        $rightTop = Point @($cursor, ([double]$y + [double]$height))
+        $relatedEntities.Add((InvokeCadWhenReady { $space.AddLine($rightBottom, $rightTop) }))
+      }
+      default { throw '不支持的 CAD 图元' }
+    }
+    if ($item.layer) {
+      $layerName = [string]$item.layer
+      if (!$layers.ContainsKey($layerName)) {
+        InvokeCadWhenReady { [void]$document.Layers.Add($layerName) }
+        $layers[$layerName] = $true
+      }
+      if ($relatedEntities.Count -eq 0) { $relatedEntities.Add($entity) }
+      foreach ($drawingEntity in $relatedEntities) { InvokeCadWhenReady { $drawingEntity.Layer = $layerName } }
+    }
+    $count++
+    if ($count -eq 1 -or $count % 20 -eq 0 -or $count -eq $request.entities.Count) {
+      if ($count -eq 1) { InvokeCadWhenReady { $cad.ZoomExtents() } }
+      [Console]::Error.WriteLine("draw:$count")
+    }
+  }
+  $stage = 'verify'
+  $actual = InvokeCadWhenReady { $space.Count }
+  if ($actual -lt $request.entities.Count) { throw 'CAD 实际图元数与请求不一致' }
+  InvokeCadWhenReady { $document.Regen(1) }
+  InvokeCadWhenReady { $cad.ZoomExtents() }
+  $stage = 'save'
+  InvokeCadWhenReady { $document.SaveAs([string]$job.dwgPath) }
+  $stage = 'plot'
+  $layout = InvokeCadWhenReady { ,$document.ActiveLayout }
+  InvokeCadWhenReady { $layout.ConfigName = 'DWG To PDF.pc3' }
+  InvokeCadWhenReady { $layout.RefreshPlotDeviceInfo() }
+  $mediaNames = InvokeCadWhenReady { $layout.GetCanonicalMediaNames() }
+  $a4Landscape = $mediaNames | Where-Object { $_ -match '^ISO_A4_\(297\.00_x_210\.00_MM\)$' } | Select-Object -First 1
+  if (!$a4Landscape) { throw 'AutoCAD PDF 设备不支持横向 A4 纸张' }
+  InvokeCadWhenReady { $layout.CanonicalMediaName = $a4Landscape }
+  InvokeCadWhenReady { $layout.PlotRotation = 0 }
+  InvokeCadWhenReady { $layout.PlotType = 1 }
+  InvokeCadWhenReady { $layout.CenterPlot = $true }
+  InvokeCadWhenReady { $layout.UseStandardScale = $true }
+  InvokeCadWhenReady { $layout.StandardScale = 0 }
+  InvokeCadWhenReady { $document.Regen(1) }
+  $backgroundPlot = InvokeCadWhenReady { $document.GetVariable('BACKGROUNDPLOT') }
+  try {
+    InvokeCadWhenReady { $document.SetVariable('BACKGROUNDPLOT', [int16]0) }
+    if (!(InvokeCadWhenReady { $document.Plot.PlotToFile([string]$job.pdfPath) })) { throw 'AutoCAD PDF 输出失败' }
+  } finally {
+    InvokeCadWhenReady { $document.SetVariable('BACKGROUNDPLOT', $backgroundPlot) }
+  }
+  @{ document = $document.Name; entityCount = $count; visible = [bool]$cad.Visible; units = 'mm' } | ConvertTo-Json -Compress
+} catch {
+  $name = $null
+  if ($null -ne $document) { try { $name = $document.Name } catch {} }
+  @{ error = $_.Exception.Message; stage = $stage; document = $name; completedEntities = $count; entityType = $item.type; scriptLine = $_.InvocationInfo.ScriptLineNumber; retryExhausted = $retryExhausted } | ConvertTo-Json -Compress
+  exit 1
+}
+`

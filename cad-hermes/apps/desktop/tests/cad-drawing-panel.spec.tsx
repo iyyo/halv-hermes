@@ -76,8 +76,13 @@ it('mounts drawing controls in the active production conversation seat and gates
     await act(async () => { host.dataset.conversationSession = 'session-b' })
     expect(cadDrawing).toHaveBeenCalledWith({ action: 'list', sessionId: 'session-b' })
     expect(seat.querySelectorAll('details')).toHaveLength(1)
+    await act(async () => { document.documentElement.lang = 'zh-CN' })
+    expect(screen.getByText('CAD 绘图')).toBeTruthy()
+    expect(screen.getByText('AutoCAD 未就绪')).toBeTruthy()
+    expect(seat.querySelector('details')?.open).toBe(false)
   } finally {
     await act(async () => { host.remove() })
+    document.documentElement.removeAttribute('lang')
     window.dispatchEvent(new Event('pagehide'))
     vi.unstubAllGlobals()
   }

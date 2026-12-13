@@ -82,7 +82,7 @@ export function $composerLayout(): ComposerLayout {
     const kids = element.getChildren()
     children.set(element.getKey(), kids.map(kid => kid.getKey()))
     for (const kid of kids) {
-      if ($isReferenceChipNode(kid) || $isCommandChipNode(kid) || $isQuoteNode(kid)) {
+      if ($isReferenceChipNode(kid) || $isCommandChipNode(kid) || $isQuoteNode(kid) || kid instanceof SkillChipNode) {
         pushLeaf('chip', kid, ATOMIC_CHAR, kid.getTextContent())
       } else if ($isTextNode(kid)) {
         const text = kid.getTextContent()
@@ -248,3 +248,4 @@ export function $projectComposer(idOf: (key: NodeKey) => number): EditorProjecti
     command: $isCommandChipNode(lead) ? lead.getClaim() : undefined,
   }
 }
+import { SkillChipNode } from './skill-chip.tsx'

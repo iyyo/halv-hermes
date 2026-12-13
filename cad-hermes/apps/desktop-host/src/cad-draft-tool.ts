@@ -1,7 +1,10 @@
 /** Registers the CAD drafting operation for the selected workspace. */
 import { randomUUID } from 'node:crypto'
+import { access, readdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
+import { requestLocalCad } from './cad-local-request.ts'
 import { defineTool, EnvironmentUnavailableError, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { EnvironmentFiles } from '@deepseek-ai/dsh-fs-env'
 import { remoteSandboxPolicy } from '@deepseek-ai/dsh-sandbox'
@@ -12,6 +15,24 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 
 // Managed reviews use a job-bound host call, outside the independent workspace DXF tool.
 export { flangeReviewToolId, reviewManagedFlange } from './cad-managed-tool.ts'
+export const cadDraftToolName = 'halv_cad_draft'
+
+async function installedDraftSkill(): Promise<boolean> {
+  const root = process.env.HALV_DESKTOP_MANAGED_SKILLS
+  if (!root) return false
+  const directories = await readdir(root, { withFileTypes: true }).catch(() => [])
+  for (const directory of directories) {
+    if (!directory.isDirectory()) continue
+    try {
+      const manifest = JSON.parse(await readFile(join(root, directory.name, 'skill.json'), 'utf8'))
+      if (manifest.skillId === directory.name && manifest.schemaVersion === 1 && manifest.runtime?.kind === 'host-tool'
+        && Array.isArray(manifest.runtime.tools) && manifest.runtime.tools.includes(cadDraftToolName)) return true
+    } catch {
+      // Installation may have been withdrawn while the tool was starting.
+    }
+  }
+  return false
+}
 
 async function draftInWorkspace(request: { cwd: string; filename: string; kind: string; input: string }, env: EnvironmentContext): Promise<string> {
   const result = await env.exec(['/bin/sh', '-c',
@@ -31,18 +52,57 @@ export function registerCadDraftTool(ctx: Context, token?: string): void {
     }, 'CAD drafting environment files')
   })
   ctx.tools.register(defineTool({
-    name: 'halv_cad_draft',
-    description: 'Generate an editable 2D DXF and audit report from confirmed dimensions. Returns a ZIP in the session workspace.',
+    name: cadDraftToolName,
+    description: '交付 DWG 和 PDF。优先在本机 AutoCAD 绘制，调用被拒绝时自动重试最多 3 次，仍拒绝则自动使用独立转换器出图。本工具可直接从当前隔离环境调用，由桌面宿主完成本机绘图。用户同意使用法兰样例时直接传 kind=sample，无需读取文件或提供 input。自定义图纸使用 kind=manifest，严格按 input 参数中的格式提供完整图元。仅在用户明确要求 DXF ZIP 时使用 destination=archive。',
     environment: 'bound',
     parameters: {
-      kind: { type: 'string', required: true, enum: ['recipe', 'manifest'], description: 'Use recipe for shafts and flanges, or manifest for drawing primitives.' },
-      input: { type: 'string', required: true, description: 'OmniCAD input JSON text with confirmed dimensions in millimetres.' },
+      kind: { type: 'string', required: true, enum: ['sample', 'manifest', 'recipe'], description: 'sample 为内置法兰样例，manifest 为图元清单，recipe 仅用于 DXF ZIP。' },
+      input: { type: 'string', description: [
+        'manifest 的 JSON 字符串，根对象为 {"version":1,"units":"mm","entities":[图元]}。sample 无需填写。',
+        '坐标均为二维数值数组 [x,y]，单位毫米，角度单位为度。entities 包含 1 至 2000 个图元。',
+        '各图元完整格式如下，按实际图纸填写数值。',
+        '{"type":"line","start":[0,0],"end":[100,0]}',
+        '{"type":"circle","center":[0,0],"radius":50}',
+        '{"type":"arc","center":[0,0],"radius":50,"start_angle":0,"end_angle":180}',
+        '{"type":"polyline","points":[[0,0],[100,0],[100,50]],"closed":true}',
+        '{"type":"spline","points":[[0,0],[50,100],[100,0]]}，至少三个点。',
+        '{"type":"text","insert":[0,60],"text":"法兰","height":5}',
+        '{"type":"linear_dimension","start":[0,0],"end":[100,0],"base":[50,-20],"angle":0}',
+        'radius 和 height 必须大于零。坐标绝对值、半径和字高至多 1000000。',
+        '每个图元可选 layer 字段，使用中文、字母、数字、下划线、空格或横杠，最多 64 字符。',
+        '直接按上述格式构造完整图纸即可，无需通过无效调用探测字段或在隔离环境搜索本机文件。',
+        'recipe 用于 archive，按技能中的 recipe 规范提供 JSON。',
+      ].join('\n') },
+      destination: { type: 'string', enum: ['cad', 'archive'], description: '默认 cad，由桌面宿主生成 DWG 和 PDF。archive 在隔离工作区生成 DXF ZIP。' },
     },
     output: {
       schema: { type: 'string' },
-      render: (_args, path) => [{ type: 'text', text: `Created ${path} containing drawing.dxf and audit.json.` }],
+      render: (args, result) => [{ type: 'text', text: args.destination === 'archive' ? `已生成 DXF 压缩包 ${result}` : result }],
     },
-    async execute({ kind, input }, exec) {
+    async execute({ kind, input, destination }, exec) {
+      const disabledFile = process.env.HALV_DESKTOP_DRAFT_DISABLED_FILE
+      if (disabledFile) {
+        const enabled = await access(disabledFile).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT')
+        const ids = process.env.HALV_DESKTOP_MANAGED_SKILL_IDS
+        const managed = ids && await access(join(ids, 'omnicad-drafting')).then(() => true, () => false)
+        if ((managed || !enabled) && !await installedDraftSkill()) {
+          throw new ToolContextUnavailableError('CAD 图纸技能已关闭，请在技能页启用。')
+        }
+      }
+      if (kind === 'sample') {
+        if (destination === 'archive') throw new ToolArgsError(['内置样例请使用 destination=cad。'])
+        const root = process.env.HALV_DESKTOP_SKILL_DIR
+        if (!root) throw new ToolContextUnavailableError('桌面安装缺少内置法兰样例。')
+        const sample = await readFile(join(root, 'omnicad-drafting', 'examples', 'flange-cad-acceptance.json'), {
+          encoding: 'utf8', signal: exec.signal,
+        })
+        return requestLocalCad(sample, exec.signal, exec.agent?.session?.id ?? '')
+      }
+      if (!input?.trim()) throw new ToolArgsError(['请提供 input 图纸 JSON。'])
+      if (destination !== 'archive') {
+        if (kind !== 'manifest') throw new ToolArgsError(['本机 CAD 绘图请使用 kind=manifest，将尺寸转为图元清单后调用。'])
+        return requestLocalCad(input, exec.signal, exec.agent?.session?.id ?? '')
+      }
       const session = exec.agent?.session
       if (!session) throw new ToolContextUnavailableError('CAD drafting requires a session workspace.')
       const { signal, environment } = exec

@@ -11,10 +11,9 @@
         v-for="tag in visitedViews"
         :key="tag.path"
         :data-path="tag.path"
-        :class="{ 'active': isActive(tag), 'has-icon': tagsIcon }"
+        :class="{ active: isActive(tag) }"
         :to="{ path: tag.path, query: tag.query, fullPath: tag.fullPath }"
         class="tags-view-item"
-        :style="tagActiveStyle(tag)"
         @click.middle="!isAffix(tag) ? closeSelectedTag(tag) : ''"
         @contextmenu.prevent="openMenu(tag, $event)"
       >
@@ -93,7 +92,6 @@ const settingsStore = useSettingsStore()
 
 const visitedViews = computed(() => useTagsViewStore().visitedViews)
 const routes = computed(() => usePermissionStore().routes)
-const theme = computed(() => useSettingsStore().theme)
 const tagsIcon = computed(() => useSettingsStore().tagsIcon)
 const tagsViewPersist = computed(() => useSettingsStore().tagsViewPersist)
 const tagsViewStyle = computed(() => useSettingsStore().tagsViewStyle)
@@ -139,14 +137,6 @@ function handleKeyDown(event) {
 
 function isActive(r) {
   return r.path === route.path
-}
-
-function tagActiveStyle(tag) {
-  if (!isActive(tag) || tagsViewStyle.value !== 'card') return {}
-  return {
-    'background-color': theme.value,
-    'border-color': theme.value
-  }
 }
 
 function isAffix(tag) {
@@ -376,17 +366,17 @@ $tags-bar-height: 34px;
   height: $tags-bar-height;
   width: 100%;
   background: var(--tags-bg, #fff);
-  border-bottom: 1px solid var(--tags-item-border, #d8dce5);
+  border-bottom: 1px solid var(--el-border-color-lighter);
   display: flex;
   align-items: center;
   overflow: hidden;
 
   $btn-width: 28px;
-  $btn-color: #71717a;
-  $btn-hover-bg: #f0f2f5;
-  $btn-hover-color: #303133;
-  $btn-disabled-color: #c0c4cc;
-  $divider: 1px solid var(--tags-item-border, #d8dce5);
+  $btn-color: var(--el-text-color-secondary);
+  $btn-hover-bg: var(--el-fill-color-light);
+  $btn-hover-color: var(--el-text-color-primary);
+  $btn-disabled-color: var(--el-text-color-disabled);
+  $divider: 1px solid var(--el-border-color-lighter);
 
   .tags-nav-btn {
     flex-shrink: 0;
@@ -427,16 +417,25 @@ $tags-bar-height: 34px;
       cursor: pointer;
       height: 26px;
       line-height: 26px;
-      border: 1px solid var(--tags-item-border, #d8dce5);
-      color: var(--tags-item-text, #495060);
-      background: var(--tags-item-bg, #fff);
-      padding: 0 8px;
+      border: 1px solid transparent;
+      color: var(--el-text-color-regular);
+      background: transparent;
+      padding: 0 9px;
       font-size: 12px;
-      margin-left: 5px;
-      border-radius: 3px;
+      margin-left: 4px;
+      border-radius: 6px;
       text-decoration: none;
       vertical-align: middle;
-      padding-top: 2px !important;
+      transition: background-color 150ms ease, color 150ms ease;
+
+      &:hover {
+        background: var(--el-fill-color-light);
+        color: var(--el-text-color-primary);
+      }
+
+      &:focus-visible {
+        outline-offset: 0 !important;
+      }
 
       &:first-of-type { margin-left: 6px; }
       &:last-of-type  { margin-right: 15px; }
@@ -444,24 +443,10 @@ $tags-bar-height: 34px;
   }
 
   &:not(.tags-view-container--chrome) .tags-view-wrapper .tags-view-item.active {
-    background-color: #42b983;
-    color: #fff;
-    border-color: #42b983;
-
-    &::before {
-      content: '';
-      background: #fff;
-      display: inline-block;
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      position: relative;
-      margin-right: 5px;
-    }
-  }
-
-  &:not(.tags-view-container--chrome) .tags-view-wrapper .tags-view-item.active.has-icon::before {
-    content: none !important;
+    background-color: var(--el-color-primary-light-9);
+    color: var(--el-color-primary);
+    border-color: var(--el-color-primary-light-8);
+    font-weight: 600;
   }
 
   .tags-action-dropdown {
@@ -491,6 +476,7 @@ $tags-bar-height: 34px;
 
   .tags-refresh-btn {
     width: 60px;
+    gap: 4px;
   }
 
   .contextmenu {
@@ -645,8 +631,9 @@ $tags-bar-height: 34px;
       width: 16px;
       height: 16px;
       margin-left: 4px;
-      border-radius: 50%;
-      transition: all 0.3s cubic-bezier(0.645, 0.045, 0.355, 1);
+      border-radius: 4px;
+      color: var(--el-text-color-secondary);
+      transition: background-color 150ms ease, color 150ms ease;
       cursor: pointer;
       
       .el-icon-close {
@@ -660,11 +647,8 @@ $tags-bar-height: 34px;
       }
       
       &:hover {
-        background-color: var(--tags-close-hover, #b4bccc);
-        
-        .el-icon-close {
-          color: #fff;
-        }
+        background-color: var(--el-fill-color);
+        color: var(--el-text-color-primary);
       }
     }
   }

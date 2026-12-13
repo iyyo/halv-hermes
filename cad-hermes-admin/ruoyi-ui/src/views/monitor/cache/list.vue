@@ -11,7 +11,7 @@
               type="primary"
               icon="Refresh"
               @click="refreshCacheNames()"
-            ></el-button>
+            >刷新</el-button>
           </template>
           <el-table
             v-loading="loading"
@@ -43,17 +43,17 @@
             />
             <el-table-column
               label="操作"
-              width="60"
+              width="90"
               align="center"
               class-name="small-padding fixed-width"
             >
               <template #default="scope">
                 <el-button
                   link
-                  type="primary"
+                  type="danger"
                   icon="Delete"
                   @click="handleClearCacheName(scope.row)"
-                ></el-button>
+                >清理</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -70,7 +70,7 @@
               type="primary"
               icon="Refresh"
               @click="refreshCacheKeys()"
-            ></el-button>
+            >刷新</el-button>
           </template>
           <el-table
             v-loading="subLoading"
@@ -94,17 +94,17 @@
             </el-table-column>
             <el-table-column
               label="操作"
-              width="60"
+              width="90"
               align="center"
               class-name="small-padding fixed-width"
             >
               <template #default="scope">
                 <el-button
                   link
-                  type="primary"
+                  type="danger"
                   icon="Delete"
                   @click="handleClearCacheKey(scope.row)"
-                ></el-button>
+                >清理</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -118,8 +118,8 @@
             <el-button
               style="float: right; padding: 3px 0"
               link
-              type="primary"
-              icon="Refresh"
+              type="danger"
+              icon="Delete"
               @click="handleClearCacheAll()"
               >清理全部</el-button
             >

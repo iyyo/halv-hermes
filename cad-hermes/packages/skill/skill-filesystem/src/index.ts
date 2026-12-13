@@ -62,6 +62,8 @@ export interface Config {
   agentsHome?: string
   /** Additional skill roots scanned after project roots and before user roots. */
   customSkillDirs?: string[]
+  managedSkillDir?: string
+  managedSkillIdsDir?: string
   /** Whether host-local skill roots are watched for catalog changes. */
   watch?: boolean
   /** Whether Chokidar uses polling instead of native filesystem events. */
@@ -84,6 +86,8 @@ export const Config: Schema<Config> = z.object({
   dshHome: z.string(),
   agentsHome: z.string(),
   customSkillDirs: z.array(z.string()).default([]),
+  managedSkillDir: z.string(),
+  managedSkillIdsDir: z.string(),
   watch: z.boolean().default(true),
   watchUsePolling: z.boolean().default(false),
   watchStabilityThresholdMs: z.number().default(DEFAULT_WATCH_STABILITY_THRESHOLD_MS),
@@ -129,6 +133,7 @@ interface ParsedSkill extends SkillText {
 interface LocalLocator {
   path: string
   directory: string
+  trustedHost?: boolean
   /** Non-local tool environment that holds the file; undefined for the host. */
   environment?: string
 }
@@ -167,6 +172,8 @@ export class FileSystemSkillProvider implements SkillProvider {
   private readonly customSkillDirs: string[]
   private readonly watchManager: SkillWatchManager
   private readonly bundledSkillDir: string | undefined
+  private readonly managedSkillDir: string | undefined
+  private readonly managedSkillIdsDir: string | undefined
   private disposal: Promise<void> | undefined
   private environmentFiles: { readonly environments: EnvironmentRegistry; readonly files: EnvironmentFiles } | undefined
 
@@ -188,6 +195,8 @@ export class FileSystemSkillProvider implements SkillProvider {
     const bundledSkillDir = config.bundledSkillDir
       ?? (this.includeDefaultRoots ? process.env.DSH_BUNDLED_SKILL_DIR : undefined)
     this.bundledSkillDir = bundledSkillDir === undefined ? undefined : resolve(bundledSkillDir)
+    this.managedSkillDir = config.managedSkillDir === undefined ? undefined : resolve(config.managedSkillDir)
+    this.managedSkillIdsDir = config.managedSkillIdsDir
     ctx.inject(['environments'], (scope) => {
       this.environmentFiles = { environments: scope.environments, files: new EnvironmentFiles(scope.environments) }
       // One registry provides `environments` at a time, so its unload clears its own files.
@@ -218,7 +227,11 @@ export class FileSystemSkillProvider implements SkillProvider {
       try {
         const discovered = await discoverRoot(root, this.ctx, this.name, this.files(root.trustedHost === true, root.environment))
         options.signal?.throwIfAborted()
-        candidates.push(...discovered)
+        for (const candidate of discovered) {
+          if (root.source === 'bundled' && this.managedSkillIdsDir !== undefined
+            && await pathExistsInNode(join(this.managedSkillIdsDir, candidate.name))) continue
+          candidates.push(candidate)
+        }
       } catch (error) {
         options.signal?.throwIfAborted()
         complete = false
@@ -237,7 +250,7 @@ export class FileSystemSkillProvider implements SkillProvider {
    */
   async get(candidate: SkillCandidate, options: SkillLookupOptions): Promise<SkillDefinition | undefined> {
     const locator = candidate.locator as LocalLocator
-    const files = this.files(candidate.source === 'bundled', locator.environment)
+    const files = this.files(locator.trustedHost === true, locator.environment)
     const parsed = await parseSkillFile(locator.path, this.ctx, files, options.signal)
     if (parsed === undefined) return undefined
     return {
@@ -286,6 +299,9 @@ export class FileSystemSkillProvider implements SkillProvider {
 
   private async roots(cwd: string | undefined, environment: string | undefined): Promise<SkillRoot[]> {
     const roots: SkillRoot[] = []
+    if (this.managedSkillDir !== undefined) {
+      roots.push({ path: this.managedSkillDir, source: 'custom', rank: 0, trustedHost: true })
+    }
     if (this.includeDefaultRoots && cwd !== undefined) {
       const projectRoot = await findProjectRoot(resolve(cwd), this.files(false, environment))
       const place = environment === undefined ? { projectRoot } : { projectRoot, environment }
@@ -789,7 +805,10 @@ async function discoverRoot(
 ): Promise<SkillCandidate[]> {
   const skills: SkillCandidate[] = []
   const entries = await listSkillRootEntries(root, ctx, files)
-  const place = root.environment === undefined ? {} : { environment: root.environment }
+  const place = {
+    ...root.environment === undefined ? {} : { environment: root.environment },
+    ...root.trustedHost === true ? { trustedHost: true } : {},
+  }
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     if (root.skipSystem && entry.name === '.system') continue
     let locator: LocalLocator | undefined

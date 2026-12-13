@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import type { FileSaveResult } from '@deepseek-ai/dsh-client-ui-file-actions/types'
 import { DESKTOP_IPC } from './ipc.ts'
 import { resolveDurationMs } from './duration-env.ts'
+import { installCadFileOpen } from './cad-file-open.ts'
 
 /** @param value - untrusted IPC input. @returns captured URL and destination policy. */
 function saveRequest(value: unknown): { url: URL; name?: string; mediaType?: string; mode: 'download' | 'saveAs' } {
@@ -32,6 +33,7 @@ function saveRequest(value: unknown): { url: URL; name?: string; mediaType?: str
 export function installFileActions(
   assertOwner: (event: IpcMainInvokeEvent) => BrowserWindow, hostUrl: () => string | undefined = () => undefined,
 ): void {
+  installCadFileOpen(assertOwner)
   const timeoutMs = resolveDurationMs(process.env, 'DSH_DESKTOP_IMAGE_READ_TIMEOUT_MS', 30_000)
   const maxBytes = Number(process.env.DSH_DESKTOP_IMAGE_READ_MAX_BYTES ?? 64 * 1024 * 1024)
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new Error('DSH_DESKTOP_IMAGE_READ_MAX_BYTES must be a positive integer')
@@ -83,7 +85,8 @@ export function installFileActions(
           }
           if (!pending.has(url)) return
           assertOwner(entry.event)
-          entry.finish({ status: 'saved', path: item.getSavePath() })
+          const path = item.getSavePath()
+          entry.finish({ status: 'saved', path })
         } catch (error) { entry.finish(error instanceof Error ? error : new Error('File download unavailable')) }
       })
     } catch (error) {

@@ -25,7 +25,7 @@ const document = `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
  * @param message - Reason the saved code needs replacement, if any.
  * @returns Whether activation finished before the window closed.
  */
-export async function promptCadActivation(activate: (key: string) => Promise<void>, message: string): Promise<boolean> {
+export async function promptCadActivation(activate: (key: string) => Promise<void>, message: string, retry?: () => Promise<void>): Promise<boolean> {
   const window = new BrowserWindow({
     width: 460, height: 310, resizable: false, autoHideMenuBar: true, show: false,
     webPreferences: {
@@ -44,12 +44,18 @@ export async function promptCadActivation(activate: (key: string) => Promise<voi
     }
     pending = true
     try {
-      await activate(key.trim())
+      if (retry) await retry()
+      else await activate(key.trim())
       activated = true
       if (!window.isDestroyed()) window.close()
       return ''
     } catch (error) {
-      return error instanceof CadActivationRejected ? error.message : '激活失败。请检查网络连接和本机凭据存储后重试。'
+      if (error instanceof CadActivationRejected) {
+        retry = undefined
+        contents.send('cad-activation:message', error.message, false)
+        return error.message
+      }
+      return retry ? '暂时无法连接 HALV CAD 管理服务，请稍后重试。' : '激活失败。请检查网络连接和本机凭据存储后重试。'
     } finally {
       pending = false
     }
@@ -59,7 +65,7 @@ export async function promptCadActivation(activate: (key: string) => Promise<voi
   try {
     await window.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(document))
     if (!window.isDestroyed()) {
-      if (message) contents.send('cad-activation:message', message)
+      if (message) contents.send('cad-activation:message', message, retry !== undefined)
       window.show()
     }
     await closed

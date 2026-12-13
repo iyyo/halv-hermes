@@ -196,20 +196,25 @@ it('opens activation when the saved code cannot be decrypted', async () => {
   }
 })
 
-it('opens activation with a connection message when access verification times out', async () => {
+it('retries the saved code when access verification times out', async () => {
   vi.stubGlobal('process', { ...process, platform: 'win32' })
   vi.stubEnv('CAD_HERMES_KEY_FILE', undefined)
   vi.stubEnv('CAD_HERMES_ADMIN_URL', 'http://127.0.0.1:8080')
   desktop.readFile.mockResolvedValue(Buffer.from('encrypted'))
   desktop.decryptString.mockReturnValue(`cad_${'a'.repeat(43)}`)
-  const fetch = vi.fn().mockRejectedValue(new DOMException('Verification timed out', 'TimeoutError'))
+  const fetch = vi.fn().mockRejectedValueOnce(new DOMException('Verification timed out', 'TimeoutError'))
+    .mockResolvedValueOnce(Response.json({ code: 200, data: { authorized: true } }))
   vi.stubGlobal('fetch', fetch)
   try {
     const { authorizeCadDesktop } = await import('../src/cad-management.ts')
-    const prompt = vi.fn().mockResolvedValue(false)
-    expect(await authorizeCadDesktop(prompt)).toBe(false)
-    expect(prompt).toHaveBeenCalledWith(expect.any(Function), '无法连接 HALV CAD 管理服务。请检查连接后重试。')
+    const prompt = vi.fn(async (_activate, _message, retry?: () => Promise<void>) => {
+      await retry?.()
+      return true
+    })
+    expect(await authorizeCadDesktop(prompt)).toBe(true)
+    expect(prompt).toHaveBeenCalledWith(expect.any(Function), '无法连接 HALV CAD 管理服务。请检查连接后重试。', expect.any(Function))
     expect(fetch.mock.calls[0]?.[0].pathname).toBe('/cad/desktop/access')
+    expect(fetch.mock.calls[1]?.[0].pathname).toBe('/cad/desktop/access')
   } finally {
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()

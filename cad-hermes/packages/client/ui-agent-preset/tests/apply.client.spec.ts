@@ -370,6 +370,20 @@ describe('ui-agent-preset apply', () => {
     expect(resolveSlotLabel(section.options.label)).toBe('Agent 预设')
   })
 
+  it('omits the preset settings section in HALV CAD', async () => {
+    const { ctx, slots } = await bench()
+    vi.stubGlobal('__HALV_CAD_DESKTOP__', true)
+    try {
+      ctx.provide('sessions', sessionsDouble(ctx, { byId: {} }) as never)
+      declareRoot(slots)
+      await ctx.plugin({ inject: [...inject], apply }).await()
+      expect(slots.entries('settings.section')).toHaveLength(0)
+    } finally {
+      vi.unstubAllGlobals()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('registers into a declaration that arrives after apply', async () => {
     const { ctx, slots } = await bench()
     ctx.provide('sessions', sessionsDouble(ctx, { byId: {} }) as never)

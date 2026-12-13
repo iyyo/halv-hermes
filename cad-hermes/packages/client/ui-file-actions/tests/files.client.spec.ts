@@ -30,6 +30,7 @@ function fakeImage(width: number, height: number) {
 
 function native(): DesktopFileActions {
   return { save: vi.fn(async () => ({ status: 'saved' as const, path: '/downloads/original.png' })),
+    openCad: vi.fn(async () => ({ status: 'opened' as const, path: '/downloads/drawing.dwg', entityCount: 1 })),
     readClipboardImage: vi.fn(async () => ({ bytes: new Uint8Array([1, 2, 3]), mediaType: 'image/webp' })) }
 }
 

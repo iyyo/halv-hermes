@@ -24,6 +24,8 @@ function createProductApi(): DshDesktopProductApi {
     },
     fileActions: {
       save: request => ipcRenderer.invoke(DESKTOP_IPC.fileSave, request) as Promise<FileSaveResult>,
+      openCad: request => ipcRenderer.invoke(DESKTOP_IPC.cadFileOpen, request) as
+        Promise<{ status: 'opened'; path: string; entityCount: number }>,
       readClipboardImage: url => ipcRenderer.invoke(DESKTOP_IPC.clipboardImageRead, url) as
         Promise<{ bytes: Uint8Array; mediaType: string }>,
     },

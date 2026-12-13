@@ -5,7 +5,7 @@
       <h1 id="error-heading">{{ heading }}</h1>
       <p>{{ message }}</p>
       <div class="error-page__actions">
-        <el-button tag="router-link" to="/index" type="primary">返回首页</el-button>
+        <el-button icon="House" tag="router-link" to="/index" type="primary">返回首页</el-button>
         <slot />
       </div>
     </section>

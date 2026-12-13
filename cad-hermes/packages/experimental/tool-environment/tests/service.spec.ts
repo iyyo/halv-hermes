@@ -103,6 +103,16 @@ describe('allowHostSwitch', () => {
 })
 
 describe('toolEnvironments service', () => {
+  it('routes tools to a provisioned remote directory without waiting for a directory probe', async () => {
+    const ctx = await boot()
+    const owner = await agent(ctx)
+    const bound = probe(ctx)
+    ctx.toolEnvironments.bindProvisionedDirectory(owner.session, { host: 'build', cwd: '/workspace' })
+    expect(ctx.toolEnvironments.selectionOf(owner.session)).toEqual({ host: 'build', cwd: '/workspace' })
+    await callProbe(ctx, owner)
+    expect(bound).toEqual([{ id: 'build', cwd: '/workspace' }])
+  })
+
   it('lists the local host first with its platform, then the registered hosts', async () => {
     const ctx = await boot()
     expect(ctx.toolEnvironments.hosts()).toEqual([

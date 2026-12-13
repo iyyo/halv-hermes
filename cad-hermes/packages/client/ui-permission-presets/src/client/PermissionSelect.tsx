@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import clsx from 'clsx'
 import {
-  IconChevronDownOutlineRegular, Menu, PermissionIconAutoReviewMedium, PermissionIconAutoReviewRegular,
+  ComposerMenuTrigger, Menu, PermissionIconAutoReviewMedium, PermissionIconAutoReviewRegular,
   PermissionIconFullAccessMedium, PermissionIconFullAccessRegular, PermissionIconReadOnlyMedium,
   PermissionIconReadOnlyRegular, PermissionIconWorkspaceWriteMedium, PermissionIconWorkspaceWriteRegular,
   RiskConfirmation,
@@ -180,22 +179,15 @@ export function PermissionSelect({
         side="top"
         portal
         anchor={
-          <button
-            type="button"
-            className={css.trigger}
+          <ComposerMenuTrigger
+            label={currentLabel}
+            icon={permissionGlyph(currentValue, 'trigger')}
+            open={open}
             aria-label={t('mode', { name: currentLabel })}
             title={current === undefined ? undefined : optionDescription(current, t)}
             disabled={locked || busy}
             onClick={() => { setOpen(!open) }}
-          >
-            {permissionGlyph(currentValue, 'trigger') !== undefined && (
-              <span className={css.triggerIcon} aria-hidden>{permissionGlyph(currentValue, 'trigger')}</span>
-            )}
-            <span className={css.triggerLabel}>{currentLabel}</span>
-            <span className={clsx(css.chevron, open && css.chevronOpen)} aria-hidden>
-              <IconChevronDownOutlineRegular />
-            </span>
-          </button>
+          />
         }
       />
       {confirmation !== null && (

@@ -136,6 +136,8 @@ async function main(): Promise<void> {
     pnpmVersion,
   }
   const { prepareDevelopmentProject } = await import('./development-project.ts')
+  const projectStarted = performance.now()
+  console.info('HALV CAD preparing development project', new Date().toISOString())
   prepareDevelopmentProject({
     projectDir: join(DEVELOPMENT_ROOT, 'project'),
     cliDir: join(REPOSITORY_ROOT, 'apps', 'cli'),
@@ -145,7 +147,11 @@ async function main(): Promise<void> {
     target: resolveDesktopBuildTarget(),
   })
   const { preparePrimaryRuntime } = await import('./prepare-primary-runtime.ts')
+  console.info('HALV CAD development project ready', { durationMs: Math.round(performance.now() - projectStarted) })
+  const runtimeStarted = performance.now()
+  console.info('HALV CAD preparing primary runtime', new Date().toISOString())
   await preparePrimaryRuntime()
+  console.info('HALV CAD primary runtime ready', { durationMs: Math.round(performance.now() - runtimeStarted) })
   await launchElectron()
 }
 

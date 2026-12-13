@@ -1,0 +1,82 @@
+.halv-drawing {
+  box-sizing: border-box;
+  width: min(100%, 48rem);
+  margin: 0 auto 10px;
+  border: 1px solid var(--dsw-alias-border-l3, #dce0e5);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-1, white);
+  color: var(--dsw-alias-label-primary, #19202a);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.halv-drawing > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 14px;
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+}
+
+.halv-drawing > summary::-webkit-details-marker { display: none; }
+.halv-drawing > summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+.halv-drawing[open] > summary::before { transform: rotate(45deg); }
+.halv-drawing > summary > span {
+  margin-left: auto;
+  color: var(--dsw-alias-label-secondary, #5b6472);
+  font-size: 12px;
+  font-weight: 400;
+}
+.halv-drawing > summary > [data-ready='true'] {
+  color: var(--dsw-alias-state-business-primary, #2459d3);
+}
+
+.halv-drawing-body {
+  display: grid;
+  gap: 12px;
+  max-height: min(56vh, 32rem);
+  overflow: auto;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--dsw-alias-border-l3, #dce0e5);
+}
+.halv-drawing-body p { margin: 0; }
+.halv-drawing-status {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2, #f5f6f8);
+}
+.halv-drawing-status ul { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.halv-drawing fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr));
+  gap: 10px 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.halv-drawing legend { padding: 0 0 8px; font-weight: 600; }
+.halv-drawing fieldset label { display: grid; gap: 4px; min-width: 0; }
+.halv-drawing fieldset button { justify-self: start; grid-column: 1 / -1; }
+.halv-drawing select {
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l4, #dce0e5);
+  border-radius: var(--dsw-radius-md, 6px);
+  background: var(--dsw-alias-bg-layer-1, white);
+  color: inherit;
+}
+.halv-drawing fieldset:disabled label { opacity: .6; }

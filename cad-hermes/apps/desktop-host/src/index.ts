@@ -10,7 +10,7 @@ import { runProfile } from '@deepseek-ai/dsh/profile-boot'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { localDragResource } from './file-drag.ts'
-import { registerCadDraftTool } from './cad-draft-tool.ts'
+import { cadDraftToolName, registerCadDraftTool } from './cad-draft-tool.ts'
 import { registerAttachmentImport } from './import-attachment.ts'
 import * as sharedTexture from './shared-texture.ts'
 
@@ -22,6 +22,8 @@ import * as DesktopAuthentication from '@deepseek-ai/dsh-host-authentication-des
 import EnvironmentRegistry from '@deepseek-ai/dsh-environment'
 import * as ToolEnvironment from '@deepseek-ai/dsh-tool-environment'
 import { registerCadRemoteEnvironments } from './remote-environment.ts'
+import { installSkillUsage } from './skill-usage.ts'
+import { installChatArchive } from './chat-archive.ts'
 
 async function main(): Promise<void> {
   const cadDraftToken = process.env.HALV_CAD_DRAFT_TOKEN
@@ -48,6 +50,8 @@ async function main(): Promise<void> {
     return
   }
   delete process.env.HALV_DESKTOP_ISOLATED
+  if (management) installSkillUsage(management, authentication.signal)
+  process.env.HALV_DESKTOP_MANAGED_HOST_TOOLS = management !== undefined || cadDraftToken ? cadDraftToolName : ''
   if (management !== undefined) {
     process.env.HALV_DESKTOP_ISOLATED = '1'
     process.env.DSH_MCP_DISABLE_STDIO = '1'
@@ -173,6 +177,7 @@ async function main(): Promise<void> {
   if (management !== undefined || cadDraftToken) registerCadDraftTool(ctx, management === undefined ? cadDraftToken : undefined)
   registerAttachmentImport(ctx)
   if (management !== undefined) {
+    installChatArchive(ctx, management, authentication.signal)
     await ctx.plugin(EnvironmentRegistry).await()
     await ctx.plugin(ToolEnvironment, { style: 'switch', allowHostSwitch: false }).await()
     registerCadRemoteEnvironments(ctx, management)

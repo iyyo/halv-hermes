@@ -28,6 +28,8 @@ import { OpenInAppPathController } from './open-path.ts'
 import { OpenPathAction, type OpenPathInjected } from './OpenPathAction.tsx'
 import { FileRouteAction } from './FileRouteAction.tsx'
 import { OpenPathEmptyAction } from './OpenPathEmptyAction.tsx'
+import { cadFileActions } from './cad-file.ts'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { OpenTargetReporter } from './OpenTargetButton.tsx'
 import { en, ja, es, fr, de, ru, pt, NS, zh, type OpenInAppKey } from './locales.ts'
 import { createOpenInAppToastSource, OpenInAppToast } from './open-toast.tsx'
@@ -119,24 +121,54 @@ export function apply(ctx: ClientContext): void {
     id: 'open-in-app', locale: NS, inject: directoryInjected,
   }, OpenInAppAction))
   const applications: OpenPathInjected['applications'] = (path, signal) => paths.applications(path, signal)
-  const pathInjected = (): OpenPathInjected => ({
+  const pathInjected = (sessionId: SessionId, cad = cadFileActions(ctx, sessionId)): OpenPathInjected => {
+    return {
     hooks: { openInAppDesktop: paths.desktop },
     loadDesktop: () => paths.load(),
-    openPath: (path, action, application) => paths.openPath(path, action, application),
-    applications,
+    cadApplications: path => cad.applications(path),
+    openCad: async path => {
+      try { await cad.open(path); return { kind: 'opened' } }
+      catch (error) {
+        ctx.contextMenus.notify(error instanceof Error ? error.message : 'AutoCAD 打开失败', false)
+        return { kind: 'skipped' }
+      }
+    },
+    openPath: async (path, action, application) => {
+      if (!cad.supports(path) || action === 'reveal' || application !== undefined && application !== 'halv-local-autocad') {
+        return paths.openPath(path, action, application)
+      }
+      try { return await cad.open(path) ? { kind: 'opened' } as const : { kind: 'skipped' } as const }
+      catch (error) {
+        ctx.contextMenus.notify(error instanceof Error ? error.message : 'AutoCAD 打开失败', false)
+        return { kind: 'skipped' } as const
+      }
+    },
+    applications: (path, signal) => cad.supports(path)
+      ? Promise.resolve([{ id: 'halv-local-autocad', name: 'AutoCAD', default: true, icon: null }])
+      : applications(path, signal),
     report: announcement.report,
-  })
+    }
+  }
+  const pathInjections = new Map<SessionId, OpenPathInjected>()
+  const pathForSession = (sessionId: SessionId): OpenPathInjected => {
+    let injection = pathInjections.get(sessionId)
+    if (injection === undefined) {
+      injection = pathInjected(sessionId)
+      pathInjections.set(sessionId, injection)
+    }
+    return injection
+  }
   ctx.slots.inject('sidebar.right.tab.document.actions', () => ctx.slots.register({
     name: 'sidebar.right.tab.document.actions',
     id: 'open-in-app',
     locale: NS,
-    inject: pathInjected,
+    inject: pathForSession,
   }, OpenPathAction))
   ctx.slots.inject('sidebar.right.tab.document.unpreviewable', () => ctx.slots.register({
     name: 'sidebar.right.tab.document.unpreviewable',
     id: 'open-in-app',
     locale: NS,
-    inject: pathInjected,
+    inject: pathForSession,
   }, OpenPathEmptyAction))
   const routeInjected = (): OpenTargetReporter => ({ report: announcement.report })
   ctx.slots.inject('deliverables.file.actions', () => ctx.slots.register({

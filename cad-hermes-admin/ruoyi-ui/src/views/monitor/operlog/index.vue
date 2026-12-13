@@ -71,7 +71,7 @@
             ></el-date-picker>
          </el-form-item>
          <el-form-item>
-            <el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button>
+            <el-button type="primary" icon="Search" @click="handleQuery">查询</el-button>
             <el-button icon="Refresh" @click="resetQuery">重置</el-button>
          </el-form-item>
       </el-form>
@@ -98,8 +98,8 @@
          </el-col>
          <el-col :span="1.5">
             <el-button
-               type="warning"
-               plain
+
+
                icon="Download"
                @click="handleExport"
                v-hasPermi="['monitor:operlog:export']"
@@ -234,7 +234,7 @@ function handleDetail(row) {
 /** 删除按钮操作 */
 function handleDelete(row) {
   const operIds = row.operId || ids.value
-  proxy.$modal.confirm('是否确认删除日志编号为"' + operIds + '"的数据项?').then(function () {
+  proxy.$modal.confirm('是否确认删除日志编号为"' + operIds + '"的数据项?', { confirmButtonType: 'danger', confirmButtonText: '删除' }).then(function () {
     return delOperlog(operIds)
   }).then(() => {
     getList()
@@ -244,7 +244,7 @@ function handleDelete(row) {
 
 /** 清空按钮操作 */
 function handleClean() {
-  proxy.$modal.confirm("是否确认清空所有操作日志数据项?").then(function () {
+  proxy.$modal.confirm("是否确认清空所有操作日志数据项?", { confirmButtonType: 'danger', confirmButtonText: '清空' }).then(function () {
     return cleanOperlog()
   }).then(() => {
     getList()

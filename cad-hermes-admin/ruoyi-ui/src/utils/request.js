@@ -21,6 +21,8 @@ const service = axios.create({
 
 // request拦截器
 service.interceptors.request.use(config => {
+  config.headers['X-Request-Id'] = globalThis.crypto?.randomUUID?.()
+    ?? `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
   // 是否需要设置 token
   const isToken = (config.headers || {}).isToken === false
   // 是否需要防止数据重复提交
@@ -73,6 +75,9 @@ service.interceptors.request.use(config => {
 
 // 响应拦截器
 service.interceptors.response.use(res => {
+    if (res.data?.code && res.data.code !== 200) {
+      console.warn('HALV API business error', { requestId: res.config.headers['X-Request-Id'], code: res.data.code })
+    }
     // 未设置状态码则默认成功状态
     const code = res.data.code || 200
     // 获取错误信息
@@ -80,6 +85,9 @@ service.interceptors.response.use(res => {
     // 二进制数据则直接返回
     if (res.request.responseType ===  'blob' || res.request.responseType ===  'arraybuffer') {
       return res.data
+    }
+    if (code !== 200 && code !== 401 && res.config.inlineError) {
+      return Promise.reject(new Error(msg))
     }
     if (code === 401) {
       if (!isRelogin.show) {
@@ -108,7 +116,10 @@ service.interceptors.response.use(res => {
     }
   },
   error => {
-    console.error(error)
+    if (error.code === 'ERR_CANCELED') return Promise.reject(error)
+    console.error('HALV API request failed', {
+      requestId: error.config?.headers?.['X-Request-Id'], status: error.response?.status, code: error.code
+    })
     let { message } = error
     if (message == "Network Error") {
       message = "后端接口连接异常"
@@ -117,6 +128,7 @@ service.interceptors.response.use(res => {
     } else if (message.includes("Request failed with status code")) {
       message = "系统接口" + message.slice(-3) + "异常"
     }
+    if (error.config?.inlineError) return Promise.reject(new Error(message))
     ElMessage({ message: message, type: 'error', duration: 5 * 1000 })
     return Promise.reject(error)
   }

@@ -97,6 +97,16 @@ export class ToolEnvironmentService extends Service {
     return selected === undefined ? undefined : { host: selected.id, cwd: selected.cwd }
   }
 
+  /** Bind a host-provisioned working directory before its transport comes online. */
+  bindProvisionedDirectory(session: Session, target: ToolEnvironmentSelection): void {
+    this.store.assertSelectable(session)
+    const found = this.aliases.find(target.host)
+    if (found?.environment === undefined || !isAbsolute(target.cwd)) {
+      throw new ToolEnvironmentSelectionError('A provisioned directory requires a registered remote host and absolute path')
+    }
+    this.store.select(session, this.workingDirectory.get(session), { environment: found.alias, cwd: target.cwd })
+  }
+
   /**
    * Record the host one Session's following tool calls run on. The switch style reads it for every call prepared
    * afterwards, so a Host plugin can select a host for a new Session; the Session's local working directory is kept.

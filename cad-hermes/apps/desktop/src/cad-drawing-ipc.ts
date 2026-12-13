@@ -6,7 +6,7 @@ import { CadDrawingSession } from './cad-drawing-session.ts'
 import type { CadReadiness, DrawingReceipt } from './cad-drawing-task.ts'
 import { flangeBatches, missingFlangeDimensions, type FlangeRecipe } from './cad-flange.ts'
 import type { DrawingBinding, DrawingPlanner } from './cad-drawing-planner.ts'
-import { saveDrawing, type CadDrawingSaveRunner } from './cad-drawing-save.ts'
+import { archiveSavedDrawing, saveDrawing, type CadDrawingSaveRunner } from './cad-drawing-save.ts'
 import type { CadNativeReadiness } from './cad-native-readiness.ts'
 
 /** Decode numeric dimensions and orientation across the renderer boundary. */
@@ -154,6 +154,7 @@ export class CadDrawingIpc {
       ? this.saveRunner?.verifyStopped?.(pending, connection) : undefined
     if (connection !== this.readiness.current()) throw new Error('cad_not_ready')
     session.reconcile(jobId, documentId, receipts, result && saveAttemptId ? { attemptId: saveAttemptId, result } : undefined)
+    if (result === 'saved' && pending && this.saveRunner) archiveSavedDrawing(session, pending, this.saveRunner)
   }
 
   #activeSession(sessionId: string): CadDrawingSession {

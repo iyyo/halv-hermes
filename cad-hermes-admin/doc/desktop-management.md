@@ -16,11 +16,33 @@
 
 后台与桌面端共用本仓库，后台使用独立的 MySQL 库与 Redis 服务。管理员通过“桌面端管理”菜单签发授权码和发布 Windows 更新。
 
-## 本地启动
+## Windows 本地启动
 
-1. 首次创建空库时，依次导入 sql/ry_20261117.sql、sql/quartz.sql、sql/cad_hermes_desktop.sql 和 sql/cad_hermes_desktop_menu.sql。已有后台数据库依次执行新增的桌面管理表和菜单脚本。
-2. 通过 Spring Boot 外部配置传入 MySQL、Redis 和登录令牌配置。执行 `mvn -pl ruoyi-admin -am package`，再执行 `java -jar ruoyi-admin/target/ruoyi-admin.jar --server.address=127.0.0.1` 启动管理 API。
-3. 在 ruoyi-ui 安装依赖并运行 `npm run dev`。打开 http://127.0.0.1:5173，使用管理员账号登录。
+### 1. 启动管理前后端
+
+在仓库根目录运行，或双击 `cad-hermes-admin/start-local.cmd`。
+
+```powershell
+.\cad-hermes-admin\start-local.cmd
+```
+
+- MySQL 使用本机 `127.0.0.1:3306/ry-vue`。启动前确保 Windows MySQL 服务正在运行。首次启动按提示输入数据库凭据，验证后由 Windows 加密保存。更换凭据或库名时运行 `.\cad-hermes-admin\start-local.cmd -ConfigureMySql -Database ry-vue`。
+- Redis 默认使用 `6379`。脚本复用已运行的 Redis。端口空闲时，可通过 `CAD_LOCAL_GARNET_HOME` 指向已有的 Garnet 目录，其中需有 `net10.0/GarnetServer.exe` 和 `runtime/dotnet.exe`。
+- 管理前端为 [http://127.0.0.1:5173](http://127.0.0.1:5173/)，后端为 `http://127.0.0.1:8080`。前端自动代理到本机后端。
+- 脚本使用 NVM 安装的 Node.js 24.22.3。前端依赖缺失时执行 `npm ci`，JAR 缺失时用 Maven 打包。修改后端源码后加 `-Build`。启动窗口会打印日志目录，按 Ctrl+C 停止本次启动的进程。
+
+首次创建空库时，先导入 `sql/ry_20261117.sql`，再按依赖顺序执行 CAD 业务表和菜单脚本。已有后台数据库只执行所需增量 SQL。无启动脚本的环境可通过 Spring Boot 外部配置传入 MySQL、Redis 和登录令牌配置，再用 Maven 打包并启动 JAR。
+
+### 2. 启动 HALV CAD 桌面端
+
+保持管理后端运行，另开一个 PowerShell，在仓库根目录执行。也可双击 `cad-hermes/start-halv-cad.cmd`。
+
+```powershell
+$env:CAD_HERMES_ADMIN_URL = 'http://127.0.0.1:8080'
+.\cad-hermes\start-halv-cad.cmd
+```
+
+首次启动会准备 Electron 运行时。出现「激活 HALV CAD」后，在本地管理后台的「桌面端管理 → 授权码管理」签发授权码，再填入桌面激活窗口。桌面端通过本地后端校验授权并读取启用的模型。
 
 ## 桌面授权码
 
@@ -34,9 +56,11 @@
 
 ## 本地管理 API 联调
 
+升级 AI 对话日志前，先执行 `sql/cad_hermes_chat_turns.sql`，再更新管理后台和桌面端。桌面端在用户对话成功结束后归档本轮文本问题及最终文本回答。管理后台列表读取按轮归档的数据，旧请求级日志保留在原表。
+
 管理前端开发服务器默认代理到 `http://127.0.0.1:8080`。需要联调其他本地 API 实例时，可在启动 Vite 前设置 `CAD_HERMES_ADMIN_API_URL`，例如 `http://127.0.0.1:18085`。该变量只影响开发代理，不进入前端构建产物。
 
-桌面端使用 HALV CAD 激活码登录。激活后直接打开工作区，重启时向管理 API 校验已保存的激活码并获取启用模型。桌面端使用独立的会话目录。
+桌面端使用 HALV CAD 激活码登录。激活后直接打开工作区，重启时向管理 API 校验已保存的激活码并获取启用模型。桌面端「设置 → 模型」只读展示后台下发的目录，模型和密钥在管理后台配置。桌面端使用独立的会话目录。
 
 ## 模型管理
 
@@ -75,3 +99,10 @@ docker build -t halv-cad-environment:local .
 # 本地管理后台 API 联调
 
 管理前端开发服务器默认代理到 `http://127.0.0.1:8080`。需要联调其他本地 API 实例时，可在启动 Vite 前设置 `CAD_HERMES_ADMIN_API_URL`，例如 `http://127.0.0.1:18085`。该变量只影响开发代理，不进入前端构建产物。
+## 对话日志与图纸记录
+
+升级环境先执行 `sql/cad_hermes_desktop_activity.sql`，再部署后台服务、管理前端和桌面客户端。管理员在「桌面端管理」的「AI 对话日志」和「图纸记录」中按用户、模型或图纸名称、日期查询。
+
+对话日志按模型请求记录最近的用户文本、模型可见回复、模型、耗时和结果。图纸按授权用户归档，DWG 可下载，预览使用现场生成的 PDF 或原生 CAD 已确认的图元。单个文件上限 8 MiB，数据库 `max_allowed_packet` 应大于 16 MiB，并保留协议开销。
+
+归档从部署后的新请求和新保存开始。归档失败时桌面保留本机图纸，日志记录归档失败。

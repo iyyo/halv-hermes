@@ -1,7 +1,7 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createUnpublishedSession, MemorySessionDataService, unsupportedModel, provideWorkingDirectoryFixture, unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -76,7 +76,10 @@ async function setup(
   await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(SkillRegistry)
-  await ctx.plugin(SkillFileSystem, { dshHome: join(home, '.dsh'), agentsHome: join(home, '.agents'), watch: false })
+  await ctx.plugin(SkillFileSystem, {
+    dshHome: join(home, '.dsh'), agentsHome: join(home, '.agents'), watch: false,
+    managedSkillDir: process.env.HALV_DESKTOP_MANAGED_SKILLS,
+  })
   await ctx.plugin(toolSkill, config)
   return ctx
 }
@@ -1205,6 +1208,39 @@ describe('user-explicit invocation injection', () => {
   it('rejects invalid excluded skill names at startup', async () => {
     await expect(setup(await tempDir('invalid-exclusion'), { excludedSkills: ['bad/name'] }))
       .rejects.toThrow('invalid excluded skill name "bad/name"')
+  })
+
+  it('only dispatches manifest-approved host tools during a managed skill turn', async () => {
+    const home = await tempDir('managed-turn')
+    const root = join(home, 'managed')
+    const skillName = 'published-skill'
+    await writePolicySkill(root, skillName, 'Published skill', 'disable-model-invocation: true', 'Managed instructions')
+    const manifest = join(root, skillName, 'skill.json')
+    await writeFile(manifest, JSON.stringify({
+      schemaVersion: 1, skillId: skillName, runtime: { kind: 'host-tool', tools: ['halv_example', 'shell_example'] },
+    }))
+    vi.stubEnv('HALV_DESKTOP_MANAGED_SKILLS', root)
+    vi.stubEnv('HALV_DESKTOP_MANAGED_HOST_TOOLS', 'halv_example')
+    try {
+      const ctx = await setup(home)
+      const agent = await agentForCwd(ctx, home)
+      for (const name of ['halv_example', 'shell_example']) {
+        ctx.tools.register(defineContentToolFixture({
+          name, description: name, parameters: {}, execute: async () => [{ type: 'text', text: name }],
+        }))
+      }
+      const call = (name: string) => executeToolFixture(ctx, {
+        name, agent, signal: testToolSignal, callId: brandString<ToolCallId>(name), arguments: {},
+      })
+      const decision = await proposeStep(ctx, agent, [gesture('/published-skill')])
+      expect(decision.kind === 'enter' && decision.messages.some(message => message.source.kind === 'skill-invocation')).toBe(true)
+      expect((await call('halv_example')).isError).not.toBe(true)
+      expect((await call('shell_example')).isError).toBe(true)
+      await rm(manifest)
+      expect((await call('halv_example')).isError).toBe(true)
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('injects a user-invocable skill named by a leading /token, after every other injection', async () => {

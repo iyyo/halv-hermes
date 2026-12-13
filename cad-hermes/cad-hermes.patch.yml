@@ -1,7 +1,15 @@
+- id: ui-trajectory
+  disabled: true
+- id: command-feedback
+  disabled: true
+- id: ui-message-feedback
+  disabled: true
 - id: skill-filesystem
   disabled: false
   config:
-    customSkillDirs: !!js "[process.env.HALV_DESKTOP_SKILL_DIR ?? './skills']"
+    bundledSkillDir: !!js "process.env.HALV_DESKTOP_SKILL_DIR ?? './skills'"
+    managedSkillDir: !!js "process.env.HALV_DESKTOP_MANAGED_SKILLS"
+    managedSkillIdsDir: !!js "process.env.HALV_DESKTOP_MANAGED_SKILL_IDS"
 - insert:
     - id: client-ui-connectors
       name: '@deepseek-ai/dsh-client-ui-connectors'

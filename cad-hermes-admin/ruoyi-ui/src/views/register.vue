@@ -53,15 +53,15 @@
         </div>
       </el-form-item>
       <el-form-item style="width:100%;">
-        <el-button
+        <el-button icon="UserFilled"
           :loading="loading"
           size="large" 
           type="primary"
           style="width:100%;"
           @click.prevent="handleRegister"
         >
-          <span v-if="!loading">注 册</span>
-          <span v-else>注 册 中...</span>
+          <span v-if="!loading">注册</span>
+          <span v-else>注册中…</span>
         </el-button>
         <div style="float: right;">
           <router-link class="link-type" :to="'/login'">使用已有账户登录</router-link>

@@ -255,6 +255,9 @@ export function apply(ctx: ClientContext): void {
     }, CreatePluginMenuItem))
   })
 
+  // HALV CAD omits preset management from Settings.
+  if ('__HALV_CAD_DESKTOP__' in globalThis) return
+
   /** Capture the exact blank Session one Settings action may update. */
   const captureBlankSessionSync = (): ((id: string) => Promise<string | undefined>) => {
     const summary = Object.values(ctx.sessions.list.getSnapshot().byId)

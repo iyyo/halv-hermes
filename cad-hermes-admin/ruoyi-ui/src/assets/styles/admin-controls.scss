@@ -68,6 +68,42 @@
   font-weight: 600;
 }
 
+.app-container {
+  --admin-list-gap: 8px;
+}
+
+.app-container .el-row.mb8 {
+  margin-bottom: var(--admin-list-gap);
+  row-gap: var(--admin-list-gap);
+}
+
+.admin-list-tabs > .el-tabs__header {
+  margin-bottom: 14px;
+}
+
+.admin-list-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--admin-list-gap) 12px;
+  margin-bottom: var(--admin-list-gap);
+
+  > .el-button + .el-button {
+    margin-inline-start: 0;
+  }
+}
+
+.admin-list-toolbar__status {
+  margin: 0 0 0 auto;
+  color: var(--el-text-color-secondary);
+  font-size: var(--el-font-size-base);
+  line-height: 1.5;
+}
+
+.admin-list-alert {
+  margin-bottom: var(--admin-list-gap);
+}
+
 .app-container .card-box,
 .app-container .el-card {
   border-color: var(--el-border-color-lighter);

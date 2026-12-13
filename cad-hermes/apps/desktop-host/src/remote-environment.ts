@@ -15,6 +15,7 @@ import type {} from '@deepseek-ai/dsh-api-terminal-controller'
 export function registerCadRemoteEnvironments(ctx: Context, access: DesktopManagementAccess): void {
   const releases = new Map<string, () => void>()
   const terminalReleases = new Map<string, () => void>()
+  const warmups = new Map<string, AbortController>()
   const identities = new Map<string, { id: string; label: string }>()
   ctx.on('session/created', (session: Session) => {
     const identity = identityOf(session)
@@ -44,15 +45,27 @@ export function registerCadRemoteEnvironments(ctx: Context, access: DesktopManag
       }))
     }
   })
-  ctx.on('agent/created', async ({ agent }) => {
+  ctx.on('agent/created', ({ agent }) => {
     const identity = identities.get(agent.session.id)
     if (!identity) throw new Error('HALV CAD 隔离工作区未注册。')
     const selected = ctx.toolEnvironments.selectionOf(agent.session)
     if (selected?.host !== identity.id) {
-      await ctx.toolEnvironments.set(agent.session, { host: identity.id, cwd: '/workspace' })
+      ctx.toolEnvironments.bindProvisionedDirectory(agent.session, { host: identity.id, cwd: '/workspace' })
     }
+    if (warmups.has(agent.session.id)) return
+    const controller = new AbortController()
+    warmups.set(agent.session.id, controller)
+    const handle = ctx.environments.handle(identity.id)
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)])
+    void ctx.environments.capabilities(handle, { signal }).catch(error => {
+      if (!controller.signal.aborted) console.warn('HALV CAD 隔离环境预启动失败', error)
+    }).finally(() => {
+      if (warmups.get(agent.session.id) === controller) warmups.delete(agent.session.id)
+    })
   })
   ctx.on('session/disposed', session => {
+    warmups.get(session.id)?.abort()
+    warmups.delete(session.id)
     terminalReleases.get(session.id)?.()
     terminalReleases.delete(session.id)
     releases.get(session.id)?.()

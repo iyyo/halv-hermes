@@ -148,6 +148,9 @@ public class SysMenuServiceImpl implements ISysMenuService
         {
             menus = menuMapper.selectMenuTreeByUserId(userId);
         }
+        // 已有数据库可能仍保留已移除模块的菜单。
+        menus.removeIf(menu -> "monitor/job/index".equals(menu.getComponent())
+                || "tool/gen/index".equals(menu.getComponent()));
         return getChildPerms(menus, MENU_ROOT_ID);
     }
 

@@ -1,20 +1,20 @@
 ---
 name: omnicad-drafting
-description: 根据已确认尺寸绘制并校验可编辑的二维 CAD DXF，支持 OmniCAD 原生图元清单及轴、法兰参数配方。用户要求绘图、出 DXF 或核对 CAD 尺寸时使用。
+description: 根据已确认尺寸绘制二维 CAD 图纸，桌面端交付 DWG 和 PDF。支持 OmniCAD 图元清单及轴、法兰参数配方。
 ---
 
 # OmniCAD 二维出图
 
-1. 明确单位、视图和关键尺寸。除非用户已经提供或明确授权样例值，缺项时先询问。把来源和已确认的尺寸写入 OmniCAD JSON 输入。
-2. 轴或法兰使用 `-InputKind MechanicalRecipe`。示例 [flange-demo.json](examples/flange-demo.json) 是可直接执行的凸台法兰配方。其他二维图纸使用 `-InputKind Manifest`，先读取 [清单格式](references/manifest.md)。
-3. 工具列表中有 `halv_cad_draft` 时，用它提交已确认的 JSON。完成后交付包含 `drawing.dxf` 和 `audit.json` 的 ZIP。命令行独立调用使用下列 PowerShell 命令。把 `<skill-dir>` 替换为技能加载结果中的基准目录，`<input.json>` 替换为已确认的 JSON 文件，`<new-directory>` 替换为用户可访问、父目录已存在的新目录。独立部署时可通过 `OMNICAD_PYTHON` 指定已安装 OmniCAD 的 Python 路径。
+在 HALV CAD 桌面端，先在「技能」页启用「CAD 图纸」。在会话输入框选择 `/omnicad-drafting`，然后说明图纸类型、尺寸和单位。桌面出图通过 `halv_cad_draft` 完成，工具报告技能关闭时，引导用户启用后重试。
 
-   ```powershell
-   & '<skill-dir>/scripts/draft-dxf.ps1' -InputFile '<input.json>' -OutputDirectory '<new-directory>' -InputKind MechanicalRecipe
-   ```
+1. 优先使用对话中已提供的图片内容和尺寸。图片不可见时，请用户重新附上图片或提供关键尺寸。明确单位、视图和关键尺寸。逐视图核对剖面线、尺寸界线与箭头、引出线、粗糙度符号、基准标记、形位公差框及标题栏。保留可辨认的符号语义，不得用相似文字代替标准符号。标明按图片比例估算的部分。
+2. 在桌面端，用户同意「用样例」绘制法兰时，直接调用 `halv_cad_draft`，参数为 `{"kind":"sample","destination":"cad"}`。样例由宿主加载，无需先查找或读取文件。它使用演示尺寸，仅作绘图演示。
+3. 桌面出图通过 `halv_cad_draft` 传入 `kind=manifest`、`destination=cad` 和已确认的图元 JSON。本机 AutoCAD 可用时，桌面会在新文档中绘制，显示已完成的图元数，并保存 DWG 和 PDF。未检测到 AutoCAD 时，桌面使用独立转换器出图。清单固定 `version=1`、`units=mm`，圆弧和标注角度为度。只有用户明确要求 DXF ZIP 时才使用 `destination=archive`。
+   AutoCAD 拒绝调用且 3 次重试均耗尽时，桌面自动使用独立转换器出图。工具返回其他失败时告知失败阶段。
 
-4. 交付 `drawing.dxf` 和 `audit.json` 的实际路径。命令报错时说明失败阶段。`ReleaseReady` 为 `False` 时按审查报告标记为草图，并指出阻断项。仅在工程师完成核对并提供审查记录后，使用 `-ReviewFile` 将其提交给 OmniCAD 校验。
+   形位公差使用 `feature_control_frame` 清单图元。根据参考图的符号、数值和基准分别填写单元格。示例中的 `≡ | 0.1 | A` 表示对称度，不能识别成平行度。
 
-此流程交付 DXF。原生 DWG/PDF 发布需要有授权的 Windows AutoCAD 和独立的发布验收流程。
+4. 调用本技能声明的宿主工具绘图，交付工具实际返回的 DWG 和 PDF 路径。遇到错误时说明失败阶段。调用前检查图元类型、坐标和单位。
+   中文文字统一使用系统 SimHei 字体。AutoCAD 绘图设置当前图纸 `Standard` 样式，独立 PDF/DXF 路径设置相同字体；字体缺失时应明确失败，不能静默交付缺字图纸。可通过 `HALV_CAD_CHINESE_FONT` 指定其他已安装的中文 TrueType 字体。
 
-Linux 执行环境使用 `python <skill-dir>/scripts/draft_dxf.py <input.json> <new-directory> --kind recipe`。原生图元清单改用 `--kind manifest`。执行环境需预装 OmniCAD 和可用字体。
+无 AutoCAD 的桌面环境需要配置 `HALV_CAD_DXF2DWG` 和 `HALV_CAD_DWGREAD`，值为独立安装的 LibreDWG 工具绝对路径。PDF 导出使用装有 OmniCAD、ezdxf 和 Matplotlib 的 Python 环境，通过 `HALV_CAD_PYTHON` 或 `OMNICAD_PYTHON` 指定。工程发布前需由工程师核对尺寸与图形。

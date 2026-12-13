@@ -219,6 +219,10 @@ function apiKeyEnvOf(
 
 /** The models settings page controller (one per settings surface). */
 export class ModelsSettingsStore {
+  readModelCatalog() {
+    return this.ctx.remote.models.catalog()
+  }
+
   /** The snapshot the section renders from (uSES-safe store). */
   readonly store: SnapshotStore<ModelsSettingsState> = createSnapshotStore<ModelsSettingsState>({
     status: 'idle', error: null, credentialError: null, writable: false, rows: [], namespaces: new Map(),

@@ -17,16 +17,16 @@
     </el-table-column>
     <el-table-column label="安装包" min-width="135">
       <template #default="{ row }">
-        <el-link type="primary" :href="row.installerUrl" download :underline="'never'">下载</el-link>
+        <el-link icon="Download" type="primary" :href="row.installerUrl" download :underline="'never'">下载</el-link>
         <span class="release-size">{{ (row.sizeBytes / 1048576).toFixed(1) }} MB</span>
       </template>
     </el-table-column>
     <el-table-column label="操作" width="100">
       <template #default="{ row }">
         <el-popconfirm :title="row.online ? '下架后桌面端将不再收到此版本。确认下架？' : '确认重新上架此版本？'"
-          width="240" @confirm="changeAvailability(row)">
+          width="240" :confirm-button-type="row.online ? 'danger' : 'primary'" :confirm-button-text="row.online ? '下架' : '上架'" cancel-button-text="取消" @confirm="changeAvailability(row)">
           <template #reference>
-            <el-button link :type="row.online ? 'danger' : 'primary'" :loading="pending === row.version" :disabled="Boolean(pending)">
+            <el-button :icon="row.online ? 'CircleClose' : 'Upload'" link :type="row.online ? 'danger' : 'primary'" :loading="pending === row.version" :disabled="Boolean(pending)">
               {{ row.online ? '下架' : '上架' }}
             </el-button>
           </template>

@@ -1,0 +1,51 @@
+// 后台按钮语义见 ruoyi-ui/AGENTS.md。
+:is(#app, .el-dialog, .el-drawer, .el-message-box, .el-popconfirm) .el-button {
+  font-weight: 500;
+
+  &:not(.is-link, .is-text, .is-circle, .el-button--large, .el-button--small) {
+    height: 34px;
+    padding-inline: 14px;
+    border-radius: 6px;
+  }
+
+  &.is-disabled {
+    --el-button-disabled-text-color: var(--el-text-color-placeholder);
+    --el-button-disabled-bg-color: var(--el-fill-color-light);
+    --el-button-disabled-border-color: var(--el-border-color-lighter);
+    color: var(--el-text-color-placeholder);
+    background: var(--el-fill-color-light);
+    border-color: var(--el-border-color-lighter);
+  }
+
+  &.is-link.is-disabled {
+    background: transparent;
+    border-color: transparent;
+  }
+
+  &.el-button--danger.is-plain {
+    --el-button-bg-color: var(--el-bg-color);
+    --el-button-border-color: var(--el-color-danger-light-5);
+    --el-button-hover-text-color: var(--el-color-danger);
+    --el-button-hover-bg-color: var(--el-color-danger-light-9);
+    --el-button-hover-border-color: var(--el-color-danger);
+    --el-button-active-bg-color: var(--el-color-danger-light-8);
+    --el-button-active-text-color: var(--el-color-danger);
+  }
+}
+
+.app-container .el-table td:has(.el-button.is-link) .cell {
+  white-space: nowrap;
+}
+
+html.dark :is(#app, .el-dialog, .el-drawer) .el-button--primary.is-link:not(.is-disabled) {
+  --el-button-text-color: color-mix(in srgb, var(--el-color-primary) 55%, var(--el-text-color-primary));
+  --el-button-hover-text-color: var(--el-text-color-primary);
+}
+
+.app-container .el-table .el-button.is-link {
+  padding-inline: 0;
+
+  + .el-button.is-link {
+    margin-left: 12px;
+  }
+}

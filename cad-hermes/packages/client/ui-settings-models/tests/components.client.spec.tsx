@@ -378,6 +378,29 @@ async function mountSection(overrides: Parameters<typeof scriptedFace>[0] = {}) 
   return mountFace(scriptedFace(overrides))
 }
 
+it('shows only the administered model catalog in HALV CAD settings', async () => {
+  vi.stubGlobal('__HALV_CAD_DESKTOP__', true)
+  try {
+    const scripted = scriptedFace()
+    const provider = { provider: 'halv-managed', displayName: 'HALV CAD', settingsNs: 'llm-pi-ai',
+      settingsPath: ['providers', 'halv-managed'] }
+    const entries = await scripted.face.llm.listConfigurableProviders()
+    if (!entries.ok) throw new Error('Expected the provider fixture')
+    scripted.face.llm.listConfigurableProviders.mockResolvedValue(remoteOk([...entries.value, provider]))
+    const base = { providers: { 'halv-managed': { models: [{ id: 'managed-one', name: 'Managed model' }] } } }
+    scripted.face.settings.describe.mockResolvedValue(remoteOk({
+      writable: true, hasDocument: false, namespaces: wireNamespaces().map(view =>
+        view.ns === 'llm-pi-ai' ? { ...view, base, value: base } : view),
+    }))
+    const { view } = await mountFace(scripted)
+    expect(view.getByText('Managed model')).toBeTruthy()
+    expect(view.queryByText('openai')).toBeNull()
+    expect(view.queryByRole('button', { name: t('add') })).toBeNull()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 /**
  * Mount for a user who cannot reach any provider yet: no credential is stored
  * anywhere, so the whole-section DeepSeek route owns the first-run setup card.

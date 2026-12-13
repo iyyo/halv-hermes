@@ -1,20 +1,18 @@
 /** Native readiness and uncertain draft controls for the desktop drawing card. */
 import type { CadNativeStatus } from '../cad-native-status.ts'
 
-const zh = document.documentElement.lang.startsWith('zh')
-
 /** Localized planning progress shared by the native drawing panel. */
-export const stages = {
+export const stages = (zh: boolean) => ({
   binding: zh ? '绑定绘图配置' : 'Binding drawing configuration',
   accepted: zh ? '任务已受理，正在规划' : 'Task accepted, planning',
   planning: zh ? '生成尺寸配方' : 'Planning dimensions',
   missing: zh ? '等待补充尺寸' : 'Missing dimensions',
   ready: zh ? '等待确认尺寸' : 'Awaiting dimension confirmation',
   failed: zh ? '绘图规划失败' : 'Drawing planning failed',
-}
+})
 
 /** @returns Localized native connection diagnostic. */
-export function nativeStatus(state: CadNativeStatus['state']): string {
+export function nativeStatus(state: CadNativeStatus['state'], zh: boolean): string {
   switch (state) {
     case 'detected': return zh ? '已检测到安装记录。绘图需通过许可、桥接和隔离试画核验。' : 'Installation detected. Drawing requires license, bridge and isolated test verification.'
     case 'not_installed': return zh ? '未找到 AutoCAD 安装记录' : 'No AutoCAD installation record found'
@@ -26,7 +24,7 @@ export function nativeStatus(state: CadNativeStatus['state']): string {
 }
 
 /** @returns Localized readiness diagnosis that does not expose deployment configuration. */
-export function nativeDiagnosis(status: CadNativeStatus): string | undefined {
+export function nativeDiagnosis(status: CadNativeStatus, zh = false): string | undefined {
   const missingExecutable = status.candidates.some(candidate => candidate.signature === 'MissingExecutable')
   if (status.failure === 'signature_rejected') {
     return zh ? 'CAD 绘图桥接组件未通过发布签名校验，已阻止连接。请更新桌面软件后重试；仍失败时联系支持并提供 CAD-BRIDGE-SIGNATURE。'

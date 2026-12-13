@@ -40,6 +40,8 @@ import { resolveSubmitMode } from '../input/submission-policy.ts'
 import { attachmentErrorText, imageSizeText } from '../image-labels.ts'
 import { IMAGE_MEDIA_TYPES, isImageMediaType } from '../service.ts'
 import { ContextMeter } from './ContextMeter.tsx'
+import { ComposerSkills, skillTokens } from './ComposerSkills.tsx'
+import { $composerLayout, detectOffsetOfClipboardOffset } from '../input/editor/projection.ts'
 import { observeControlRow } from './control-row-layout.ts'
 import css from './InputBar.module.css'
 
@@ -535,6 +537,25 @@ export const InputBar = memo(function InputBar({
               {sessionId === undefined ? null : renderSlot('conversation.input.permission', { locked })}
               {sessionId === undefined ? null : renderSlot('conversation.input.plan', { locked })}
             </div>
+            <ComposerSkills draft={draft} editor={editor} disabled={locked || inputActions === undefined} onToggle={id => {
+              if (!inputActions) return
+              const matches = skillTokens(draft).filter(token => token.id === id)
+              if (matches.length === 0) {
+                inputActions.insertText('/' + id + ' ', { ...inputActions.captureInsertion(), start: 0, end: 0 })
+              } else {
+                const spans = editor?.getEditorState().read(() => {
+                  const layout = $composerLayout()
+                  return matches.map(({ start, end }) => ({
+                    start: detectOffsetOfClipboardOffset(layout, start),
+                    end: detectOffsetOfClipboardOffset(layout, end),
+                  }))
+                }) ?? matches
+                for (const { start, end } of spans.reverse()) {
+                  if (!inputActions.insertText('', { ...inputActions.captureInsertion(), start, end })) break
+                }
+              }
+              if (editor) focusDraftEditor(editor, revealSelection)
+            }} />
             {input === undefined || sessionId === undefined
               ? null
               : renderSlot('conversation.input.left', {})}

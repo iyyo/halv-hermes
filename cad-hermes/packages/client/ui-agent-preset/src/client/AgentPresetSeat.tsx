@@ -128,7 +128,9 @@ export function AgentPresetSeat({
   }, [load])
 
   const options = useMemo(
-    () => state.options.filter(option => developerTools || !requiresCodingTools(option)),
+    () => state.options.filter(option => '__HALV_CAD_DESKTOP__' in globalThis
+      ? option.id === 'standard' || option.id === 'minimal'
+      : developerTools || !requiresCodingTools(option)),
     [state.options, developerTools],
   )
 

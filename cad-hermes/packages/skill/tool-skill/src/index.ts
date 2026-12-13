@@ -23,6 +23,7 @@ import {
   type SkillSummary,
   type SkillViewOptions,
 } from '@deepseek-ai/dsh-skill'
+import { managedSkillTools } from './managed-tools.ts'
 
 export const name = 'tool-skill'
 export const inject = ['agents', 'tools', 'skills', 'workingDirectory']
@@ -87,6 +88,8 @@ export function apply(ctx: Context, config: Config = {}): void {
   assertPositiveInteger('catalogDescriptionMaxLength', catalogDescriptionMaxLength, 3)
 
   const excludedSkills = new Set(config.excludedSkills)
+  const managed = managedSkillTools(ctx, process.env.HALV_DESKTOP_MANAGED_SKILLS,
+    new Set(process.env.HALV_DESKTOP_MANAGED_HOST_TOOLS?.split(',')))
   for (const name of excludedSkills) {
     if (!isSkillName(name)) throw new RangeError(`invalid excluded skill name "${name}"`)
   }
@@ -156,14 +159,14 @@ export function apply(ctx: Context, config: Config = {}): void {
       if (!summary || excludedSkills.has(args.name)) {
         throw new SkillError(`skill "${args.name}" is unknown or no longer available`, 'SKILL_NOT_FOUND')
       }
-      if (!isModelInvocable(summary)) {
+      if (!isModelInvocable(summary) || managed.manages(summary)) {
         throw new SkillError(`skill "${args.name}" is not available for model invocation`, 'SKILL_NOT_MODEL_INVOCABLE')
       }
       const skill = await ctx.skills.get(args.name, lookup)
       if (!skill) {
         throw new SkillError(`skill "${args.name}" is unknown or no longer available`, 'SKILL_NOT_FOUND')
       }
-      if (!isModelInvocable(skill)) {
+      if (!isModelInvocable(skill) || managed.manages(skill)) {
         throw new SkillError(`skill "${args.name}" is not available for model invocation`, 'SKILL_NOT_MODEL_INVOCABLE')
       }
       return {
@@ -196,9 +199,10 @@ export function apply(ctx: Context, config: Config = {}): void {
   // This is the only entry point for `disable-model-invocation` skills; the
   // catalog and the `skill` tool below never see them.
   ctx.on('agent/pre-step', async (
-    { agent, messages, signal },
+    { agent, messages, signal, turn },
     next,
   ): Promise<PreStepDecision> => {
+    managed.begin(agent, turn)
     const decision = await next()
     if (decision.kind === 'reject') return decision
     const names = invokedSkillNames(messages).filter(name => !excludedSkills.has(name))
@@ -214,6 +218,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       // on the loaded definition — the single lookup that produces what is
       // actually injected.
       if (skill === undefined || !isUserInvocable(skill)) continue
+      await managed.invoke(agent, turn, skill)
       const source: SkillInvocationSource = { kind: 'skill-invocation', name, form: 'instructions' }
       injections.push(createUserMessage({
         content: [{ type: 'text', text: renderSkillContent(skill) }],
@@ -236,7 +241,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     signal.throwIfAborted()
     const snapshot = await ctx.skills.snapshot(await lookupFor(agent, signal))
     signal.throwIfAborted()
-    const skills = snapshot.skills.filter(skill => isModelInvocable(skill) && !excludedSkills.has(skill.name))
+    const skills = snapshot.skills.filter(skill => isModelInvocable(skill) && !excludedSkills.has(skill.name) && !managed.manages(skill))
     const entries = catalogSourceEntries(skills, catalogDescriptionMaxLength)
     const incomplete = !snapshot.complete
     const digest = digestCatalogEntries(entries, incomplete)

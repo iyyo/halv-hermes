@@ -18,6 +18,8 @@ export interface DesktopFileActions {
    * @returns the completed destination path, or cancellation.
    */
   save(this: void, request: { url: string; name?: string; mediaType?: string; mode: 'download' | 'saveAs' }): Promise<FileSaveResult>
+  /** Save authorized CAD bytes locally and open the completed file in AutoCAD. */
+  openCad(this: void, request: { name: string; bytes: Uint8Array }): Promise<{ status: 'opened'; path: string; entityCount: number }>
   /**
    * Read cross-origin originals only for the source-captured clipboard operation.
    * @param url - HTTP(S) original fetched without credentials.

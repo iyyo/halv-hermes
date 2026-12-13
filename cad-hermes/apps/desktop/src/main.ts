@@ -1,13 +1,16 @@
 /** Electron shell: desktop project ownership, custom protocol, windows, and lifecycle. */
 
 import { installFileActions } from './file-actions.ts'
+import { logCadRequest } from './cad-request-log.ts'
+import { createLocalCadChannel } from './cad-local-drawing.ts'
+import { archiveDrawing } from './cad-activity-archive.ts'
 import { configurationFailure, channelSaveFailure, configurationMessage } from './update-configuration.ts'
 import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import { DesktopUpdateSettings, type DesktopUpdateConfigVersion } from './update-settings.ts'
 import { isDesktopUpdateChannel } from './settings-file.ts'
 import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/types'
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
-import { access, readFile, writeFile } from 'node:fs/promises'
+import { access, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -40,10 +43,11 @@ import { desktopUpdateReadyConfirmation, formatDesktopMessage, resolveDesktopLoc
 import type { DesktopMessages } from './locale.ts'
 import { claimDesktopSingleInstance } from './single-instance.ts'
 import { DesktopUpdateCoordinator } from './update-coordinator.ts'
-import { authorizeCadDesktop, cadManagementAccess, cadManagementOrigin, type CadManagementAccess } from './cad-management.ts'
+import { authorizeCadDesktop, cadManagementAccess, cadManagementOrigin, requestCadManagement, type CadManagementAccess } from './cad-management.ts'
+import { CadSkillPackages } from './cad-skill-packages.ts'
 import { CadDrawingIpc } from './cad-drawing-ipc.ts'
 import { createDrawingPlanner } from './cad-drawing-planner.ts'
-import { CadModelCatalogEmpty, startCadModelProvider } from './cad-model-provider.ts'
+import { startCadModelProvider } from './cad-model-provider.ts'
 import { promptCadActivation } from './cad-activation-window.ts'
 import { CadNativeReadiness } from './cad-native-readiness.ts'
 import { CadNativeExecutor } from './cad-native-executor.ts'
@@ -99,6 +103,8 @@ const rendererConsole = new RendererConsoleTail()
 // Platform-conventional logs directory (macOS ~/Library/Logs/<name>, otherwise under userData);
 // set before ready so the first fatal report already resolves under it.
 app.setAppLogsPath()
+const desktopStarted = performance.now()
+logCadRequest('desktop_start', {})
 
 function currentDesktopLocale(): ReturnType<typeof resolveDesktopLocale> {
   return resolveDesktopLocale(windowsLanguage ?? app.getLocale())
@@ -178,6 +184,8 @@ function persistCrashReport(error: unknown, source: CrashReportSource): Promise<
 }
 
 function reportFatal(error: unknown, source: CrashReportSource): void {
+  logCadRequest(`desktop_fatal_${source}`, { errorType: error instanceof Error ? error.name : 'unknown',
+    durationMs: Math.round(performance.now() - desktopStarted) })
   console.error(error)
   if (shuttingDown) {
     // No dialog during shutdown, but the report still records what failed on the way out.
@@ -408,6 +416,7 @@ async function main(): Promise<void> {
   })
   let hostEnvironment: NodeJS.ProcessEnv = process.env
   const origin = cadManagementOrigin()
+  const skillPackages = new CadSkillPackages(join(app.getPath('userData'), 'cad-skill-packages'), app.getVersion())
   let managementAccess: CadManagementAccess | undefined
   let managedModels: Awaited<ReturnType<typeof startCadModelProvider>> | undefined
   app.on('will-quit', () => { void managedModels?.dispose() })
@@ -415,7 +424,6 @@ async function main(): Promise<void> {
     const shellEnvironment = await loginShell
     const previousModels = managedModels
     managedModels = origin === undefined ? undefined : await startCadModelProvider(origin).catch((error: unknown) => {
-      if (error instanceof CadModelCatalogEmpty) throw error
       throw new Error('无法加载 HALV CAD 模型目录。请检查管理服务后重试。', { cause: error })
     })
     managementAccess = origin === undefined ? undefined : await cadManagementAccess()
@@ -424,6 +432,10 @@ async function main(): Promise<void> {
     delete hostEnvironment.HALV_DESKTOP_MODEL_PATCH
     delete hostEnvironment.HALV_DESKTOP_MODEL_TOKEN
     Object.assign(hostEnvironment, managedModels?.environment)
+    hostEnvironment.HALV_DESKTOP_DRAFT_DISABLED_FILE = join(app.getPath('userData'), 'cad-drafting.disabled')
+    hostEnvironment.HALV_DESKTOP_MANAGED_SKILLS = skillPackages.active
+    hostEnvironment.HALV_DESKTOP_MANAGED_SKILL_IDS = skillPackages.managedIds
+    if (origin) await skillPackages.refresh(origin).catch(() => console.warn('HALV 技能目录暂时不可用'))
     if (app.isPackaged) {
       hostEnvironment.HALV_DESKTOP_SKILL_PATCH = join(process.resourcesPath, 'halv', 'cad-hermes.patch.yml')
       hostEnvironment.HALV_DESKTOP_SKILL_DIR = join(process.resourcesPath, 'halv', 'skills')
@@ -535,7 +547,26 @@ async function main(): Promise<void> {
   }
   const textures = createDesktopSharedTextures(app.getAppPath(), () => mainWindow)
   const cadNative = new CadNativeReadiness()
+  const localCadResults = new Map<string, { jobId: string; dwgPath: string; pdfPath: string }>()
+  const localCadChannel = createLocalCadChannel(app.getPath('documents'), join(
+    development ? join(app.getAppPath(), '..', '..', 'skills') : join(process.resourcesPath, 'halv', 'skills'),
+    'omnicad-drafting', 'scripts', 'deliver_drawing.py',
+  ), (sessionId, jobId, text, completed) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(DESKTOP_IPC.cadDrawingEvent, { sessionId, jobId, seq: 0,
+        type: completed ? 'local-completed' : 'local-progress', text })
+    }
+  }, (sessionId, jobId, files) => {
+    localCadResults.set(sessionId, { jobId, ...files })
+    void archiveDrawing(jobId, files.dwgPath, files.pdfPath).catch(_archiveError => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(DESKTOP_IPC.cadDrawingEvent, { sessionId, jobId, seq: 0,
+          type: 'local-completed', text: '图纸已保存在本机，后台归档失败' })
+      }
+    })
+  })
   const cadSave = new CadNativeSaveRunner(cadNative, {
+    archive: archiveDrawing,
     async choosePath() {
       const result = await dialog.showSaveDialog({ filters: [{ name: 'AutoCAD drawing', extensions: ['dwg'] }] })
       return result.canceled ? undefined : result.filePath
@@ -597,7 +628,7 @@ async function main(): Promise<void> {
       primaryRuntime,
       packageManager: resources,
       frameReceiverPath: resources.frameReceiverPath,
-      channels: [textures.channel],
+      channels: [textures.channel, localCadChannel],
       onFailure(error) {
         void textures.dispose().catch((closeError: unknown) => { console.error('Shared texture cleanup failed', closeError) })
         onFailure(error)
@@ -836,7 +867,9 @@ async function main(): Promise<void> {
     if (url.hostname === 'shell') return serveWebDocument(request, join(app.getAppPath(),
       url.pathname === '/design-platform.css' ? 'lib/welcome' : 'renderer'))
     if (url.hostname === 'app') {
-      if (url.pathname === '/cad-drawing-panel.js') return serveWebDocument(request, join(app.getAppPath(), 'lib/welcome'))
+      if (url.pathname === '/cad-drawing-panel.js' || url.pathname === '/cad-drawing-panel.css') {
+        return serveWebDocument(request, join(app.getAppPath(), 'lib/welcome'))
+      }
       if (url.pathname === '/' || url.pathname === '/index.html' || url.pathname.startsWith('/assets/')
         || ['/favicon.svg', '/manifest.webmanifest'].includes(url.pathname)) {
         return serveWebDocument(request, join(resources.dsh, 'node_modules', '@deepseek-ai', 'dsh-web-frontend', 'dist'))
@@ -875,8 +908,62 @@ async function main(): Promise<void> {
     assertProductSender(event)
     return browserGuests.acquire(event.sender, workspace)
   })
-  ipcMain.handle(DESKTOP_IPC.cadDrawing, (event, request: unknown) => {
+  ipcMain.handle(DESKTOP_IPC.cadDrawing, async (event, request: unknown) => {
     assertProductSender(event)
+    if (typeof request === 'object' && request !== null && 'action' in request) {
+      if (request.action === 'local-open' && 'sessionId' in request && typeof request.sessionId === 'string'
+        && 'jobId' in request && 'format' in request && (request.format === 'dwg' || request.format === 'pdf' || request.format === 'folder')) {
+        const result = localCadResults.get(request.sessionId)
+        if (!result || result.jobId !== request.jobId) throw new Error('图纸记录已失效，请使用会话中的文件路径')
+        if (request.format === 'folder') return shell.showItemInFolder(result.dwgPath)
+        const error = await shell.openPath(request.format === 'pdf' ? result.pdfPath : result.dwgPath)
+        if (error) throw new Error('无法打开图纸，请检查关联应用，或打开所在文件夹')
+        return
+      }
+      const flag = join(app.getPath('userData'), 'cad-drafting.disabled')
+      if (request.action === 'skill-list' || request.action === 'skill-toggle') {
+        const toggle = request.action === 'skill-toggle' && 'id' in request && typeof request.id === 'string'
+          && 'enabled' in request && typeof request.enabled === 'boolean'
+          ? { id: request.id, enabled: request.enabled } : undefined
+        const builtin = toggle?.id === 'omnicad-drafting' && 'builtin' in request && request.builtin === true
+        const rows = origin ? await skillPackages.refresh(origin, builtin ? undefined : toggle) : []
+        if (rows.some(row => row.skillId === 'omnicad-drafting')) return rows
+        if (builtin && toggle) {
+          if (toggle.enabled) await rm(flag, { force: true })
+          else await writeFile(flag, '')
+        }
+        const disabled = await access(flag).then(() => true, (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return false
+          throw error
+        })
+        return [{ skillId: 'omnicad-drafting', name: 'CAD 图纸', description: '生成可编辑的 CAD 图纸。', enabled: !disabled, builtin: true }, ...rows]
+      }
+      if (request.action === 'managed-skill-catalog') return origin ? skillPackages.refresh(origin) : []
+      if (request.action === 'managed-skill-toggle' && origin && 'id' in request && typeof request.id === 'string'
+        && 'enabled' in request && typeof request.enabled === 'boolean') {
+        return skillPackages.refresh(origin, { id: request.id, enabled: request.enabled })
+      }
+      if (request.action === 'draft-skill-releases') {
+        const origin = cadManagementOrigin()
+        if (!origin) return []
+        return requestCadManagement(origin, '/cad/desktop/skill-releases').then(async response => {
+          const releases: unknown = await response.json()
+          if (!Array.isArray(releases)) throw new Error('Invalid CAD skill release catalog')
+          return releases.flatMap(release => typeof release?.version === 'string'
+            && /^[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}$/.test(release.version) ? [release.version as string] : [])
+        })
+      }
+      if (request.action === 'draft-plugin-state') return access(join(skillPackages.managedIds, 'omnicad-drafting')).then(
+        () => null,
+        () => access(flag).then(() => false, (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return true
+          throw error
+        }),
+      )
+      if (request.action === 'draft-plugin-set' && 'enabled' in request && typeof request.enabled === 'boolean') {
+        return request.enabled ? rm(flag, { force: true }).then(() => true) : writeFile(flag, '').then(() => false)
+      }
+    }
     return cadHost.invoke(request)
   })
   drawings.subscribe(update => {
@@ -1416,6 +1503,7 @@ async function main(): Promise<void> {
     })
     window.webContents.on('console-message', (details) => {
       if (details.level !== 'error') return
+      logCadRequest('renderer_console_error', { status: details.lineNumber })
       rendererConsole.push(`${details.sourceId}:${String(details.lineNumber)} ${details.message}`)
     })
     window.webContents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
@@ -1442,6 +1530,7 @@ async function main(): Promise<void> {
   }
   const enterWorkspace = async (): Promise<void> => {
     if (quitting) return
+    logCadRequest('workspace_open', { durationMs: Math.round(performance.now() - desktopStarted) })
     const window = mainWindow ?? createMainWindow()
     await navigateMain(applicationUrl)
     if (isQuitting() || recovery.active || window.isDestroyed()) return

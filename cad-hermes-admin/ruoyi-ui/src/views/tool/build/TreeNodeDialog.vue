@@ -24,8 +24,8 @@
       </el-form>
       <template #footer>
         <div class="dialog-footer">
-          <el-button type="primary" @click="handelConfirm">确 定</el-button>
-          <el-button @click="onClose">取 消</el-button>
+          <el-button icon="Check" type="primary" @click="handelConfirm">确定</el-button>
+          <el-button icon="Close" @click="onClose">取消</el-button>
         </div>
       </template>
     </el-dialog>

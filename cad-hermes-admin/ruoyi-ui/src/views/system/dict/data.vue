@@ -31,7 +31,7 @@
             </el-select>
          </el-form-item>
          <el-form-item>
-            <el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button>
+            <el-button type="primary" icon="Search" @click="handleQuery">查询</el-button>
             <el-button icon="Refresh" @click="resetQuery">重置</el-button>
          </el-form-item>
       </el-form>
@@ -40,7 +40,7 @@
          <el-col :span="1.5">
             <el-button
                type="primary"
-               plain
+
                icon="Plus"
                @click="handleAdd"
                v-hasPermi="['system:dict:add']"
@@ -48,8 +48,8 @@
          </el-col>
          <el-col :span="1.5">
             <el-button
-               type="success"
-               plain
+
+
                icon="Edit"
                :disabled="single"
                @click="handleUpdate"
@@ -68,8 +68,8 @@
          </el-col>
          <el-col :span="1.5">
             <el-button
-               type="warning"
-               plain
+
+
                icon="Download"
                @click="handleExport"
                v-hasPermi="['system:dict:export']"
@@ -77,8 +77,8 @@
          </el-col>
          <el-col :span="1.5">
             <el-button
-               type="warning"
-               plain
+
+
                icon="Close"
                @click="handleClose"
             >关闭</el-button>
@@ -111,7 +111,7 @@
          <el-table-column label="操作" align="center" width="160" class-name="small-padding fixed-width">
             <template #default="scope">
                <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['system:dict:edit']">修改</el-button>
-               <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['system:dict:remove']">删除</el-button>
+               <el-button link type="danger" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['system:dict:remove']">删除</el-button>
             </template>
          </el-table-column>
       </el-table>
@@ -167,8 +167,8 @@
          </el-form>
          <template #footer>
             <div class="dialog-footer">
-               <el-button type="primary" @click="submitForm">确 定</el-button>
-               <el-button @click="cancel">取 消</el-button>
+               <el-button icon="Check" type="primary" @click="submitForm">确定</el-button>
+               <el-button icon="Close" @click="cancel">取消</el-button>
             </div>
          </template>
       </el-dialog>
@@ -341,7 +341,7 @@ function submitForm() {
 /** 删除按钮操作 */
 function handleDelete(row) {
   const dictCodes = row.dictCode || ids.value
-  proxy.$modal.confirm('是否确认删除字典编码为"' + dictCodes + '"的数据项？').then(function() {
+  proxy.$modal.confirm('是否确认删除字典编码为"' + dictCodes + '"的数据项？', { confirmButtonType: 'danger', confirmButtonText: '删除' }).then(function() {
     return delData(dictCodes)
   }).then(() => {
     getList()

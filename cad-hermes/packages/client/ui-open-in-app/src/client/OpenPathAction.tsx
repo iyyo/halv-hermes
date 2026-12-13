@@ -19,6 +19,9 @@ export interface OpenPathInjected extends OpenTargetReporter {
   loadDesktop: () => Promise<void>
   openPath: (path: string, action: OpenInAppPathAction, application?: string) => Promise<OpenInAppOutcome>
   applications: (path: string, signal: AbortSignal) => Promise<readonly NativeFileApplication[] | null>
+  /** Session-owned CAD files open through the authenticated workspace reader. */
+  cadApplications?: (path: string) => readonly NativeFileApplication[] | undefined
+  openCad?: (path: string) => Promise<OpenInAppOutcome>
 }
 
 /** Full props of the document-header contribution. */
@@ -28,7 +31,7 @@ export type OpenPathActionProps =
   & InjectFace<OpenPathInjected>
 
 /** File inputs shared by the document header and its unpreviewable state. */
-type FileOpenTargetProps = Pick<OpenPathActionProps, 'absolutePath' | 'useOpenInAppDesktop' | 'loadDesktop' | 'openPath' | 'applications' | 'report' | 't'> & {
+type FileOpenTargetProps = Pick<OpenPathActionProps, 'absolutePath' | 'useOpenInAppDesktop' | 'loadDesktop' | 'openPath' | 'applications' | 'report' | 't' | 'cadApplications' | 'openCad'> & {
   empty?: boolean
 }
 
@@ -39,19 +42,22 @@ type FileOpenTargetProps = Pick<OpenPathActionProps, 'absolutePath' | 'useOpenIn
  */
 export function FileOpenTarget(props: FileOpenTargetProps): ReactNode {
   const desktop = props.useOpenInAppDesktop(value => value)
-  const association = useFileApplications(props.absolutePath, props.applications, desktop === true)
+  const cadApps = props.cadApplications?.(props.absolutePath)
+  const association = useFileApplications(props.absolutePath, props.applications, desktop === true && cadApps === undefined)
   useEffect(() => {
     if (desktop === null) void props.loadDesktop()
   }, [desktop, props.loadDesktop])
-  const execute = useCallback((operation: OpenTargetOperation) => props.openPath(props.absolutePath,
+  const execute = useCallback((operation: OpenTargetOperation) => cadApps !== undefined && props.openCad !== undefined
+    ? operation.kind === 'reveal' ? props.openPath(props.absolutePath, 'reveal') : props.openCad(props.absolutePath)
+    : props.openPath(props.absolutePath,
     operation.kind === 'reveal' ? 'reveal' : 'open',
-    operation.kind === 'application' ? operation.id : undefined), [props])
+    operation.kind === 'application' ? operation.id : undefined), [cadApps, props])
   if (desktop !== true) return null
-  const { apps } = association
+  const apps = cadApps ?? association.apps
   return (
     <OpenTargetButton
       key={props.absolutePath} kind="file" applications={apps} defaultId={apps.find(app => app.default)?.id}
-      loading={association.loading} failed={association.failed}
+      loading={cadApps === undefined ? association.loading : false} failed={cadApps === undefined && association.failed}
       prominent={props.empty === true} t={props.t}
       refresh={association.refresh} report={props.report}
       execute={execute}

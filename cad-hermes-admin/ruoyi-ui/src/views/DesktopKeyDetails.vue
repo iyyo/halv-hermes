@@ -10,7 +10,7 @@
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="visible = false">关闭</el-button>
+      <el-button icon="Close" @click="visible = false">关闭</el-button>
     </template>
   </el-dialog>
 </template>

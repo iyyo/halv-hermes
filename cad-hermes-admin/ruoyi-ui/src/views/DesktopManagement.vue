@@ -1,7 +1,14 @@
 <template>
   <div class="app-container">
-    <el-form v-if="tab === 'keys' || tab === 'releases'" inline @submit.prevent="search">
-      <el-form-item :label="tab === 'keys' ? '用户或设备备注' : '版本号'">
+    <el-tabs v-model="tab" class="admin-list-tabs" @tab-change="resetQuery">
+      <el-tab-pane label="授权码管理" name="keys" />
+      <el-tab-pane label="版本管理" name="releases" />
+      <el-tab-pane label="模型管理" name="models" />
+      <el-tab-pane label="AI 对话日志" name="chat" />
+      <el-tab-pane label="图纸记录" name="drawings" />
+    </el-tabs>
+    <el-form v-if="queryLabels[tab]" inline @submit.prevent="search">
+      <el-form-item :label="queryLabels[tab]">
         <el-input v-model.trim="keyword" clearable />
       </el-form-item>
       <el-form-item>
@@ -9,18 +16,12 @@
         <el-button icon="Refresh" @click="resetQuery">重置</el-button>
       </el-form-item>
     </el-form>
-    <el-tabs v-model="tab" @tab-change="resetQuery">
-      <el-tab-pane label="授权码管理" name="keys" />
-      <el-tab-pane label="版本管理" name="releases" />
-      <el-tab-pane label="模型管理" name="models" />
-      <el-tab-pane label="出图配置" name="drawing-profiles" />
-    </el-tabs>
-    <desktop-model-management v-if="tab === 'models'" />
-    <desktop-drawing-profiles v-else-if="tab === 'drawing-profiles'" />
+    <desktop-model-management v-if="tab === 'models'" :applied-keyword="appliedKeyword" />
+    <desktop-activity v-else-if="tab === 'chat' || tab === 'drawings'" :key="tab" :kind="tab" />
     <template v-else>
-    <el-row class="mb8">
-      <el-button type="primary" plain icon="Plus" @click="openCreate">{{ tab === 'keys' ? '新增授权码' : '发布版本' }}</el-button>
-    </el-row>
+    <div class="admin-list-toolbar">
+      <el-button :icon="tab === 'keys' ? 'Plus' : 'Upload'" type="primary" @click="openCreate">{{ tab === 'keys' ? '新增授权码' : '发布版本' }}</el-button>
+    </div>
     <el-drawer v-model="keyDrawer" :title="editingId ? '编辑设备备注' : '新增授权码'" size="440px">
     <el-form label-width="90px" @submit.prevent="saveKey">
       <el-form-item v-if="!editingId" label="授权用户">
@@ -39,8 +40,8 @@
       </el-form-item>
     </el-form>
       <template #footer>
-        <el-button @click="keyDrawer = false">取消</el-button>
-        <el-button type="primary" :disabled="!label || (!editingId && !userId)" :loading="issuing" @click="saveKey">{{ editingId ? '保存' : '生成激活码' }}</el-button>
+        <el-button icon="Close" @click="keyDrawer = false">取消</el-button>
+        <el-button icon="Check" type="primary" :disabled="!label || (!editingId && !userId)" :loading="issuing" @click="saveKey">{{ editingId ? '保存' : '生成激活码' }}</el-button>
       </template>
     </el-drawer>
     <el-dialog v-model="showKey" title="保存激活码" width="520px" @closed="issuedKey = ''">
@@ -63,15 +64,15 @@
           <el-tag v-else type="success" size="small">可用</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="216">
+      <el-table-column label="操作" width="300">
         <template #default="{ row }">
-          <el-button link type="primary" @click="detailRow = row">详情</el-button>
-          <el-button class="desktop-key-edit" link type="primary" @click="openEdit(row)">编辑</el-button>
-          <el-popconfirm v-if="!row.revoked" title="停用后桌面端将无法访问，继续吗？" @confirm="revokeKey(row.id)">
-            <template #reference><el-button link type="danger">停用</el-button></template>
+          <el-button icon="View" link type="primary" @click="detailRow = row">详情</el-button>
+          <el-button icon="Edit" class="desktop-key-edit" link type="primary" @click="openEdit(row)">编辑</el-button>
+          <el-popconfirm v-if="!row.revoked" title="停用后桌面端将无法访问，继续吗？" confirm-button-type="danger" confirm-button-text="停用" cancel-button-text="取消" @confirm="revokeKey(row.id)">
+            <template #reference><el-button icon="CircleClose" link type="danger">停用</el-button></template>
           </el-popconfirm>
           <el-popconfirm title="删除后无法恢复，已绑定设备将失去该授权。确认删除？" confirm-button-text="删除" cancel-button-text="取消" confirm-button-type="danger" width="250" @confirm="deleteKey(row.id)">
-            <template #reference><el-button link type="danger" :disabled="loading">删除</el-button></template>
+            <template #reference><el-button icon="Delete" link type="danger" :disabled="loading">删除</el-button></template>
           </el-popconfirm>
         </template>
       </el-table-column>
@@ -89,8 +90,8 @@
 import { computed, onMounted, ref } from 'vue'
 import request from '@/utils/request'
 import DesktopKeyDetails from './DesktopKeyDetails.vue'
+import DesktopActivity from './DesktopActivity.vue'
 import DesktopModelManagement from './DesktopModelManagement.vue'
-import DesktopDrawingProfiles from './DesktopDrawingProfiles.vue'
 import DesktopReleaseDrawer from './DesktopReleaseDrawer.vue'
 import DesktopReleaseTable from './DesktopReleaseTable.vue'
 
@@ -104,6 +105,11 @@ const issuing = ref(false)
 const keys = ref([])
 const releases = ref([])
 const tab = ref('keys')
+const queryLabels = {
+  keys: '用户或设备备注',
+  releases: '版本号',
+  models: '模型名称或标识',
+}
 const keyword = ref('')
 const appliedKeyword = ref('')
 const page = ref(1)

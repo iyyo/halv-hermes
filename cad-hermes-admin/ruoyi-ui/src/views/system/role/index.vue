@@ -45,7 +45,7 @@
             ></el-date-picker>
          </el-form-item>
          <el-form-item>
-            <el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button>
+            <el-button type="primary" icon="Search" @click="handleQuery">查询</el-button>
             <el-button icon="Refresh" @click="resetQuery">重置</el-button>
          </el-form-item>
       </el-form>
@@ -53,7 +53,7 @@
          <el-col :span="1.5">
             <el-button
                type="primary"
-               plain
+
                icon="Plus"
                @click="handleAdd"
                v-hasPermi="['system:role:add']"
@@ -61,8 +61,8 @@
          </el-col>
          <el-col :span="1.5">
             <el-button
-               type="success"
-               plain
+
+
                icon="Edit"
                :disabled="single"
                @click="handleUpdate"
@@ -81,8 +81,8 @@
          </el-col>
          <el-col :span="1.5">
             <el-button
-               type="warning"
-               plain
+
+
                icon="Download"
                @click="handleExport"
                v-hasPermi="['system:role:export']"
@@ -113,19 +113,19 @@
                <span>{{ parseTime(scope.row.createTime) }}</span>
             </template>
          </el-table-column>
-         <el-table-column label="操作" align="center" class-name="small-padding fixed-width">
+         <el-table-column label="操作" align="center" width="360" fixed="right" class-name="small-padding fixed-width">
             <template #default="scope">
               <el-tooltip content="修改" placement="top" v-if="scope.row.roleId !== 1">
-                <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['system:role:edit']"></el-button>
+                <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['system:role:edit']">修改</el-button>
               </el-tooltip>
               <el-tooltip content="删除" placement="top" v-if="scope.row.roleId !== 1">
-                <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['system:role:remove']"></el-button>
+                <el-button link type="danger" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['system:role:remove']">删除</el-button>
               </el-tooltip>
               <el-tooltip content="数据权限" placement="top" v-if="scope.row.roleId !== 1">
-                <el-button link type="primary" icon="CircleCheck" @click="handleDataScope(scope.row)" v-hasPermi="['system:role:edit']"></el-button>
+                <el-button link type="primary" icon="CircleCheck" @click="handleDataScope(scope.row)" v-hasPermi="['system:role:edit']">数据权限</el-button>
               </el-tooltip>
               <el-tooltip content="分配用户" placement="top" v-if="scope.row.roleId !== 1">
-                <el-button link type="primary" icon="User" @click="handleAuthUser(scope.row)" v-hasPermi="['system:role:edit']"></el-button>
+                <el-button link type="primary" icon="User" @click="handleAuthUser(scope.row)" v-hasPermi="['system:role:edit']">分配用户</el-button>
               </el-tooltip>
             </template>
          </el-table-column>
@@ -189,8 +189,8 @@
          </el-form>
          <template #footer>
             <div class="dialog-footer">
-               <el-button type="primary" @click="submitForm">确 定</el-button>
-               <el-button @click="cancel">取 消</el-button>
+               <el-button icon="Check" type="primary" @click="submitForm">确定</el-button>
+               <el-button icon="Close" @click="cancel">取消</el-button>
             </div>
          </template>
       </el-dialog>
@@ -233,8 +233,8 @@
          </el-form>
          <template #footer>
             <div class="dialog-footer">
-               <el-button type="primary" @click="submitDataScope">确 定</el-button>
-               <el-button @click="cancelDataScope">取 消</el-button>
+               <el-button icon="Check" type="primary" @click="submitDataScope">确定</el-button>
+               <el-button icon="Close" @click="cancelDataScope">取消</el-button>
             </div>
          </template>
       </el-dialog>
@@ -322,7 +322,7 @@ function resetQuery() {
 /** 删除按钮操作 */
 function handleDelete(row) {
   const roleIds = row.roleId || ids.value
-  proxy.$modal.confirm('是否确认删除角色编号为"' + roleIds + '"的数据项?').then(function () {
+  proxy.$modal.confirm('是否确认删除角色编号为"' + roleIds + '"的数据项?', { confirmButtonType: 'danger', confirmButtonText: '删除' }).then(function () {
     return delRole(roleIds)
   }).then(() => {
     getList()
@@ -347,7 +347,7 @@ function handleSelectionChange(selection) {
 /** 角色状态修改 */
 function handleStatusChange(row) {
   let text = row.status === "0" ? "启用" : "停用"
-  proxy.$modal.confirm('确认要"' + text + '""' + row.roleName + '"角色吗?').then(function () {
+  proxy.$modal.confirm('确认要"' + text + '""' + row.roleName + '"角色吗?', { confirmButtonType: row.status === '0' ? 'primary' : 'danger', confirmButtonText: text }).then(function () {
     return changeRoleStatus(row.roleId, row.status)
   }).then(() => {
     proxy.$modal.msgSuccess(text + "成功")

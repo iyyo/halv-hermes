@@ -97,13 +97,21 @@ public class DesktopKeys
 
     public boolean accepts(String secret, String deviceFingerprint)
     {
-        if (!validCredential(secret, deviceFingerprint))
-        {
-            return false;
-        }
+        if (!validCredential(secret, deviceFingerprint)) return false;
         return jdbc.queryForObject("select count(*) from cad_desktop_key where key_digest = ? "
             + "and device_fingerprint = ? and revoked = false and (expires_at is null or expires_at > current_timestamp)",
             Integer.class, digest(secret), deviceFingerprint) == 1;
+    }
+
+    Long authorizedUser(String secret, String deviceFingerprint)
+    {
+        if (!validCredential(secret, deviceFingerprint))
+        {
+            return null;
+        }
+        return jdbc.queryForList("select coalesce(user_id, 0) from cad_desktop_key where key_digest = ? "
+            + "and device_fingerprint = ? and revoked = false and (expires_at is null or expires_at > current_timestamp)",
+            Long.class, digest(secret), deviceFingerprint).stream().findFirst().orElse(null);
     }
 
     private static boolean validCredential(String secret, String deviceFingerprint)
@@ -112,7 +120,7 @@ public class DesktopKeys
             && deviceFingerprint != null && deviceFingerprint.matches("[a-f0-9]{64}");
     }
 
-    private static String digest(String secret)
+    static String digest(String secret)
     {
         try
         {
