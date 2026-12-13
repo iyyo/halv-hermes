@@ -9,7 +9,7 @@ description: 根据已确认尺寸绘制二维 CAD 图纸，桌面端交付 DWG 
 
 1. 优先使用对话中已提供的图片内容和尺寸。图片不可见时，请用户重新附上图片或提供关键尺寸。明确单位、视图和关键尺寸。逐视图核对剖面线、尺寸界线与箭头、引出线、粗糙度符号、基准标记、形位公差框及标题栏。保留可辨认的符号语义，不得用相似文字代替标准符号。标明按图片比例估算的部分。
 2. 在桌面端，用户同意「用样例」绘制法兰时，直接调用 `halv_cad_draft`，参数为 `{"kind":"sample","destination":"cad"}`。样例由宿主加载，无需先查找或读取文件。它使用演示尺寸，仅作绘图演示。
-3. 桌面出图通过 `halv_cad_draft` 传入 `kind=manifest`、`destination=cad` 和已确认的图元 JSON。本机 AutoCAD 可用时，桌面会在新文档中绘制，显示已完成的图元数，并保存 DWG 和 PDF。未检测到 AutoCAD 时，桌面使用独立转换器出图。清单固定 `version=1`、`units=mm`，圆弧和标注角度为度。只有用户明确要求 DXF ZIP 时才使用 `destination=archive`。
+3. 桌面出图通过 `halv_cad_draft` 传入 `kind=manifest`、`destination=cad` 和已确认的图元 JSON。本机 AutoCAD 可用时，桌面会在新文档中绘制，显示已完成的图元数，并保存 DWG 和 PDF。未检测到 AutoCAD 时，桌面使用独立转换器出图。清单固定 `version=1`、`units=mm`，圆弧和标注角度为度。图纸包含图框时，必须在根对象提供 `sheet.bounds: [left,bottom,right,top]`，并将全部图元限制在此范围内；宿主会在绘图前后校验，并按同一范围打印。只有用户明确要求 DXF ZIP 时才使用 `destination=archive`。
    AutoCAD 拒绝调用且 3 次重试均耗尽时，桌面自动使用独立转换器出图。工具返回其他失败时告知失败阶段。
 
    形位公差使用 `feature_control_frame` 清单图元。根据参考图的符号、数值和基准分别填写单元格。示例中的 `≡ | 0.1 | A` 表示对称度，不能识别成平行度。

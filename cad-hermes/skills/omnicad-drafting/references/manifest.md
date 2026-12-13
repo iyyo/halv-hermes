@@ -1,6 +1,8 @@
 # OmniCAD 图元清单
 
-顶层字段为 `version: 1`、`units`、`title`、`drawing_id`、`layers`、`entities`、`requirements`。桌面端使用 `title` 作为 DWG 和 PDF 文件名，清单省略标题时会从文字图元、图层或图形类型推导名称。DXF 交付可显式指定 `required_formats: ["dxf"]`。`layers` 以图层名为键，可设置 `weight`（百分之一毫米）、ACI `color` 和 `linetype`（`CONTINUOUS`、`CENTER`、`DASHED`）。图元坐标使用清单声明的单位。
+顶层字段为 `version: 1`、`units`、`title`、`drawing_id`、`layers`、`sheet`、`entities`、`requirements`。桌面端使用 `title` 作为 DWG 和 PDF 文件名，清单省略标题时会从文字图元、图层或图形类型推导名称。DXF 交付可显式指定 `required_formats: ["dxf"]`。`layers` 以图层名为键，可设置 `weight`（百分之一毫米）、ACI `color` 和 `linetype`（`CONTINUOUS`、`CENTER`、`DASHED`）。图元坐标使用清单声明的单位。
+
+带图框的图纸必须提供 `sheet.bounds: [left, bottom, right, top]`，坐标取图框左下角和右上角。宿主会在启动 AutoCAD 前校验图元，绘制后再读取 CAD 实体的真实包围盒复核，独立 PDF/DWG 路径也按相同范围校验和打印。无图框清单可省略 `sheet`，输出按图元范围适配纸张。
 
 每个图元提供稳定的 `id`、`type`、`layer` 和 `source`。常用图元的其他字段如下。
 

@@ -67,4 +67,29 @@ describe('local CAD manifest boundary', () => {
       ].slice(0, 2) },
     ] }))).toThrow()
   })
+  it('infers a sheet from the four frame lines and rejects content outside it', () => {
+    const frame = [
+      { type: 'line', start: [0, 0], end: [297, 0] },
+      { type: 'line', start: [297, 0], end: [297, 210] },
+      { type: 'line', start: [297, 210], end: [0, 210] },
+      { type: 'line', start: [0, 210], end: [0, 0] },
+    ]
+    const drawing = parseLocalDrawing(JSON.stringify({ ...manifest, entities: [
+      ...frame, { type: 'circle', center: [148, 105], radius: 20 },
+    ] }))
+    expect(drawing.sheet?.bounds).toEqual([0, 0, 297, 210])
+    expect(() => parseLocalDrawing(JSON.stringify({ ...manifest, entities: [
+      ...frame, { type: 'circle', center: [290, 105], radius: 10 },
+    ] }))).toThrow('超出图框')
+  })
+  it('checks actual arc bounds and accepts drawings without a frame', () => {
+    const frame = { type: 'polyline', closed: true, points: [[0, 0], [297, 0], [297, 210], [0, 210]] }
+    expect(() => parseLocalDrawing(JSON.stringify({ ...manifest, entities: [
+      frame, { type: 'circle', center: [290, 105], radius: 10 },
+    ] }))).toThrow('超出图框')
+    expect(() => parseLocalDrawing(JSON.stringify({ ...manifest, entities: [
+      frame, { type: 'arc', center: [50, 50], radius: 80, start_angle: 0, end_angle: 90 },
+    ] }))).not.toThrow()
+    expect(parseLocalDrawing(JSON.stringify(manifest)).sheet).toBeUndefined()
+  })
 })

@@ -58,7 +58,8 @@ export function registerCadDraftTool(ctx: Context, token?: string): void {
     parameters: {
       kind: { type: 'string', required: true, enum: ['sample', 'manifest', 'recipe'], description: 'sample 为内置法兰样例，manifest 为图元清单，recipe 仅用于 DXF ZIP。' },
       input: { type: 'string', description: [
-        'manifest 的 JSON 字符串，根对象为 {"version":1,"units":"mm","entities":[图元]}。sample 无需填写。',
+        'manifest 的 JSON 字符串，根对象为 {"version":1,"units":"mm","sheet":{"bounds":[左,下,右,上]},"entities":[图元]}。sample 无需填写。',
+        '带图框的图纸必须提供 sheet.bounds，按图框左下角和右上角坐标填写。所有图元都必须落在图框内。无图框时省略 sheet。',
         '坐标均为二维数值数组 [x,y]，单位毫米，角度单位为度。entities 包含 1 至 2000 个图元。',
         '各图元完整格式如下，按实际图纸填写数值。',
         '{"type":"line","start":[0,0],"end":[100,0]}',

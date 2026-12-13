@@ -154,11 +154,30 @@ try {
   $actual = InvokeCadWhenReady { $space.Count }
   if ($actual -lt $request.entities.Count) { throw 'CAD 实际图元数与请求不一致' }
   InvokeCadWhenReady { $document.Regen(1) }
+  if ($request.sheet -and $request.sheet.bounds.Count -eq 4) {
+    $sheetBounds = $request.sheet.bounds
+    $entityIndex = 0
+    foreach ($drawingEntity in $space) {
+      $entityIndex++
+      $minimum = $null
+      $maximum = $null
+      InvokeCadWhenReady { $drawingEntity.GetBoundingBox([ref]$minimum, [ref]$maximum) }
+      if ($null -eq $minimum -or $null -eq $maximum -or $minimum.Count -lt 2 -or $maximum.Count -lt 2) {
+        throw "CAD 图元 $entityIndex 无法读取包围盒，图纸未保存"
+      }
+      if ([double]$minimum[0] -lt [double]$sheetBounds[0] - 0.25 -or
+          [double]$minimum[1] -lt [double]$sheetBounds[1] - 0.25 -or
+          [double]$maximum[0] -gt [double]$sheetBounds[2] + 0.25 -or
+          [double]$maximum[1] -gt [double]$sheetBounds[3] + 0.25) {
+        throw "CAD 图元 $entityIndex 超出图框，图纸未保存"
+      }
+    }
+  }
   InvokeCadWhenReady { $cad.ZoomExtents() }
   $stage = 'save'
   InvokeCadWhenReady { $document.SaveAs([string]$job.dwgPath) }
   $stage = 'plot'
-  $layout = InvokeCadWhenReady { ,$document.ActiveLayout }
+  $layout = InvokeCadWhenReady { $document.Layouts.Item('Model') }
   InvokeCadWhenReady { $layout.ConfigName = 'DWG To PDF.pc3' }
   InvokeCadWhenReady { $layout.RefreshPlotDeviceInfo() }
   $mediaNames = InvokeCadWhenReady { $layout.GetCanonicalMediaNames() }
@@ -166,7 +185,17 @@ try {
   if (!$a4Landscape) { throw 'AutoCAD PDF 设备不支持横向 A4 纸张' }
   InvokeCadWhenReady { $layout.CanonicalMediaName = $a4Landscape }
   InvokeCadWhenReady { $layout.PlotRotation = 0 }
-  InvokeCadWhenReady { $layout.PlotType = 1 }
+  if ($request.sheet -and $request.sheet.bounds.Count -eq 4) {
+    $sheetBounds = $request.sheet.bounds
+    $windowMinimum3d = InvokeCadWhenReady { ,$document.Utility.TranslateCoordinates([double[]]@([double]$sheetBounds[0], [double]$sheetBounds[1], 0), 0, 2, $false) }
+    $windowMaximum3d = InvokeCadWhenReady { ,$document.Utility.TranslateCoordinates([double[]]@([double]$sheetBounds[2], [double]$sheetBounds[3], 0), 0, 2, $false) }
+    $windowMinimum = [double[]]@($windowMinimum3d[0], $windowMinimum3d[1])
+    $windowMaximum = [double[]]@($windowMaximum3d[0], $windowMaximum3d[1])
+    InvokeCadWhenReady { $layout.SetWindowToPlot($windowMinimum, $windowMaximum) }
+    InvokeCadWhenReady { $layout.PlotType = 4 }
+  } else {
+    InvokeCadWhenReady { $layout.PlotType = 1 }
+  }
   InvokeCadWhenReady { $layout.CenterPlot = $true }
   InvokeCadWhenReady { $layout.UseStandardScale = $true }
   InvokeCadWhenReady { $layout.StandardScale = 0 }

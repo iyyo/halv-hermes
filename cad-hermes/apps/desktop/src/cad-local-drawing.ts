@@ -5,6 +5,7 @@ import type { DesktopHostChannel } from './host-process.ts'
 import { cadLocalScript } from './cad-local-script.ts'
 import { logCadRequest } from './cad-request-log.ts'
 import { deliverLocalDrawing } from './cad-local-delivery.ts'
+import { assertDrawingWithinSheet, inferSheetBounds } from './cad-sheet-bounds.ts'
 
 const coordinate = z.number().finite().min(-1e6).max(1e6)
 const point = z.tuple([coordinate, coordinate])
@@ -27,6 +28,15 @@ const entity = z.discriminatedUnion('type', [
       if (cells.length > 5) context.addIssue({ code: 'too_big', maximum: 5, origin: 'array', inclusive: true, message: 'A feature control frame supports up to three datum cells' })
     }) }),
 ])
+const sheet = z.object({ bounds: z.tuple([coordinate, coordinate, coordinate, coordinate]) })
+  .superRefine(({ bounds }, context) => {
+    if (bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) {
+      context.addIssue({ code: 'custom', message: '图框范围必须由左下角和右上角按顺序给出' })
+    }
+  })
+const localDrawing = z.object({ version: z.literal(1), units: z.literal('mm'),
+  title: z.string().trim().min(1).max(160).optional(), sheet: sheet.optional(),
+  entities: z.array(entity).min(1).max(2000) })
 
 const genericLayerNames = new Set(['0', 'OUTLINE', 'HOLES', 'DIMENSIONS', 'CENTER', 'CENTERLINE'])
 
@@ -49,8 +59,11 @@ export function localDrawingName(drawing: ReturnType<typeof parseLocalDrawing>):
 /** Validate Main's process boundary before starting AutoCAD or creating a document. */
 export function parseLocalDrawing(input: unknown) {
   if (typeof input !== 'string' || Buffer.byteLength(input) > 2 * 1024 * 1024) throw new Error('CAD 图元清单须为小于 2 MiB 的 JSON')
-  return z.object({ version: z.literal(1), units: z.literal('mm'), title: z.string().trim().min(1).max(160).optional(),
-    entities: z.array(entity).min(1).max(2000) }).parse(JSON.parse(input))
+  const drawing = localDrawing.parse(JSON.parse(input))
+  const bounds = drawing.sheet?.bounds ?? inferSheetBounds(drawing.entities)
+  if (!bounds) return drawing
+  assertDrawingWithinSheet(drawing.entities, bounds)
+  return { ...drawing, sheet: { bounds } }
 }
 
 /** Draw and save a visible AutoCAD document when COM automation is available. */

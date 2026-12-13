@@ -111,6 +111,21 @@ def run(*args: str) -> None:
     subprocess.run(args, check=True, stdout=sys.stderr, timeout=40)
 
 
+def sheet_bounds(drawing: ezdxf.document.Drawing, folder: Path) -> tuple[float, float, float, float] | None:
+    request = json.loads((folder / 'input.json').read_text(encoding='utf-8'))
+    sheet = request.get('sheet')
+    if not sheet:
+        return None
+    bounds = tuple(float(value) for value in sheet['bounds'])
+    from ezdxf import bbox
+    extents = bbox.extents(drawing.modelspace())
+    tolerance = 0.25
+    if (extents.extmin.x < bounds[0] - tolerance or extents.extmin.y < bounds[1] - tolerance
+            or extents.extmax.x > bounds[2] + tolerance or extents.extmax.y > bounds[3] + tolerance):
+        raise ValueError('Drawing geometry exceeds the declared sheet bounds')
+    return bounds
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
@@ -153,9 +168,13 @@ def main() -> None:
         )
         # Keep the exported sheet fixed to A4 landscape and provide enough inset
         # for the drawing extents discovered by ezdxf, including oversized notes.
-        bounds = bbox.extents(drawing.modelspace())
-        min_x, min_y = bounds.extmin.x, bounds.extmin.y
-        max_x, max_y = bounds.extmax.x, bounds.extmax.y
+        sheet = sheet_bounds(drawing, folder)
+        if sheet:
+            min_x, min_y, max_x, max_y = sheet
+        else:
+            bounds = bbox.extents(drawing.modelspace())
+            min_x, min_y = bounds.extmin.x, bounds.extmin.y
+            max_x, max_y = bounds.extmax.x, bounds.extmax.y
         width = max_x - min_x
         height = max_y - min_y
         margin = max(width, height) * 0.035
