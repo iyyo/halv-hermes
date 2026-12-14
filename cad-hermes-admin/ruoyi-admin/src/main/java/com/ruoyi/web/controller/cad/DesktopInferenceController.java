@@ -89,11 +89,12 @@ public class DesktopInferenceController
         if (responses != servletRequest.getRequestURI().endsWith("/responses"))
             return failure(409, "模型协议已变更，请同步桌面模型配置后重试");
         body.put("model", model.name());
+        body.remove("max_tokens");
+        body.remove("max_completion_tokens");
+        body.remove("max_output_tokens");
         if (responses)
         {
             body.put("store", false);
-            body.putIfAbsent("reasoning", Map.of("effort", "low"));
-            body.putIfAbsent("service_tier", "priority");
         }
         boolean streaming = Boolean.TRUE.equals(body.get("stream"));
         MediaType replyType = streaming ? MediaType.TEXT_EVENT_STREAM : MediaType.APPLICATION_JSON;
@@ -175,19 +176,27 @@ public class DesktopInferenceController
 
         boolean responses = DesktopModelController.responsesEndpoint(url.toString());
         var body = responses
-            ? Map.<String, Object>of("model", model.name(), "stream", false, "store", false,
-                "input", "Reply with OK.", "reasoning", Map.of("effort", "low"), "service_tier", "priority")
+            ? Map.<String, Object>of("model", model.name(), "stream", true, "store", false,
+                "input", java.util.List.of(Map.of("role", "user", "content",
+                    java.util.List.of(Map.of("type", "input_text", "text", "Reply with OK.")))))
             : Map.<String, Object>of("model", model.name(), "stream", false,
                 "messages", java.util.List.of(Map.of("role", "user", "content", "Reply with OK.")));
         try
         {
-            HttpRequest request = upstreamRequest(url, key, MediaType.APPLICATION_JSON, body, Duration.ofSeconds(15));
+            HttpRequest request = upstreamRequest(url, key, responses ? MediaType.TEXT_EVENT_STREAM : MediaType.APPLICATION_JSON,
+                body, Duration.ofSeconds(15));
             HttpResponse<InputStream> response = upstream.send(request, HttpResponse.BodyHandlers.ofInputStream());
             LOG.info("model_test_headers modelId={} status={}", id, response.statusCode());
             try (InputStream input = response.body())
             {
                 if (response.statusCode() != 200) return AjaxResult.error("上游返回 HTTP " + response.statusCode());
                 String type = response.headers().firstValue("Content-Type").orElse("").split(";", 2)[0].strip();
+                if (responses)
+                {
+                    if (!MediaType.TEXT_EVENT_STREAM_VALUE.equalsIgnoreCase(type))
+                        return AjaxResult.error("上游没有返回 Responses 事件流");
+                    return DesktopModelStreamTest.validate(input);
+                }
                 if (!MediaType.APPLICATION_JSON_VALUE.equalsIgnoreCase(type))
                     return AjaxResult.error("上游没有返回 JSON 聊天响应");
                 byte[] data = input.readNBytes(65537);

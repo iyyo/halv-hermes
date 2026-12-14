@@ -1,0 +1,9 @@
+#pragma once
+
+#ifdef HALV_INSTALLER_BRAND
+#define INSTALLER_PRODUCT_BRAND L"HALV"
+#define INSTALLER_PRODUCT_FILENAME L"HALV"
+#else
+#define INSTALLER_PRODUCT_BRAND L"DeepSeek Harness"
+#define INSTALLER_PRODUCT_FILENAME L"DeepSeek-Harness"
+#endif

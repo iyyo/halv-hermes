@@ -11,6 +11,7 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { localDragResource } from './file-drag.ts'
 import { cadDraftToolName, registerCadDraftTool } from './cad-draft-tool.ts'
+import { registerLocalDrawingFiles } from './cad-local-files.ts'
 import { registerAttachmentImport } from './import-attachment.ts'
 import * as sharedTexture from './shared-texture.ts'
 
@@ -174,6 +175,8 @@ async function main(): Promise<void> {
   const { ctx } = await application
   const canPublish = (): boolean => stopping === undefined && process.connected && !authentication.signal.aborted
   if (!canPublish()) return
+  const drawingsRoot = process.env.HALV_DESKTOP_DRAWINGS_ROOT
+  if (drawingsRoot) await registerLocalDrawingFiles(ctx, drawingsRoot)
   if (management !== undefined || cadDraftToken) registerCadDraftTool(ctx, management === undefined ? cadDraftToken : undefined)
   registerAttachmentImport(ctx)
   if (management !== undefined) {

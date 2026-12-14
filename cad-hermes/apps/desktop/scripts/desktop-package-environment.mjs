@@ -58,6 +58,13 @@ export function loadDesktopPackageEnvironment(platform, environment = process.en
     if (!['3', '7'].includes(zipCompression)) throw new Error('desktop package: workflow ZIP compression must be 3 or 7')
   }
   const preset = environment.DSH_PACKAGING_PRESET
+  if (environment.CAD_HERMES_MANUAL_INSTALLER === '1') {
+    if (platform !== 'win32' || !options.unsigned || preset !== undefined ||
+        environment.CAD_HERMES_LOCAL_INSTALLER === '1' || environment.CAD_HERMES_RELEASE_ORIGIN) {
+      throw new Error('HALV CAD manual installation requires unsigned Windows packaging without release, local test, or preset settings')
+    }
+    return { ...environment, DSH_DESKTOP_APP_ID: 'com.halv.cad.manual' }
+  }
   if (environment.CAD_HERMES_LOCAL_INSTALLER === '1' && platform === 'win32' && options.unsigned && preset === undefined) {
     return { ...environment, DSH_DESKTOP_APP_ID: 'com.halv.cad.local' }
   }
@@ -125,7 +132,8 @@ export function validateDesktopPackageEnvironment(environment, target, options =
   resolveDesktopAppId(environment)
   resolveNpmRegistry(environment)
   const localInstaller = environment.CAD_HERMES_LOCAL_INSTALLER === '1' && target.platform === 'win32' && options.unsigned
-  if (!localInstaller && (target.platform !== 'darwin' || !options.unsigned)) resolveDesktopPolicyEnvironment(environment)
+  const manualInstaller = environment.CAD_HERMES_MANUAL_INSTALLER === '1' && target.platform === 'win32' && options.unsigned
+  if (!localInstaller && !manualInstaller && (target.platform !== 'darwin' || !options.unsigned)) resolveDesktopPolicyEnvironment(environment)
   if (target.platform === 'darwin') resolveMacOSPackageSettings(environment)
   else resolveWindowsPackageSettings(environment)
   if (options.unsigned) return

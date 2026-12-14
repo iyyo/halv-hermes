@@ -1,7 +1,7 @@
 /** Electron shell: desktop project ownership, custom protocol, windows, and lifecycle. */
 
 import { installFileActions } from './file-actions.ts'
-import { logCadRequest } from './cad-request-log.ts'
+import { configureCadRequestLog, logCadRequest } from './cad-request-log.ts'
 import { createLocalCadChannel } from './cad-local-drawing.ts'
 import { archiveDrawing } from './cad-activity-archive.ts'
 import { configurationFailure, channelSaveFailure, configurationMessage } from './update-configuration.ts'
@@ -387,6 +387,7 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
 }
 
 async function main(): Promise<void> {
+  configureCadRequestLog(app.getPath('logs'))
   let workspaceWindowCreated = false
   app.on('window-all-closed', () => {
     if (workspaceWindowCreated && process.platform !== 'darwin') app.quit()
@@ -433,6 +434,7 @@ async function main(): Promise<void> {
     delete hostEnvironment.HALV_DESKTOP_MODEL_TOKEN
     Object.assign(hostEnvironment, managedModels?.environment)
     hostEnvironment.HALV_DESKTOP_DRAFT_DISABLED_FILE = join(app.getPath('userData'), 'cad-drafting.disabled')
+    hostEnvironment.HALV_DESKTOP_DRAWINGS_ROOT = app.getPath('documents')
     hostEnvironment.HALV_DESKTOP_MANAGED_SKILLS = skillPackages.active
     hostEnvironment.HALV_DESKTOP_MANAGED_SKILL_IDS = skillPackages.managedIds
     if (origin) await skillPackages.refresh(origin).catch(() => console.warn('HALV 技能目录暂时不可用'))
@@ -1572,7 +1574,9 @@ async function main(): Promise<void> {
     window.focus()
   }
 
-  if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient('dsh')
+  const manualInstaller = app.isPackaged && typeof manifest === 'object' && manifest !== null &&
+    'cadHermesManualInstaller' in manifest && manifest.cadHermesManualInstaller === true
+  if (!manualInstaller && (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1')) app.setAsDefaultProtocolClient('dsh')
   app.on('open-url', (event, url) => {
     event.preventDefault()
     if (url === 'dsh://open' || url === 'dsh://open/') focusPrimaryWindow()

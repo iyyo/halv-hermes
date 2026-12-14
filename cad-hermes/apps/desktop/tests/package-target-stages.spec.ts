@@ -201,8 +201,7 @@ it('requires one signing preflight before building, then records only the comple
 
 it('requires an AutoCAD SDK directory on the signed Windows release runner', async () => {
   const { run, stages } = supervisor()
-  const environmentWithoutCadSdk = { ...environment }
-  delete environmentWithoutCadSdk.CAD_BRIDGE_AUTOCAD_DIR
+  const { CAD_BRIDGE_AUTOCAD_DIR: _cadSdk, ...environmentWithoutCadSdk } = environment
   await expect(packageTarget(parseDesktopPackageInvocation(['win-x64'], 'win32', 'x64'), environmentWithoutCadSdk, run))
     .rejects.toThrow('CAD_BRIDGE_AUTOCAD_DIR on the release runner')
   expect(stages).toEqual([])

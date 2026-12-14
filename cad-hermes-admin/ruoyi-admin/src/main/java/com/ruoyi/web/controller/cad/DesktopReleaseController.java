@@ -2,9 +2,7 @@ package com.ruoyi.web.controller.cad;
 
 import java.io.IOException;
 import java.net.URI;
-import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.regex.Pattern;
 
 import jakarta.validation.Valid;
@@ -15,7 +13,6 @@ import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -29,20 +26,18 @@ import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.common.utils.SecurityUtils;
 
-/** Publishes immutable Windows releases for the authenticated desktop update feed. */
+/** 管理供用户手动下载的 Windows 安装包。 @author wwj */
 @RestController
 public class DesktopReleaseController
 {
-    private static final Pattern VERSION = Pattern.compile("(0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})");
+    private static final Pattern VERSION = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}");
     private static final Pattern SHA512 = Pattern.compile("[A-Za-z0-9+/]{86}==");
     private final JdbcTemplate jdbc;
-    private final DesktopKeys keys;
     private final DesktopInstallerStorage installers;
 
     public DesktopReleaseController(JdbcTemplate jdbc, DesktopKeys keys, DesktopInstallerStorage installers)
     {
         this.jdbc = jdbc;
-        this.keys = keys;
         this.installers = installers;
     }
 
@@ -79,7 +74,7 @@ public class DesktopReleaseController
             || release.sha512() == null || !SHA512.matcher(release.sha512()).matches()
             || release.sizeBytes() <= 0 || !validInstallerUrl(release.installerUrl()))
         {
-            return AjaxResult.error("请填写正式版版本号、HTTP 安装包地址、SHA-512 和文件字节数");
+            return AjaxResult.error("请填写版本号、安装包地址、SHA-512 和文件字节数");
         }
         return insert(release);
     }
@@ -91,7 +86,7 @@ public class DesktopReleaseController
     {
         if (!VERSION.matcher(version).matches())
         {
-            return AjaxResult.error("请输入正式版版本号，例如 1.0.0");
+            return AjaxResult.error("版本号支持字母、数字、点、下划线和短横线，最多 64 字符");
         }
         if (Boolean.TRUE.equals(jdbc.queryForObject(
             "select exists(select 1 from cad_desktop_release where version = ?)", Boolean.class, version)))
@@ -139,7 +134,9 @@ public class DesktopReleaseController
     public ResponseEntity<Resource> download(@PathVariable String filename)
     {
         Resource installer = installers.find(filename);
-        if (installer == null)
+        if (installer == null || !Boolean.TRUE.equals(jdbc.queryForObject(
+            "select exists(select 1 from cad_desktop_release where is_online = true "
+                + "and substring_index(installer_url, '/', -1) = ?)", Boolean.class, filename)))
         {
             return ResponseEntity.notFound().build();
         }
@@ -156,26 +153,15 @@ public class DesktopReleaseController
         @RequestHeader(value = "X-Cad-Desktop-Key", required = false) String key,
         @RequestHeader(value = "X-Cad-Desktop-Device", required = false) String device)
     {
-        if (!keys.accepts(key, device))
-        {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).cacheControl(CacheControl.noStore()).build();
-        }
-        List<Map<String, Object>> releases = jdbc.queryForList(
-            "select version, installer_url, sha512, size_bytes, published_at from cad_desktop_release "
-            + "where is_online = true order by cast(substring_index(version, '.', 1) as unsigned) desc, "
-            + "cast(substring_index(substring_index(version, '.', 2), '.', -1) as unsigned) desc, "
-            + "cast(substring_index(version, '.', -1) as unsigned) desc limit 1");
-        if (releases.isEmpty())
-        {
-            return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
-        }
-        Map<String, Object> release = releases.get(0);
-        String url = "'" + release.get("installer_url").toString().replace("'", "''") + "'";
-        Instant date = ((java.sql.Timestamp) release.get("published_at")).toInstant();
-        String metadata = "version: " + release.get("version") + "\nfiles:\n  - url: " + url
-            + "\n    sha512: " + release.get("sha512") + "\n    size: " + release.get("size_bytes")
-            + "\npath: " + url + "\nsha512: " + release.get("sha512") + "\nreleaseDate: '" + date + "'\n";
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(metadata);
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    @Anonymous
+    @GetMapping("/cad/downloads")
+    public AjaxResult publicDownloads()
+    {
+        return AjaxResult.success(jdbc.queryForList("select version, installer_url as installerUrl, "
+            + "size_bytes as sizeBytes from cad_desktop_release where is_online = true order by id desc"));
     }
 
     private static boolean validInstallerUrl(String value)
@@ -187,7 +173,7 @@ public class DesktopReleaseController
         try
         {
             URI uri = URI.create(value);
-            return "http".equals(uri.getScheme()) && uri.getHost() != null && uri.getUserInfo() == null
+            return List.of("http", "https").contains(uri.getScheme()) && uri.getHost() != null && uri.getUserInfo() == null
                 && uri.getFragment() == null && uri.getPath().endsWith(".exe");
         }
         catch (IllegalArgumentException exception)

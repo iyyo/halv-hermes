@@ -73,11 +73,18 @@ export function createElectronBuilderConfig(
   const packagesWindows = resolvedPlatform === 'win32'
   const cadOrigin = env.CAD_HERMES_RELEASE_ORIGIN
   const cadLocalTest = env.CAD_HERMES_LOCAL_INSTALLER === '1'
+  const cadManual = env.CAD_HERMES_MANUAL_INSTALLER === '1'
+  const halvBrand = packagesWindows && Boolean(cadOrigin || cadLocalTest || cadManual)
+  const windowsIcon = fileURLToPath(new URL(halvBrand ? '../installer/assets/halv/icon.png' : '../resources/icon-windows.png', import.meta.url))
+  const windowsTrayIcon = fileURLToPath(new URL(halvBrand ? '../installer/assets/halv/icon.ico' : '../resources/tray-windows.ico', import.meta.url))
+  if (cadManual && (!packagesWindows || !unsigned || cadOrigin || cadLocalTest || appId !== 'com.halv.cad.manual')) {
+    throw new Error('HALV CAD manual installation requires its dedicated unsigned Windows application identity')
+  }
   if (cadLocalTest && (!packagesWindows || !unsigned || cadOrigin)) {
     throw new Error('CAD_HERMES_LOCAL_INSTALLER requires an unsigned Windows build without a release origin')
   }
   if (packagesWindows && !unsigned && !cadOrigin) throw new Error('CAD_HERMES_RELEASE_ORIGIN is required for signed Windows releases')
-  const policy = cadOrigin || cadLocalTest || (packagesMacOS && unsigned) ? undefined : resolveDesktopPolicyEnvironment(env)
+  const policy = cadOrigin || cadLocalTest || cadManual || (packagesMacOS && unsigned) ? undefined : resolveDesktopPolicyEnvironment(env)
   if (resolvedPlatform === 'win32') installWindowsDirectoryInstaller()
   const macOSSigning = packagesMacOS && !unsigned ? resolveMacOSSigningEnvironment(env) : undefined
   if (packagesMacOS && !unsigned && !skipNotarization) resolveMacOSNotarizationEnvironment(env)
@@ -136,11 +143,13 @@ export function createElectronBuilderConfig(
   const packaged = resolveDesktopBuildCommit(env)
   return {
     appId,
-    protocols: [{ name: cadOrigin ? 'HALV CAD' : 'DeepSeek Harness', schemes: ['dsh'] }],
+    protocols: cadManual ? [] : [{ name: halvBrand ? 'HALV CAD' : 'DeepSeek Harness', schemes: ['dsh'] }],
     extraMetadata: {
       dshDesktopAppId: appId,
       ...(cadOrigin ? { cadHermesManagementOrigin: cadOrigin } : {}),
+      ...(cadManual ? { cadHermesManagementOrigin: 'https://49.232.56.91:18443', cadHermesManualInstaller: true } : {}),
       ...(cadLocalTest ? { cadHermesLocalInstaller: true } : {}),
+      ...(halvBrand ? { author: { name: 'HALV' } } : {}),
       dshDesktopUpdateChannel: update?.channel ?? resolveDesktopUpdateChannel(env),
       ...(policy === undefined ? {} : { dshMandatoryUpdatePolicy: policy }),
       ...buildVersion === productVersion ? {} : { version: buildVersion },
@@ -150,7 +159,7 @@ export function createElectronBuilderConfig(
     // The default copyright uses author.name; this line names the product instead.
     copyright: `Copyright © ${new Date().getFullYear()} \${productName}`,
     // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
-    artifactName: `${cadLocalTest ? 'halv-cad-local' : cadOrigin ? 'halv-cad' : 'deepseek-harness'}-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
+    artifactName: `${cadManual ? 'halv-cad-manual' : cadLocalTest ? 'halv-cad-local' : cadOrigin ? 'halv-cad' : 'deepseek-harness'}-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
     directories: { output: output.directory },
     asar: true,
     electronDist: buildPaths.electron,
@@ -159,10 +168,12 @@ export function createElectronBuilderConfig(
       if (resolvedPlatform !== 'win32') return true
       await promisify(execFile)('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
         fileURLToPath(new URL('./prepare-windows-installer.ps1', import.meta.url)),
-        '-OutputDirectory', join(buildPaths.root, 'installer-ui')], {
+        '-OutputDirectory', join(buildPaths.root, 'installer-ui'), ...(halvBrand ? ['-HalvBrand'] : [])], {
         env: scrubWindowsSigningEnvironment(env), windowsHide: true,
       })
-      await writeFile(join(buildPaths.root, 'installer-ui', 'strings.nsh'), renderInstallerStrings(readInstallerLocales()), 'utf8')
+      const strings = renderInstallerStrings(readInstallerLocales())
+      await writeFile(join(buildPaths.root, 'installer-ui', 'strings.nsh'),
+        halvBrand ? strings.replaceAll('DeepSeek Harness', 'HALV') : strings, 'utf8')
       if (windowsSigner !== undefined) {
         await windowsSigner({ path: join(buildPaths.root, 'installer-ui', 'window-frame.dll'), hash: 'sha256', isNest: false })
       }
@@ -195,9 +206,9 @@ export function createElectronBuilderConfig(
       { from: buildPaths.runtime, to: 'runtime' },
       { from: fileURLToPath(new URL('../../../skills/', import.meta.url)), to: 'halv/skills' },
       { from: fileURLToPath(new URL('../../../cad-hermes.patch.yml', import.meta.url)), to: 'halv/cad-hermes.patch.yml' },
-      { from: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)), to: 'icon.png' },
+      { from: windowsIcon, to: 'icon.png' },
       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
-      ...(packagesWindows ? [{ from: fileURLToPath(new URL('../resources/tray-windows.ico', import.meta.url)), to: 'tray.ico' }] : []),
+      ...(packagesWindows ? [{ from: windowsTrayIcon, to: 'tray.ico' }] : []),
       ...(windowsSigner === undefined ? [] : [{ from: cadBridgeDll, to: 'halv/cad-bridge/CadBridge.dll' }]),
     ],
     mac: {
@@ -283,7 +294,7 @@ export function createElectronBuilderConfig(
       )
     },
     win: {
-      icon: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)),
+      icon: windowsIcon,
       forceCodeSigning: !unsigned,
       signtoolOptions: {
         sign: windowsSigner,
@@ -297,6 +308,7 @@ export function createElectronBuilderConfig(
       target: ['AppImage'],
     },
     nsis: {
+      ...(halvBrand ? { installerIcon: windowsTrayIcon, uninstallerIcon: windowsTrayIcon } : {}),
       uninstallDisplayName: '${productName}',
       installerSidebar: join(buildPaths.root, 'installer-ui', 'uninstaller-sidebar.bmp'),
       uninstallerSidebar: join(buildPaths.root, 'installer-ui', 'uninstaller-sidebar.bmp'),

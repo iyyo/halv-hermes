@@ -33,6 +33,24 @@ describe('installer preparation preserves application dependencies', () => {
       .toThrow('CAD_HERMES_RELEASE_ORIGIN is required for signed Windows releases')
   })
 
+  it('embeds HALV assets and translated branding in the manual Windows installer', async () => {
+    execute.mockClear()
+    write.mockClear()
+    const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
+    const config = createElectronBuilderConfig({
+      CAD_HERMES_MANUAL_INSTALLER: '1',
+      DSH_DESKTOP_APP_ID: 'com.halv.cad.manual',
+      DSH_DESKTOP_UNSIGNED: '1',
+    }, 'win32', 'x64')
+    expect(config.nsis.installerIcon).toMatch(/[/\\]halv[/\\]icon\.ico$/u)
+    expect(config.nsis.uninstallerIcon).toBe(config.nsis.installerIcon)
+    expect(config.extraMetadata.author).toEqual({ name: 'HALV' })
+    await config.beforeBuild()
+    expect(execute).toHaveBeenCalledWith('powershell.exe', expect.arrayContaining(['-HalvBrand']), expect.anything())
+    expect(write).toHaveBeenCalledWith(expect.stringMatching(/strings\.nsh$/u), expect.stringContaining('无法启动 HALV'), 'utf8')
+    expect(write).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining('DeepSeek Harness'), 'utf8')
+  })
+
   it('rejects a missing production update policy before macOS signing', async () => {
     const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
     expect(() => createElectronBuilderConfig({ DSH_DESKTOP_APP_ID: 'com.example.installer',
@@ -115,6 +133,28 @@ describe('installer preparation preserves application dependencies', () => {
       DSH_DESKTOP_UNSIGNED: '1',
     }, 'win32', 'x64')
     expect(config.artifactName).toBe('deepseek-harness-${version}-${os}-${arch}-unsigned.${ext}')
+  })
+
+  it('packages the manual CAD installer with isolated identity and no update feed', async () => {
+    const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
+    const environment = {
+      CAD_HERMES_MANUAL_INSTALLER: '1',
+      DSH_DESKTOP_APP_ID: 'com.halv.cad.manual',
+      DSH_DESKTOP_TARGET_PLATFORM: 'win32',
+      DSH_DESKTOP_TARGET_ARCH: 'x64',
+      DSH_DESKTOP_UNSIGNED: '1',
+    }
+    const config = createElectronBuilderConfig(environment, 'win32', 'x64')
+    expect(config.extraMetadata).toMatchObject({
+      cadHermesManualInstaller: true,
+      cadHermesManagementOrigin: 'https://49.232.56.91:18443',
+    })
+    expect(config.publish).toBeNull()
+    expect(config.protocols).toEqual([])
+    expect(config.artifactName).toBe('halv-cad-manual-${version}-${os}-${arch}-unsigned.${ext}')
+    expect(() => createElectronBuilderConfig({
+      ...environment, CAD_HERMES_RELEASE_ORIGIN: 'https://49.232.56.91:18443',
+    }, 'win32', 'x64')).toThrow('dedicated unsigned Windows application identity')
   })
 
   it('packages every preload entry point the shell loads', async () => {

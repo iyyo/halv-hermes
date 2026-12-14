@@ -7,7 +7,7 @@ import { expect, it, vi } from 'vitest'
 import { ownCadProcesses } from '../src/cad-native-process.ts'
 import { CadNativeHost } from '../src/cad-native-host.ts'
 import type { CadDrawingIpc } from '../src/cad-drawing-ipc.ts'
-import type { CadNativeReadiness } from '../src/cad-native-readiness.ts'
+import { CadNativeReadiness } from '../src/cad-native-readiness.ts'
 import type { CadNativeExecutor } from '../src/cad-native-executor.ts'
 import type { CadNativeSaveRunner } from '../src/cad-native-save-runner.ts'
 import { launchDedicatedAutoCad } from '../src/cad-native-launch.ts'
@@ -60,11 +60,13 @@ it.each(['false', 'throw'])('attach %s waits for cleanup before same-root reconn
   const stopped = new Promise<void>(resolve => { release = resolve })
   const close = vi.fn(() => stopped)
   vi.mocked(launchDedicatedAutoCad).mockResolvedValue({ pipe: {} as never, close })
-  const native = { current: () => undefined, attach: vi.fn(async () => {
+  const native = new CadNativeReadiness()
+  vi.spyOn(native, 'disconnect')
+  vi.spyOn(native, 'attach').mockImplementation(async () => {
     if (mode === 'throw') throw new Error('attach_failure')
     return false
-  }), disconnect: vi.fn(), clearFailure: vi.fn(), currentFailure: vi.fn(() => undefined), reportFailure: vi.fn() }
-  const host = new CadNativeHost({} as CadDrawingIpc, native as CadNativeReadiness,
+  })
+  const host = new CadNativeHost({} as CadDrawingIpc, native,
     {} as CadNativeSaveRunner, {} as CadNativeExecutor, 1000, {
       platform: 'win32', packaged: true, resourcesPath, userData, executable: join(temporaryRoot, 'Desktop.exe'),
     })

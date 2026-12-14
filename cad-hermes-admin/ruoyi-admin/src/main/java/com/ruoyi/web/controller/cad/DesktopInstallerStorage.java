@@ -34,11 +34,11 @@ public class DesktopInstallerStorage
     public DesktopInstallerStorage(@Value("${cad.desktop.download-origin}") String configuredOrigin)
     {
         downloadOrigin = URI.create(configuredOrigin);
-        if (!"http".equals(downloadOrigin.getScheme()) || downloadOrigin.getHost() == null
+        if (!("http".equals(downloadOrigin.getScheme()) || "https".equals(downloadOrigin.getScheme())) || downloadOrigin.getHost() == null
             || downloadOrigin.getUserInfo() != null || downloadOrigin.getQuery() != null || downloadOrigin.getFragment() != null
             || (!downloadOrigin.getPath().isEmpty() && !"/".equals(downloadOrigin.getPath())))
         {
-            throw new IllegalArgumentException("cad.desktop.download-origin 必须是 HTTP 源地址");
+            throw new IllegalArgumentException("cad.desktop.download-origin 必须是 HTTP 或 HTTPS 源地址");
         }
     }
 
@@ -59,8 +59,7 @@ public class DesktopInstallerStorage
         Path directory = Files.createDirectories(root.resolve("desktop-installers"));
         String filename = "halv-cad-" + version + "-" + UUID.randomUUID() + ".exe";
         Path target = directory.resolve(filename);
-        Path staging = Files.createDirectories(root.resolveSibling(root.getFileName() + "-desktop-staging"));
-        Path temporary = Files.createTempFile(staging, "installer-", ".part");
+        Path temporary = Files.createTempFile(directory, "installer-", ".part");
         try
         {
             MessageDigest digest = sha512();
@@ -88,7 +87,7 @@ public class DesktopInstallerStorage
 
     Resource find(String filename)
     {
-        if (!filename.matches("halv-cad-[0-9.]+-[0-9a-f-]{36}\\.exe"))
+        if (!filename.matches("halv-cad-[A-Za-z0-9._-]{1,64}-[0-9a-f-]{36}\\.exe"))
         {
             return null;
         }

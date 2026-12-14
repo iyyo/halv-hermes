@@ -1,0 +1,6 @@
+services:
+  https:
+    volumes:
+      - ./manual-https.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./manual-download.conf:/etc/nginx/cad/manual-download.conf:ro
+      - ./manual-download:/srv/cad-manual:ro

@@ -10,6 +10,8 @@ Windows 安装版内置桌面 Agent 和 Node 运行时。用户激活后可选�
 
 打包后的运行时自检使用与安装器相同的应用名称。在 `apps/desktop` 目录内，可以保留原打包环境并运行 `pnpm exec tsx scripts/smoke-packaged-runtime.ts --unsigned`，复查已解包的本地测试应用。
 
+Windows 手动安装版使用独立应用标识 `com.halv.cad.manual`，通过 `https://49.232.56.91:18443` 完成设备激活。打包时设置 `CAD_HERMES_MANUAL_INSTALLER=1` 并运行 `pnpm run package:desktop:win:x64:unsigned`。安装包名称包含 `manual` 和 `unsigned`。升级时手动安装下一版，包内没有自动更新配置。Windows 安装安全策略和插件校验仍适用。受管 AutoCAD 桥接仍由正式签名构建交付。
+
 Windows 打包预检会运行 `dotnet --version`，确认当前终端能找到构建桌面原生助手所需的 .NET SDK。
 
 工作区宿主启动时读取管理后台当前启用的模型。后台停用全部模型后，重启桌面即可清空受管模型列表。

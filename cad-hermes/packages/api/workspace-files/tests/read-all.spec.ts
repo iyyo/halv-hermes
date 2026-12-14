@@ -12,6 +12,24 @@ beforeEach(async () => { harness = await openWorkspace('dsh-workspace-files-read
 afterEach(async () => { await harness.dispose() })
 
 describe('workspaceFiles.readBytes — complete files', () => {
+  it('uses the Host filesystem only for an explicitly registered local drawing', async () => {
+    const path = join(harness.outside, 'drawing.pdf')
+    const bytes = Buffer.from('%PDF-local-drawing')
+    await writeFile(path, bytes)
+    harness.endpoint().hostFiles.register(path)
+    const result = await harness.endpoint().readBytes({ ...harness.scope, environment: { id: 'offline-cloud', cwd: '/workspace' } }, path, {}, signal())
+    expect(Buffer.from(result.data)).toEqual(bytes)
+    expect(result.absolutePath).toBe(await realpath(path))
+  })
+
+  it('keeps unregistered absolute files in their selected execution environment', async () => {
+    const path = join(harness.outside, 'ordinary.txt')
+    await writeFile(path, 'content')
+    const remote = harness.endpoint()
+    const unavailable = await failureOf(remote.readBytes({ ...harness.scope, environment: { id: 'offline-cloud', cwd: '/workspace' } }, path, {}, signal()))
+    expect(unavailable.code).toBe('workspace-file/environment-unavailable')
+  })
+
   it('reads the complete bytes independently of the window cap', async () => {
     const bytes = Buffer.from([0, 255, 1, 2])
     await writeFile(join(harness.workspace, 'file.bin'), bytes)

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import { requestLocalCad } from './cad-local-request.ts'
+import { registerLocalDrawingResult } from './cad-local-files.ts'
 import { defineTool, EnvironmentUnavailableError, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { EnvironmentFiles } from '@deepseek-ai/dsh-fs-env'
 import { remoteSandboxPolicy } from '@deepseek-ai/dsh-sandbox'
@@ -97,12 +98,12 @@ export function registerCadDraftTool(ctx: Context, token?: string): void {
         const sample = await readFile(join(root, 'omnicad-drafting', 'examples', 'flange-cad-acceptance.json'), {
           encoding: 'utf8', signal: exec.signal,
         })
-        return requestLocalCad(sample, exec.signal, exec.agent?.session?.id ?? '')
+        return registerLocalDrawingResult(ctx, await requestLocalCad(sample, exec.signal, exec.agent?.session?.id ?? ''))
       }
       if (!input?.trim()) throw new ToolArgsError(['请提供 input 图纸 JSON。'])
       if (destination !== 'archive') {
         if (kind !== 'manifest') throw new ToolArgsError(['本机 CAD 绘图请使用 kind=manifest，将尺寸转为图元清单后调用。'])
-        return requestLocalCad(input, exec.signal, exec.agent?.session?.id ?? '')
+        return registerLocalDrawingResult(ctx, await requestLocalCad(input, exec.signal, exec.agent?.session?.id ?? ''))
       }
       const session = exec.agent?.session
       if (!session) throw new ToolContextUnavailableError('CAD drafting requires a session workspace.')

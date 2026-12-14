@@ -71,7 +71,7 @@ it.each(['found', 'absent', 'unknown', 'running'])('checks uncertain draft creat
     }
     if (operation === 'inspectDraft') return { ...envelope, ...payload, result: outcome,
       writerStopped: outcome !== 'running', ...(outcome === 'found' ? { documentId: 'draft-a' } : {}) }
-    return { ...envelope, ...payload, checkpointSaved: true, entityCount: (payload.operations as object[]).length }
+    return { ...envelope, ...payload, checkpointSaved: true, entityCount: batchEntityCount(payload) }
   })
   await invoke('confirm', { jobId, revision: 1 })
   await vi.waitFor(async () => expect(await invoke('read', { jobId, afterSeq: 0 })).toMatchObject({ phase: 'reconciling', snapshot: { pendingDraft: true } }))
@@ -152,21 +152,26 @@ it('requires matching inspected writer termination and rejects unsafe system sel
   expect(save.verifyStopped(request, 'connection-a')).toBeUndefined()
 })
 
+function batchEntityCount(payload: object): number {
+  if ('operations' in payload && Array.isArray(payload.operations)) return payload.operations.length
+  throw new Error('Expected batch operations in the request')
+}
+
 it.each(['saved', 'unknown', 'running', 'wrong-document', 'cancelled'])('reconciles only identified stopped checkpoints (%s)', async mode => {
-  let pending: Record<string, unknown> | undefined
+  let pending: object | undefined
   let recovering = false
   const state = await fixture(async (operation, payload) => {
     if (operation === 'createDraft') return { ...envelope, ...payload, documentId: 'draft-a' }
     if (operation === 'inspectBatch') {
       if (mode === 'unknown') return { ...envelope, result: 'unknown' }
-      const operations = pending!.operations as object[]
+      if (pending === undefined || !('documentId' in payload)) throw new Error('Expected a pending batch and document ID')
       return { ...envelope, writerStopped: mode !== 'running', receipt: { ...payload,
         documentId: mode === 'wrong-document' ? 'other' : payload.documentId,
-        checkpointSaved: true, entityCount: operations.length } }
+        checkpointSaved: true, entityCount: batchEntityCount(pending) } }
     }
     if (operation === 'cancel') return { ...envelope, ...payload }
     if (!recovering) { pending = payload; return new Promise(() => {}) }
-    return { ...envelope, ...payload, checkpointSaved: true, entityCount: (payload.operations as object[]).length }
+    return { ...envelope, ...payload, checkpointSaved: true, entityCount: batchEntityCount(payload) }
   })
   const { invoke, jobId, ipc, native, save, executor, calls } = state
   await invoke('confirm', { jobId, revision: 1 })

@@ -1,5 +1,5 @@
 <template>
-  <el-drawer v-model="open" title="发布 Windows 版本" size="480px" :show-close="!publishing"
+  <el-drawer v-model="open" title="上传 Windows 安装包" size="480px" :show-close="!publishing"
     :close-on-click-modal="!publishing" :close-on-press-escape="!publishing" @open="reset">
     <el-form label-width="120px" @submit.prevent="publishRelease">
       <el-form-item label="版本号">
@@ -8,7 +8,7 @@
       <el-form-item label="安装包">
         <el-upload v-model:file-list="files" accept=".exe" :auto-upload="false" :limit="1" :disabled="publishing">
           <el-button icon="Upload" :disabled="publishing">选择 EXE</el-button>
-          <template #tip><div class="el-upload__tip">签名 Windows 安装包，最大 1 GB</div></template>
+          <template #tip><div class="el-upload__tip">Windows EXE 安装包，最大 1 GB</div></template>
         </el-upload>
       </el-form-item>
       <el-form-item v-if="publishing" label="上传进度">
@@ -18,7 +18,7 @@
     <template #footer>
       <el-button icon="Close" :disabled="publishing" @click="open = false">取消</el-button>
       <el-button icon="Upload" type="primary" :disabled="!version || !files.length" :loading="publishing" @click="publishRelease">
-        上传并发布
+        上传并上架
       </el-button>
     </template>
   </el-drawer>
@@ -62,7 +62,7 @@ async function publishRelease() {
         if (total) progress.value = Math.min(100, Math.round(loaded * 100 / total))
       }
     })
-    ElMessage.success('版本已发布')
+    ElMessage.success('安装包已上架')
     open.value = false
     emit('published')
   } finally {

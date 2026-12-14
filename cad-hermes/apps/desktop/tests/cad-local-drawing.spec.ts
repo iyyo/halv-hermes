@@ -47,14 +47,14 @@ describe('local CAD manifest boundary', () => {
         { symbol: 'symmetry', width: 5 }, { value: '0.1', width: 6 }, { datum: 'A', width: 4 },
       ] },
     ] }))
-    expect(result.entities[0].type).toBe('feature_control_frame')
+    expect(result.entities[0]?.type).toBe('feature_control_frame')
     const multipleDatums = parseLocalDrawing(JSON.stringify({ ...manifest, entities: [
       { type: 'feature_control_frame', insert: [100, 20], height: 4, cells: [
         { symbol: 'position', width: 5 }, { value: '⌀0.1', width: 8 },
         { datum: 'A', width: 4 }, { datum: 'B', width: 4 },
       ] },
     ] }))
-    expect(multipleDatums.entities[0].type).toBe('feature_control_frame')
+    expect(multipleDatums.entities[0]?.type).toBe('feature_control_frame')
     expect(() => parseLocalDrawing(JSON.stringify({ ...manifest, entities: [
       { type: 'feature_control_frame', insert: [100, 20], height: 4, cells: [
         { symbol: 'position', width: 5 }, { value: '0.1', width: 6 },

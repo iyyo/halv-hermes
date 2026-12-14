@@ -2,7 +2,7 @@
   <div class="app-container">
     <el-tabs v-model="tab" class="admin-list-tabs" @tab-change="resetQuery">
       <el-tab-pane label="授权码管理" name="keys" />
-      <el-tab-pane label="版本管理" name="releases" />
+      <el-tab-pane label="安装包管理" name="releases" />
       <el-tab-pane label="模型管理" name="models" />
       <el-tab-pane label="AI 对话日志" name="chat" />
       <el-tab-pane label="图纸记录" name="drawings" />
@@ -20,7 +20,7 @@
     <desktop-activity v-else-if="tab === 'chat' || tab === 'drawings'" :key="tab" :kind="tab" />
     <template v-else>
     <div class="admin-list-toolbar">
-      <el-button :icon="tab === 'keys' ? 'Plus' : 'Upload'" type="primary" @click="openCreate">{{ tab === 'keys' ? '新增授权码' : '发布版本' }}</el-button>
+      <el-button :icon="tab === 'keys' ? 'Plus' : 'Upload'" type="primary" @click="openCreate">{{ tab === 'keys' ? '新增授权码' : '上传安装包' }}</el-button>
     </div>
     <el-drawer v-model="keyDrawer" :title="editingId ? '编辑设备备注' : '新增授权码'" size="440px">
     <el-form label-width="90px" @submit.prevent="saveKey">

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HALV CAD 下载</title>
+<main>
+  <h1>HALV CAD 下载</h1>
+  <div id="packages" aria-live="polite">正在加载已上架安装包</div>
+</main>
+<script>
+fetch('/cad/downloads').then(async response => {
+  if (!response.ok) throw new Error('加载失败');
+  const result = await response.json();
+  if (result.code !== 200) throw new Error('加载失败');
+  const container = document.getElementById('packages');
+  container.textContent = result.data.length ? '' : '暂无已上架安装包';
+  for (const item of result.data) {
+    const url = new URL(item.installerUrl, location.href);
+    if (!['http:', 'https:'].includes(url.protocol)) continue;
+    const paragraph = document.createElement('p');
+    const link = document.createElement('a');
+    link.href = url.href;
+    link.textContent = '下载 Windows 安装包 · ' + item.version;
+    paragraph.append(link);
+    container.append(paragraph);
+  }
+}).catch(() => {
+  document.getElementById('packages').textContent = '安装包列表加载失败，请刷新重试';
+});
+</script>
+</html>

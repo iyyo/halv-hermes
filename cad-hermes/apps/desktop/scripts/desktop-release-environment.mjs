@@ -6,6 +6,7 @@
  * @returns {string} Packaged product name.
  */
 export function resolveDesktopProductName(env) {
+  if (env.CAD_HERMES_MANUAL_INSTALLER === '1') return 'HALV CAD 手动安装版'
   if (env.CAD_HERMES_LOCAL_INSTALLER === '1') return 'HALV CAD 本地测试'
   return env.CAD_HERMES_RELEASE_ORIGIN ? 'HALV CAD' : 'DeepSeek Harness'
 }

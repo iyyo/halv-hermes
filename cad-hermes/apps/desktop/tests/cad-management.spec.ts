@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest'
+import { assert, expect, it, vi } from 'vitest'
 import { rename, writeFile } from 'node:fs/promises'
 
 const desktop = vi.hoisted(() => ({
@@ -96,6 +96,7 @@ it('uses the newly activated credential to load models and forward the first str
     const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
     vi.mocked(writeFile).mockImplementationOnce(fs.writeFile)
     const provider = await startCadModelProvider(origin)
+    assert(provider !== undefined)
     try {
       const [adapter, selection] = JSON.parse(await fs.readFile(provider.environment.HALV_DESKTOP_MODEL_PATCH, 'utf8'))
       expect(selection.config.model).toBe('managed')

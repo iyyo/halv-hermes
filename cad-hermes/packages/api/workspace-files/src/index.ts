@@ -36,6 +36,7 @@ import { Remote, RemoteError, TypertRemoteService, type TypertLookup } from '@de
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { WorkspaceChangeFeed } from './changes.ts'
 import { DesktopFiles } from './desktop-files.ts'
+import { HostFiles } from './host-files.ts'
 import { workspaceDescent } from './descent.ts'
 import { searchWorkspace, type SearchLimits } from './search.ts'
 import type {
@@ -234,6 +235,7 @@ function directoryEntry(child: FsDirEntry): WorkspaceDirectoryEntry {
 
 /** Host Remote file reads and workspace directory observations over the composed filesystem. */
 export class WorkspaceFiles extends TypertRemoteService {
+  readonly hostFiles: HostFiles = new HostFiles()
   static inject = ['fs', 'sandboxPolicy', 'sessions', 'typert']
 
   static Config: z<Config> = z.object({
@@ -306,6 +308,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     range: WorkspaceFileRange,
     signal: AbortSignal,
   ): Promise<WorkspaceFileText> {
+    workspaceFileScope = this.hostFiles.scope(workspaceFileScope, path)
     const { offset, limit } = this.resolvePage(range)
     const { fs, target, info } = await this.locateFile(workspaceFileScope, path, signal)
     const page = await this.cutPage(fs, target, offset, limit, signal, path)
@@ -330,6 +333,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     options: WorkspaceByteReadOptions,
     signal: AbortSignal,
   ): Promise<WorkspaceFileBytes> {
+    workspaceFileScope = this.hostFiles.scope(workspaceFileScope, options.baseFile ?? path)
     const window = options.range === undefined ? undefined : this.resolveWindow(options.range, path)
     const resolved = options.baseFile === undefined ? path : await this.relativePath(workspaceFileScope, options.baseFile, path, signal)
     const { fs, target, info } = await this.locateFile(workspaceFileScope, resolved, signal)
@@ -358,6 +362,7 @@ export class WorkspaceFiles extends TypertRemoteService {
    */
   @Remote
   async stat(workspaceFileScope: WorkspaceFileScope, path: string, signal: AbortSignal): Promise<WorkspaceFileStat> {
+    workspaceFileScope = this.hostFiles.scope(workspaceFileScope, path)
     const { fs, target, info } = await this.locateFile(workspaceFileScope, path, signal)
     const stat = this.statOf(fs, target, info)
     return workspaceFileScope.environment === undefined ? stat : { ...stat, isolated: true }
@@ -466,6 +471,7 @@ export class WorkspaceFiles extends TypertRemoteService {
    */
   @Remote({ mode: 'stream' })
   changes(workspaceFileScope: WorkspaceFileScope, path: string, signal: AbortSignal): AsyncIterable<WorkspaceFileWatchFrame> {
+    workspaceFileScope = this.hostFiles.scope(workspaceFileScope, path)
     if (workspaceFileScope.environment) {
       throw new RemoteError('workspace-file/watch-unsupported', 'Directory watching is unavailable in the selected execution environment', { path })
     }

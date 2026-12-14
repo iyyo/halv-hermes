@@ -48,6 +48,7 @@ afterEach(async () => {
 async function tempDir(name: string): Promise<string> {
   const dir = await import('node:fs/promises').then(fs => fs.mkdtemp(join(tmpdir(), `dsh-${name}-`)))
   tempDirs.push(dir)
+  await mkdir(join(dir, '.git'))
   return dir
 }
 
@@ -76,9 +77,10 @@ async function setup(
   await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(SkillRegistry)
+  const managedSkillDir = process.env.HALV_DESKTOP_MANAGED_SKILLS
   await ctx.plugin(SkillFileSystem, {
     dshHome: join(home, '.dsh'), agentsHome: join(home, '.agents'), watch: false,
-    managedSkillDir: process.env.HALV_DESKTOP_MANAGED_SKILLS,
+    ...(managedSkillDir === undefined ? {} : { managedSkillDir }),
   })
   await ctx.plugin(toolSkill, config)
   return ctx
