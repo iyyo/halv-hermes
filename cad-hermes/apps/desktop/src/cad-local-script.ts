@@ -1,4 +1,6 @@
 /** Fixed automation code. Drawing input is JSON on stdin, never executable code. */
+import { cadRunningInstanceScript } from './cad-running-instance.ts'
+
 export const cadLocalScript = String.raw`
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -9,6 +11,7 @@ $document = $null
 $count = 0
 $retryExhausted = $false
 function Point($value) { return ,([double[]]@($value[0], $value[1], 0)) }
+${cadRunningInstanceScript}
 function InvokeCadWhenReady([scriptblock]$operation) {
   $rejections = 0
   while ($true) {
@@ -33,7 +36,7 @@ try {
   $cad = $null
   $launched = $false
   while ($null -eq $cad) {
-    try { $cad = InvokeCadWhenReady { [Runtime.InteropServices.Marshal]::GetActiveObject('AutoCAD.Application') } }
+    try { $cad = InvokeCadWhenReady { GetRunningAutoCad } }
     catch {
       if ($retryExhausted) { throw }
       if (!$launched) {

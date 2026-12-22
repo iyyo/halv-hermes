@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process'
-import { win32 } from 'node:path'
+import { mkdtemp } from 'node:fs/promises'
+import { join, win32 } from 'node:path'
 import { z } from 'zod'
 import type { DesktopHostChannel } from './host-process.ts'
 import { cadLocalScript } from './cad-local-script.ts'
+import { inspectLocalDwg } from './cad-local-inspect.ts'
 import { logCadRequest } from './cad-request-log.ts'
 import { deliverLocalDrawing } from './cad-local-delivery.ts'
 import { assertDrawingWithinSheet, inferSheetBounds } from './cad-sheet-bounds.ts'
@@ -130,7 +132,8 @@ async function drawInLocalCad(drawing: ReturnType<typeof parseLocalDrawing>, req
 /** Reuse one channel across Host children to serialize document activation. */
 export function createLocalCadChannel(root: string, script: string,
   onProgress: (sessionId: string, requestId: string, message: string, completed?: boolean) => void,
-  onComplete: (sessionId: string, requestId: string, files: { dwgPath: string; pdfPath: string; live: boolean }) => void): DesktopHostChannel {
+  onComplete: (sessionId: string, requestId: string, files: { dwgPath: string; pdfPath: string; live: boolean }) => void,
+  chooseDwg?: () => Promise<string | undefined>): DesktopHostChannel {
   let busy = false
   return {
     attach(child, host) {
@@ -147,6 +150,21 @@ export function createLocalCadChannel(root: string, script: string,
         }
         if (host.stopping() || busy) { reply({ error: 'CAD 正在处理绘图或桌面正在退出，请稍后重试。' }); return true }
         busy = true
+        if ('operation' in message && (message.operation === 'inspect' || message.operation === 'rebuild')) {
+          const operation = message.operation
+          void Promise.resolve().then(async () => {
+            const path = await chooseDwg?.()
+            if (!path) return '未选择图纸。'
+            if (operation === 'inspect') return inspectLocalDwg(path)
+            const folder = await mkdtemp(join(root, 'HALV-CAD-'))
+            const output = join(folder, 'reconstructed.dwg')
+            const result = await inspectLocalDwg(path, output)
+            return ['已在本机 AutoCAD 整图另存并重开对照。', 'DWG: ' + output, result].join('\n')
+          }).then(value => reply({ value }), (error: unknown) => {
+            reply({ error: error instanceof Error ? error.message : String(error) })
+          }).finally(() => { busy = false })
+          return true
+        }
         void Promise.resolve().then(() => {
           const input = 'input' in message ? message.input : undefined
           const drawing = parseLocalDrawing(input)

@@ -57,7 +57,7 @@ export function registerCadDraftTool(ctx: Context, token?: string): void {
     description: '交付 DWG 和 PDF。优先在本机 AutoCAD 绘制，调用被拒绝时自动重试最多 3 次，仍拒绝则自动使用独立转换器出图。本工具可直接从当前隔离环境调用，由桌面宿主完成本机绘图。用户同意使用法兰样例时直接传 kind=sample，无需读取文件或提供 input。自定义图纸使用 kind=manifest，严格按 input 参数中的格式提供完整图元。仅在用户明确要求 DXF ZIP 时使用 destination=archive。',
     environment: 'bound',
     parameters: {
-      kind: { type: 'string', required: true, enum: ['sample', 'manifest', 'recipe'], description: 'sample 为内置法兰样例，manifest 为图元清单，recipe 仅用于 DXF ZIP。' },
+      kind: { type: 'string', required: true, enum: ['sample', 'manifest', 'recipe', 'inspect', 'rebuild'], description: 'sample 为内置法兰样例，manifest 为图元清单，recipe 仅用于 DXF ZIP。inspect 本机只读分析 DWG，rebuild 整图另存 DWG 并重开对照，保留原坐标和纸空间布局。两者均通过本机文件选择器选图，无需 input。' },
       input: { type: 'string', description: [
         'manifest 的 JSON 字符串，根对象为 {"version":1,"units":"mm","sheet":{"bounds":[左,下,右,上]},"entities":[图元]}。sample 无需填写。',
         '带图框的图纸必须提供 sheet.bounds，按图框左下角和右上角坐标填写。所有图元都必须落在图框内。无图框时省略 sheet。',
@@ -90,6 +90,10 @@ export function registerCadDraftTool(ctx: Context, token?: string): void {
         if ((managed || !enabled) && !await installedDraftSkill()) {
           throw new ToolContextUnavailableError('CAD 图纸技能已关闭，请在技能页启用。')
         }
+      }
+      if (kind === 'inspect' || kind === 'rebuild') {
+        if (destination === 'archive' || input !== undefined) throw new ToolArgsError(['选取本机 DWG 时只需提供 kind。'])
+        return registerLocalDrawingResult(ctx, await requestLocalCad('', exec.signal, exec.agent?.session?.id ?? '', kind))
       }
       if (kind === 'sample') {
         if (destination === 'archive') throw new ToolArgsError(['内置样例请使用 destination=cad。'])

@@ -2,15 +2,17 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { extname, win32 } from 'node:path'
 import { logCadRequest } from './cad-request-log.ts'
+import { cadRunningInstanceScript } from './cad-running-instance.ts'
 
 const script = `
 $ErrorActionPreference = 'Stop'
+${cadRunningInstanceScript}
 try {
   $path = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__PATH__')) | ConvertFrom-Json
   $deadline = [DateTime]::UtcNow.AddSeconds(90)
   $cad = $null
   while ($null -eq $cad) {
-    try { $cad = [Runtime.InteropServices.Marshal]::GetActiveObject('AutoCAD.Application') }
+    try { $cad = GetRunningAutoCad }
     catch { try { $cad = New-Object -ComObject AutoCAD.Application } catch {} }
     if ([DateTime]::UtcNow -gt $deadline) { throw 'AutoCAD startup timed out. Check its authorization window.' }
     if ($null -eq $cad) { Start-Sleep -Milliseconds 500 }

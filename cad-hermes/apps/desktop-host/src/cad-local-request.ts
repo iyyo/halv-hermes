@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 /** Removes listeners on reply, IPC loss, cancellation or timeout. Drawing is never retried. */
-export function requestLocalCad(input: string, signal: AbortSignal, sessionId: string): Promise<string> {
+export function requestLocalCad(input: string, signal: AbortSignal, sessionId: string, operation: 'draw' | 'inspect' | 'rebuild' = 'draw'): Promise<string> {
   signal.throwIfAborted()
   if (!process.send || !process.connected) return Promise.reject(new Error('本机 CAD 需要通过 HALV CAD 桌面端调用'))
   const requestId = randomUUID()
@@ -27,6 +27,6 @@ export function requestLocalCad(input: string, signal: AbortSignal, sessionId: s
     process.on('message', onMessage)
     process.once('disconnect', onDisconnect)
     signal.addEventListener('abort', onAbort, { once: true })
-    process.send!({ type: 'halv-cad-local', requestId, sessionId, input }, error => { if (error) finish(error) })
+    process.send!({ type: 'halv-cad-local', requestId, sessionId, input, operation }, error => { if (error) finish(error) })
   })
 }
