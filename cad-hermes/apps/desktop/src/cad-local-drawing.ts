@@ -5,6 +5,7 @@ import { z } from 'zod'
 import type { DesktopHostChannel } from './host-process.ts'
 import { cadLocalScript } from './cad-local-script.ts'
 import { inspectLocalDwg } from './cad-local-inspect.ts'
+import { analyzeMaiyulaoDrawing } from './maiyulao-cad.ts'
 import { logCadRequest } from './cad-request-log.ts'
 import { deliverLocalDrawing } from './cad-local-delivery.ts'
 import { assertDrawingWithinSheet, inferSheetBounds } from './cad-sheet-bounds.ts'
@@ -133,7 +134,7 @@ async function drawInLocalCad(drawing: ReturnType<typeof parseLocalDrawing>, req
 export function createLocalCadChannel(root: string, script: string,
   onProgress: (sessionId: string, requestId: string, message: string, completed?: boolean) => void,
   onComplete: (sessionId: string, requestId: string, files: { dwgPath: string; pdfPath: string; live: boolean }) => void,
-  chooseDwg?: () => Promise<string | undefined>): DesktopHostChannel {
+  chooseDwg?: (includeDxf?: boolean) => Promise<string | undefined>): DesktopHostChannel {
   let busy = false
   return {
     attach(child, host) {
@@ -150,6 +151,16 @@ export function createLocalCadChannel(root: string, script: string,
         }
         if (host.stopping() || busy) { reply({ error: 'CAD 正在处理绘图或桌面正在退出，请稍后重试。' }); return true }
         busy = true
+        if ('operation' in message && (message.operation === 'maiyulao-inspect' || message.operation === 'maiyulao-stats')) {
+          const operation = message.operation === 'maiyulao-stats' ? 'stats' : 'inspect'
+          void Promise.resolve().then(async () => {
+            const path = await chooseDwg?.(true)
+            return path ? analyzeMaiyulaoDrawing(path, operation) : '未选择图纸。'
+          }).then(value => reply({ value }), (error: unknown) => {
+            reply({ error: error instanceof Error ? error.message : String(error) })
+          }).finally(() => { busy = false })
+          return true
+        }
         if ('operation' in message && (message.operation === 'inspect' || message.operation === 'rebuild')) {
           const operation = message.operation
           void Promise.resolve().then(async () => {

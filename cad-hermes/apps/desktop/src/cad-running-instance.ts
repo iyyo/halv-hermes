@@ -7,4 +7,11 @@ function GetRunningAutoCad {
     return [Runtime.InteropServices.Marshal]::GetActiveObject('AutoCAD.Application.23.1')
   }
 }
+function StartAutoCad {
+  try { return New-Object -ComObject AutoCAD.Application }
+  catch {
+    if ($_.Exception.GetBaseException().HResult -ne -2147221164) { throw }
+    return New-Object -ComObject AutoCAD.Application.23.1
+  }
+}
 `

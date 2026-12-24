@@ -566,9 +566,9 @@ async function main(): Promise<void> {
           type: 'local-completed', text: '图纸已保存在本机，后台归档失败' })
       }
     })
-  }, async () => {
-    const options = { title: '选择要分析的 DWG 图纸', properties: ['openFile' as const],
-      filters: [{ name: 'AutoCAD DWG', extensions: ['dwg'] }] }
+  }, async (includeDxf) => {
+    const options = { title: '选择要分析的 CAD 图纸', properties: ['openFile' as const],
+      filters: [{ name: 'CAD 图纸', extensions: includeDxf ? ['dwg', 'dxf'] : ['dwg'] }] }
     const selection = mainWindow && !mainWindow.isDestroyed()
       ? await dialog.showOpenDialog(mainWindow, options)
       : await dialog.showOpenDialog(options)

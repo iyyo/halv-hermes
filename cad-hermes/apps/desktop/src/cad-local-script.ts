@@ -41,7 +41,7 @@ try {
       if ($retryExhausted) { throw }
       if (!$launched) {
         $launched = $true
-        try { $cad = InvokeCadWhenReady { New-Object -ComObject AutoCAD.Application } } catch {
+        try { $cad = InvokeCadWhenReady { StartAutoCad } } catch {
           if ($retryExhausted) { throw }
           if ($_.Exception.HResult -eq -2147221164) {
             if (Get-Process -Name acad -ErrorAction SilentlyContinue) {

@@ -11,6 +11,7 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { localDragResource } from './file-drag.ts'
 import { cadDraftToolName, registerCadDraftTool } from './cad-draft-tool.ts'
+import { maiyulaoCadToolName, registerMaiyulaoCadTool } from './maiyulao-cad-tool.ts'
 import { registerLocalDrawingFiles } from './cad-local-files.ts'
 import { registerAttachmentImport } from './import-attachment.ts'
 import * as sharedTexture from './shared-texture.ts'
@@ -52,7 +53,8 @@ async function main(): Promise<void> {
   }
   delete process.env.HALV_DESKTOP_ISOLATED
   if (management) installSkillUsage(management, authentication.signal)
-  process.env.HALV_DESKTOP_MANAGED_HOST_TOOLS = management !== undefined || cadDraftToken ? cadDraftToolName : ''
+  process.env.HALV_DESKTOP_MANAGED_HOST_TOOLS = [management !== undefined || cadDraftToken ? cadDraftToolName : '',
+    management !== undefined ? maiyulaoCadToolName : ''].filter(Boolean).join(',')
   if (management !== undefined) {
     process.env.HALV_DESKTOP_ISOLATED = '1'
     process.env.DSH_MCP_DISABLE_STDIO = '1'
@@ -178,6 +180,7 @@ async function main(): Promise<void> {
   const drawingsRoot = process.env.HALV_DESKTOP_DRAWINGS_ROOT
   if (drawingsRoot) await registerLocalDrawingFiles(ctx, drawingsRoot)
   if (management !== undefined || cadDraftToken) registerCadDraftTool(ctx, management === undefined ? cadDraftToken : undefined)
+  if (management !== undefined) registerMaiyulaoCadTool(ctx)
   registerAttachmentImport(ctx)
   if (management !== undefined) {
     installChatArchive(ctx, management, authentication.signal)

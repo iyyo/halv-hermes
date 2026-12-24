@@ -13,7 +13,7 @@ try {
   $cad = $null
   while ($null -eq $cad) {
     try { $cad = GetRunningAutoCad }
-    catch { try { $cad = New-Object -ComObject AutoCAD.Application } catch {} }
+    catch { try { $cad = StartAutoCad } catch {} }
     if ([DateTime]::UtcNow -gt $deadline) { throw 'AutoCAD startup timed out. Check its authorization window.' }
     if ($null -eq $cad) { Start-Sleep -Milliseconds 500 }
   }

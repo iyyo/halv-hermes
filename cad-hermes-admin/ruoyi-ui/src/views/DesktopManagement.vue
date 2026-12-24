@@ -3,6 +3,7 @@
     <el-tabs v-model="tab" class="admin-list-tabs" @tab-change="resetQuery">
       <el-tab-pane label="授权码管理" name="keys" />
       <el-tab-pane label="安装包管理" name="releases" />
+      <el-tab-pane v-if="userStore.roles.includes('admin')" label="手动下载" name="manual-downloads" />
       <el-tab-pane label="模型管理" name="models" />
       <el-tab-pane label="AI 对话日志" name="chat" />
       <el-tab-pane label="图纸记录" name="drawings" />
@@ -17,6 +18,7 @@
       </el-form-item>
     </el-form>
     <desktop-model-management v-if="tab === 'models'" :applied-keyword="appliedKeyword" />
+    <desktop-manual-downloads v-else-if="tab === 'manual-downloads'" />
     <desktop-activity v-else-if="tab === 'chat' || tab === 'drawings'" :key="tab" :kind="tab" />
     <template v-else>
     <div class="admin-list-toolbar">
@@ -89,12 +91,15 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import request from '@/utils/request'
+import useUserStore from '@/store/modules/user'
 import DesktopKeyDetails from './DesktopKeyDetails.vue'
 import DesktopActivity from './DesktopActivity.vue'
+import DesktopManualDownloads from './DesktopManualDownloads.vue'
 import DesktopModelManagement from './DesktopModelManagement.vue'
 import DesktopReleaseDrawer from './DesktopReleaseDrawer.vue'
 import DesktopReleaseTable from './DesktopReleaseTable.vue'
 
+const userStore = useUserStore()
 const label = ref('')
 const users = ref([])
 const userId = ref(null)
