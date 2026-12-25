@@ -3,6 +3,7 @@
 import { installFileActions } from './file-actions.ts'
 import { configureCadRequestLog, logCadRequest } from './cad-request-log.ts'
 import { createLocalCadChannel } from './cad-local-drawing.ts'
+import { runParametricModeling } from './parametric-modeling.ts'
 import { archiveDrawing } from './cad-activity-archive.ts'
 import { configurationFailure, channelSaveFailure, configurationMessage } from './update-configuration.ts'
 import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
@@ -38,6 +39,7 @@ import { installDesktopDirectoryPicker } from './directory-picker.ts'
 import { installMicrophonePermissions } from './microphone-permissions.ts'
 import { DesktopBackendController } from './backend-controller.ts'
 import { DESKTOP_IPC, SCHEME, assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
+import { registerCadAccountUsage } from './cad-account-usage.ts'
 import { readDeviceInfo } from './device-info.ts'
 import { desktopUpdateReadyConfirmation, formatDesktopMessage, resolveDesktopLocale, resolveDesktopStartupLocale } from './locale.ts'
 import type { DesktopMessages } from './locale.ts'
@@ -573,6 +575,27 @@ async function main(): Promise<void> {
       ? await dialog.showOpenDialog(mainWindow, options)
       : await dialog.showOpenDialog(options)
     return selection.canceled ? undefined : selection.filePaths[0]
+  }, async input => {
+    const checkAvailability = async () => {
+      if (!origin || !(await skillPackages.refresh(origin)).some(row =>
+        row.skillId === 'parametric-modeling' && row.enabled && !row.error)) {
+        throw new Error('三维建模技能未上架或未启用。')
+      }
+    }
+    await checkAvailability()
+    const runtime = process.env.HALV_PARAMETRIC_MODELING_HOME
+      || join(app.getPath('userData'), 'cad-runtimes', 'parametric-modeling')
+    return runParametricModeling(input, runtime, join(app.getPath('documents'), 'HALV-3D'), async (tool, args) => {
+      if (!mainWindow || mainWindow.isDestroyed()) return false
+      const result = await dialog.showMessageBox(mainWindow, {
+        type: 'question', title: '三维建模', message: `允许在本机执行 ${tool}？`,
+        detail: args, buttons: ['取消', '执行'], defaultId: 0, cancelId: 0,
+        signal: AbortSignal.timeout(45_000),
+      })
+      if (result.response !== 1 || quitting) return false
+      await checkAvailability()
+      return !quitting
+    })
   })
   const cadSave = new CadNativeSaveRunner(cadNative, {
     archive: archiveDrawing,
@@ -917,6 +940,7 @@ async function main(): Promise<void> {
     assertProductSender(event)
     return browserGuests.acquire(event.sender, workspace)
   })
+  registerCadAccountUsage(ipcMain, assertProductSender)
   ipcMain.handle(DESKTOP_IPC.cadDrawing, async (event, request: unknown) => {
     assertProductSender(event)
     if (typeof request === 'object' && request !== null && 'action' in request) {

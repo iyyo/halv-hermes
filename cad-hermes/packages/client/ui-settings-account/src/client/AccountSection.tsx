@@ -155,16 +155,18 @@ export function AccountSection({ t, useAccount, useTheme, start, cancel, openPla
       : active ? t(attempt.phase === 'initializing' ? 'initializing' : attempt.phase === 'waiting-browser' ? 'waiting' : 'completing')
         : signedIn ? profile?.contact ?? t(details?.profile === undefined ? 'loading' : 'profileUnavailable') : t('signInDescription')
   if (!signedIn && !active) return (
-    <section className={css.signedOut} aria-label={t('nav')}>
-      <div className={css.signedOutContent}>
-        <div className={css.signedOutCopy}>
-          <span className={css.signedOutTitle}>{t('settingsSignedOutTitle')}</span>
-          <span className={css.signedOutDescription} role="status">
-            {failed || streamFailed ? t('failed') : t('settingsSignedOutDescription')}
-          </span>
+    <section className={css.section} aria-label={t('nav')}>
+      <div className={css.signedOut}>
+        <div className={css.signedOutContent}>
+          <div className={css.signedOutCopy}>
+            <span className={css.signedOutTitle}>{t('settingsSignedOutTitle')}</span>
+            <span className={css.signedOutDescription} role="status">
+              {failed || streamFailed ? t('failed') : t('settingsSignedOutDescription')}
+            </span>
+          </div>
+          <Button variant="primary" className={css.signInButton} disabled={busy || state === undefined}
+            onClick={openSignIn}>{t('signIn')}</Button>
         </div>
-        <Button variant="primary" className={css.signInButton} disabled={busy || state === undefined}
-          onClick={openSignIn}>{t('signIn')}</Button>
       </div>
     </section>
   )

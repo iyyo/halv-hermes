@@ -8,6 +8,15 @@
   color: var(--dsw-alias-label-primary);
 }
 
+.checkinDays {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
 .card,
 .balanceCard {
   padding: 12px 16px;

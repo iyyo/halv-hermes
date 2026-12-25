@@ -93,7 +93,28 @@ docker build -t halv-cad-environment:local .
 
 安装包下载交由浏览器管理。内置安装包静态路径支持 HTTP `Range` 字节分段，请求指定区间时返回 `206 Partial Content`，浏览器可以从已下载的字节位置继续。代理或外部安装包服务须保留 `Range`、`If-Range` 及 `206`、`Content-Range` 响应语义。
 
+HALV CAD 客户端从 `0.0.1` 起独立编号。每次正式发布前，将 `cad-hermes/apps/desktop/scripts/desktop-release-environment.mjs` 中的 `HALV_CAD_VERSION` 补丁位加 1，依次使用 `0.0.2`、`0.0.3`。旧版 `0.2.3-alpha.*` 的版本排序高于新版本线，首次切换需手动安装。旧版仍在线时，更新清单将继续优先提供旧版，切换时需在版本管理中将旧版本下架。
+
 在「桌面端管理 → 版本管理 → 发布版本」填写与安装包一致的正式版本号，选择已签名的 Windows EXE（最大 1 GB），点击「上传并发布」。后台保存安装包并自动生成 HTTP 下载地址、SHA-512 和文件大小。每个版本号只能发布一次，更新清单提供已发布的最高版本。首次发布前，已授权的更新请求返回 HTTP 204。桌面沿用内置发布者身份和 SHA-512 校验。下载请求无需携带桌面授权码。
+
+## 三维建模
+
+将 `cad-hermes/skills/parametric-modeling/` 内的 `SKILL.md` 和 `skill.json` 打包到 ZIP 根目录。在后台侧栏打开「技能管理」，点击「导入技能 ZIP」，核对宿主工具为 `halv_parametric_modeling`。点击「应用此版本」上架，可在「详情 → 中文名称」修改展示名，点击「下架」撤回。桌面端刷新技能目录并启用后，可在对话中调用「三维建模」。
+
+本机需要 Windows、有效的 SolidWorks 授权，以及上游 v2.2.0 的执行环境。可将安装目录通过环境变量 `HALV_PARAMETRIC_MODELING_HOME` 传给桌面端并重启，默认目录为桌面客户端用户数据下的 `cad-runtimes/parametric-modeling`。
+
+```powershell
+git clone --branch v2.2.0 --depth 1 https://github.com/wzyn20051216/solidworks-automation-skill.git parametric-modeling
+Set-Location parametric-modeling
+python -m venv .venv
+& .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r mcp-server/requirements.txt
+& .\.venv\Scripts\python.exe scripts/cad_doctor.py
+$env:HALV_PARAMETRIC_MODELING_HOME = (Get-Location).Path
+```
+
+从设置了该环境变量的会话启动 HALV CAD。运行前桌面会重新校验技能上架和启用状态，执行操作需在本机确认。上游产物目录配置为用户「文档」下的 `HALV-3D`。上游源码按 MIT 授权使用。
+
+需要导出 STEP 等开放格式时，安装 `requirements-occt.txt`。上游 v2.2.0 在 Windows 的 MCP 模式下会把标准输入传给 OCCT 子进程，导致导出超时。在执行器仓库根目录运行 `git apply <HALV 仓库路径>/cad-hermes/skills/parametric-modeling-occt-stdin.patch`，再启动客户端。技能 ZIP 仍只包含该技能目录内的文件。
 
 安装包存放在 `ruoyi.profile` 的 `desktop-installers` 子目录，部署时将该目录放在持久卷。正式部署设置 `CAD_DESKTOP_DOWNLOAD_ORIGIN` 为客户端能够访问的 HTTP 源地址，并让该地址提供 `/profile/desktop-installers/` 下载。本机默认 `http://127.0.0.1:8080`。若管理 API 前面有代理，上传请求限制至少为 1025 MB，并为大文件配置足够的传输时间。
 # 本地管理后台 API 联调

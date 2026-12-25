@@ -98,6 +98,10 @@ function createProductApi(): DshDesktopProductApi {
 
 if (location.protocol === `${SCHEME}:` && location.hostname === 'app') {
   contextBridge.exposeInMainWorld('__HALV_CAD_DESKTOP__', true)
+  if (process.isMainFrame) contextBridge.exposeInMainWorld('halvCadAccount', {
+    read: () => ipcRenderer.invoke(DESKTOP_IPC.cadUsageRead),
+    checkin: () => ipcRenderer.invoke(DESKTOP_IPC.cadCheckin),
+  })
   // Chromium commits about:blank without Electron's cancellable navigation events.
   navigation.addEventListener('navigate', (event) => {
     if (new URL(event.destination.url).protocol === 'about:') event.preventDefault()

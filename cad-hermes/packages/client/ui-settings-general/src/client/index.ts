@@ -8,6 +8,7 @@
  * Feature-owned rows and sections stay with their features.
  * Export discipline: packages/client/AGENTS.md.
  */
+import { cadAccountBridge, CadUsageSection } from './CadUsageSection.tsx'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 // Type-only: pulls the remoteAccess service merge (ctx.remoteAccess).
 import type {} from '@deepseek-ai/dsh-api-remote-access/client'
@@ -315,6 +316,11 @@ export function apply(ctx: ClientContext): void {
     name: 'settings.section.view', scope: 'root',
     children: { 'settings.section': { kind: 'list', scope: 'root' } },
   }, SettingsSectionView)
+  if (cadAccountBridge()) {
+    ctx.slots.inject('settings.section', () => ctx.slots.register({
+      name: 'settings.section', id: 'cad-account', order: -10, label: () => '账号',
+    }, CadUsageSection))
+  }
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section',
     id: 'general',

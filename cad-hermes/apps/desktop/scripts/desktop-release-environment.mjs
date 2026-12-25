@@ -1,5 +1,16 @@
 /** Resolve public release identifiers supplied by the packaging environment. */
 
+/** HALV CAD release version. Increment the patch for each release. */
+const HALV_CAD_VERSION = '0.0.1'
+
+/**
+ * @param {NodeJS.ProcessEnv} env - Packaging environment.
+ * @param {string} dshVersion - Bundled runtime version.
+ */
+export function resolveDesktopProductVersion(env, dshVersion) {
+  return resolveDesktopProductName(env) === 'DeepSeek Harness' ? dshVersion : HALV_CAD_VERSION
+}
+
 /**
  * Resolve the name used for both the installer and the packaged application executable.
  * @param {NodeJS.ProcessEnv} env - Packaging environment.

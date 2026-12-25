@@ -11,6 +11,8 @@ import type { SharedTextureClientExport } from '@deepseek-ai/dsh-shared-texture/
 
 /** IPC channel names kept private to the desktop application bundle. */
 export const DESKTOP_IPC = {
+  cadUsageRead: 'dsh-desktop:cad-account-usage',
+  cadCheckin: 'dsh-desktop:cad-checkin',
   cadDrawing: 'dsh-desktop:cad-drawing',
   cadDrawingEvent: 'dsh-desktop:cad-drawing-event',
   cadFileOpen: 'dsh-desktop:cad-file-open',

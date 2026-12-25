@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "1.0",
+  "documentId": "halv-modeling-acceptance",
+  "title": "HALV CAD acceptance box",
+  "features": [
+    {
+      "id": "base",
+      "type": "box",
+      "parameters": { "length": 40, "width": 25, "height": 10 }
+    }
+  ]
+}

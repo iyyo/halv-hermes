@@ -134,7 +134,8 @@ async function drawInLocalCad(drawing: ReturnType<typeof parseLocalDrawing>, req
 export function createLocalCadChannel(root: string, script: string,
   onProgress: (sessionId: string, requestId: string, message: string, completed?: boolean) => void,
   onComplete: (sessionId: string, requestId: string, files: { dwgPath: string; pdfPath: string; live: boolean }) => void,
-  chooseDwg?: (includeDxf?: boolean) => Promise<string | undefined>): DesktopHostChannel {
+  chooseDwg?: (includeDxf?: boolean) => Promise<string | undefined>,
+  parametricModeling?: (input: unknown) => Promise<string>): DesktopHostChannel {
   let busy = false
   return {
     attach(child, host) {
@@ -151,6 +152,15 @@ export function createLocalCadChannel(root: string, script: string,
         }
         if (host.stopping() || busy) { reply({ error: 'CAD 正在处理绘图或桌面正在退出，请稍后重试。' }); return true }
         busy = true
+        if ('operation' in message && message.operation === 'parametric-modeling') {
+          void Promise.resolve().then(() => {
+            if (!parametricModeling) throw new Error('三维建模不可用。')
+            return parametricModeling('input' in message ? message.input : undefined)
+          }).then(value => reply({ value }), (error: unknown) => {
+            reply({ error: error instanceof Error ? error.message : String(error) })
+          }).finally(() => { busy = false })
+          return true
+        }
         if ('operation' in message && (message.operation === 'maiyulao-inspect' || message.operation === 'maiyulao-stats')) {
           const operation = message.operation === 'maiyulao-stats' ? 'stats' : 'inspect'
           void Promise.resolve().then(async () => {

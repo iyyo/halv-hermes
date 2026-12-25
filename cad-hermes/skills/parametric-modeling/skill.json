@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "skillId": "parametric-modeling",
+  "version": "1.0.0",
+  "name": "三维建模",
+  "description": "在本机创建和核验三维零件、装配与工程图。",
+  "minClientVersion": "0.0.1",
+  "entry": "SKILL.md",
+  "runtime": { "kind": "host-tool", "tools": ["halv_parametric_modeling"] }
+}

@@ -24,6 +24,7 @@
  */
 
 import { parse } from 'semver'
+import { resolveDesktopProductVersion } from './desktop-release-environment.mjs'
 
 /** Environment variable that carries the build version through one packaging and upload run. */
 export const DESKTOP_BUILD_VERSION_ENV = 'DSH_DESKTOP_BUILD_VERSION'
@@ -87,9 +88,10 @@ export function validateDesktopBuildVersion(buildVersion, productVersion) {
  * @returns {string} The build version when one is present, otherwise the product version.
  */
 export function resolveDesktopBuildVersion(env, productVersion) {
+  const releaseVersion = resolveDesktopProductVersion(env, productVersion)
   const buildVersion = env[DESKTOP_BUILD_VERSION_ENV]?.trim()
-  if (buildVersion === undefined || buildVersion === '') return productVersion
-  return validateDesktopBuildVersion(buildVersion, productVersion)
+  if (buildVersion === undefined || buildVersion === '') return releaseVersion
+  return validateDesktopBuildVersion(buildVersion, releaseVersion)
 }
 
 /**

@@ -47,7 +47,13 @@ export function desktopTargetBuildPaths(target, environment = process.env) {
   if (!cacheRoot.trim() || !isAbsolute(cacheRoot) || cacheRoot.includes('\0')) {
     throw new Error('desktop package: DSH_DESKTOP_PACKAGE_CACHE_DIR must be a nonempty absolute directory')
   }
-  const root = join(BUILD_ROOT, 'targets', target)
+  const buildLane = environment.DSH_DESKTOP_BUILD_LANE
+  if (buildLane !== undefined && !/^[a-z0-9][a-z0-9-]{0,47}$/u.test(buildLane)) {
+    throw new Error('desktop package: invalid DSH_DESKTOP_BUILD_LANE')
+  }
+  const root = buildLane === undefined
+    ? join(BUILD_ROOT, 'targets', target)
+    : join(BUILD_ROOT, 'lanes', buildLane, target)
   const packed = join(root, 'packed')
   return {
     root,

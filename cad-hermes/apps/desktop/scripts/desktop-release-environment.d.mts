@@ -76,3 +76,4 @@ export function resolveMacOSSigningEnvironment(env: NodeJS.ProcessEnv): MacOSSig
  * @returns Notary credentials without the submitted artifact path.
  */
 export function resolveMacOSNotarizationEnvironment(env: NodeJS.ProcessEnv): MacOSNotarizationEnvironment
+export function resolveDesktopProductVersion(env: NodeJS.ProcessEnv, dshVersion: string): string

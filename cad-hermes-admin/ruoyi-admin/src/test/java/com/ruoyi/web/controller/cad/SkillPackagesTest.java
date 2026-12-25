@@ -92,6 +92,35 @@ class SkillPackagesTest
                 manifest.version(), manifest.name(), manifest.minClientVersion(), manifest.runtime().tools())));
             assertTrue(service.availability(manifest.skillId(), manifest.version(), true));
             assertNotNull(service.download(manifest.skillId(), manifest.version()));
+
+            var modeling = Path.of("../../cad-hermes/skills/parametric-modeling");
+            byte[] modelingZip = zip(Map.of("SKILL.md", Files.readString(modeling.resolve("SKILL.md")),
+                "skill.json", Files.readString(modeling.resolve("skill.json"))));
+            var model = SkillZip.read(modelingZip).candidates().get(0).manifest();
+            assertEquals("三维建模", model.name());
+            assertEquals(List.of("halv_parametric_modeling"), model.runtime().tools());
+            service.importZip(modelingZip, List.of(new SkillPackages.Selection("SKILL.md", model.skillId(),
+                model.version(), model.name(), model.minClientVersion(), model.runtime().tools())));
+            var controller = new SkillPackageController(service, new DesktopKeys(jdbc, null) {
+                @Override
+                public boolean accepts(String key, String device)
+                {
+                    return "modeling-test-key".equals(key) && "modeling-test-device".equals(device);
+                }
+            });
+            String id = model.skillId();
+            String version = model.version();
+            String key = "modeling-test-key";
+            String device = "modeling-test-device";
+            assertEquals(401, controller.catalog(null, device).getStatusCode().value());
+            assertEquals(404, controller.download(id, version, key, device).getStatusCode().value());
+            assertEquals(200, controller.availability(id, version, Map.of("online", true)).get("code"));
+            assertEquals(200, controller.catalog(key, device).getStatusCode().value());
+            assertTrue(service.list(true).stream().anyMatch(row -> row.manifest().equals(model)));
+            assertEquals(200, controller.download(id, version, key, device).getStatusCode().value());
+            assertEquals(200, controller.availability(id, version, Map.of("online", false)).get("code"));
+            assertFalse(service.list(true).stream().anyMatch(row -> row.manifest().skillId().equals(id)));
+            assertEquals(404, controller.download(id, version, key, device).getStatusCode().value());
         }
         finally
         {

@@ -2,6 +2,15 @@
 
 DeepSeek Harness is an all-plugin Cordis agent harness. Read [docs/architecture.md](docs/architecture.md) before changing `packages/`; follow [docs/AGENTS.md](docs/AGENTS.md) for documentation.
 
+## HALV CAD 桌面端 UI
+
+**触发提示词：** 任务涉及 HALV CAD 桌面端的 React 界面、组件选型、交互或现有组件改造时，无论使用哪个 AI 或模型，都先查 [Animate UI 官方组件目录](https://animate-ui.com/docs)，确认是否有匹配组件，再编写 UI。
+
+- Animate UI 是桌面端默认组件库。已有封装时优先复用；有匹配组件时使用其官方导出或官方 registry，沿用项目现有主题和样式。
+- 只有 Animate UI 没有合适组件时，才复用项目已有组件或补最小实现，并在交付时说明原因。
+- 例如分组导航先查 [Navigation Menu](https://animate-ui.com/docs/primitives/base-ui/navigation-menu)，桌面壳渲染层可从 `@animate-ui/react/primitives/base-ui/navigation-menu` 导入。页内主题、焦点、键盘操作和减少动态效果设置沿用桌面端现有约定。
+- 该规则覆盖桌面壳和桌面专用界面。共享 Web 包中的桌面专用入口由实际消费组件的 workspace 声明依赖。
+
 ## Coding standards
 
 **Read and follow [DSH Core Guidelines](docs/core-guidelines/README.md) when writing code.**

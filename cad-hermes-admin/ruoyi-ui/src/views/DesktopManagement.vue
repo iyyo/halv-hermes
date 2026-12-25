@@ -7,6 +7,7 @@
       <el-tab-pane label="模型管理" name="models" />
       <el-tab-pane label="AI 对话日志" name="chat" />
       <el-tab-pane label="图纸记录" name="drawings" />
+      <el-tab-pane v-if="userStore.roles.includes('admin')" label="积分管理" name="points" />
     </el-tabs>
     <el-form v-if="queryLabels[tab]" inline @submit.prevent="search">
       <el-form-item :label="queryLabels[tab]">
@@ -20,6 +21,7 @@
     <desktop-model-management v-if="tab === 'models'" :applied-keyword="appliedKeyword" />
     <desktop-manual-downloads v-else-if="tab === 'manual-downloads'" />
     <desktop-activity v-else-if="tab === 'chat' || tab === 'drawings'" :key="tab" :kind="tab" />
+    <desktop-points v-else-if="tab === 'points'" />
     <template v-else>
     <div class="admin-list-toolbar">
       <el-button :icon="tab === 'keys' ? 'Plus' : 'Upload'" type="primary" @click="openCreate">{{ tab === 'keys' ? '新增授权码' : '上传安装包' }}</el-button>
@@ -98,6 +100,7 @@ import DesktopManualDownloads from './DesktopManualDownloads.vue'
 import DesktopModelManagement from './DesktopModelManagement.vue'
 import DesktopReleaseDrawer from './DesktopReleaseDrawer.vue'
 import DesktopReleaseTable from './DesktopReleaseTable.vue'
+import DesktopPoints from './DesktopPoints.vue'
 
 const userStore = useUserStore()
 const label = ref('')
