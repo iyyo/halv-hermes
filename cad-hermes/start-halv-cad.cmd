@@ -8,6 +8,7 @@ if not exist "%PROJECT_NODE%\corepack.cmd" (
 set "PATH=%PROJECT_NODE%;%PATH%"
 set "DSH_HOME=%~dp0apps\desktop\.desktop-dev\halv-cad-home"
 set "DSH_DESKTOP_USER_DATA_DIR=%~dp0apps\desktop\.desktop-dev\electron-user-data"
+set "HALV_DESKTOP_BRAND=1"
 set "CAD_HERMES_KEY_FILE="
 if not defined CAD_HERMES_ADMIN_URL set "CAD_HERMES_ADMIN_URL=http://127.0.0.1:8080"
 set "DSH_DESKTOP_MAIN_INSPECT_PORT=9329"

@@ -1,23 +1,13 @@
 .chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 5px 3px 10px;
-  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 38%, transparent);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent);
-  color: var(--dsw-alias-state-business-primary);
-  font-size: 0.875em;
-  font-weight: 600;
-  white-space: nowrap;
+  gap: 4px;
   vertical-align: baseline;
 }
 
 .chip button {
   display: inline-grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   padding: 0;
   border: 0;
   border-radius: 4px;

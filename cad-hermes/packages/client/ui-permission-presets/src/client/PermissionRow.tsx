@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
-  IconChevronDownOutlineRegular, Menu, RiskConfirmation,
+  DesktopSettingsSelect, IconChevronDownOutlineRegular, Menu, RiskConfirmation,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PermissionSettingsState } from './settings-store.ts'
 import type { PermissionSettingsKey } from './locales.ts'
@@ -91,7 +91,11 @@ export function PermissionRow({ load, select, usePermission, t }: PermissionRowP
           <div className={css.title}>{t('title')}</div>
           <div className={css.desc} role={state.error === null ? undefined : 'alert'}>{description}</div>
         </div>
-        <Menu
+        {typeof window !== 'undefined' && '__HALV_CAD_DESKTOP__' in window ? (
+          <DesktopSettingsSelect label={t('title')} value={state.currentValue} placeholder={label} onChange={selectPreset}
+            disabled={busy || !state.writable || state.options.length === 0}
+            choices={state.options.map(option => ({ value: option.id, label: optionLabel(option) }))} />
+        ) : <Menu
           open={open}
           onClose={closeMenu}
           items={state.options.map(option => ({ id: option.id, label: optionLabel(option) }))}
@@ -112,7 +116,7 @@ export function PermissionRow({ load, select, usePermission, t }: PermissionRowP
               <IconChevronDownOutlineRegular className={css.chevron} />
             </button>
           )}
-        />
+        />}
       </div>
       <RiskConfirmation
         open={confirmingFullAccess}

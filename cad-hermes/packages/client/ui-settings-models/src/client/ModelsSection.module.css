@@ -1280,6 +1280,29 @@ select.input {
   gap: 4px;
 }
 
+.managedSection { gap: 12px; max-width: none; padding-block: 8px; }
+.managedSection .title { font-weight: 600; font-size: 16px; line-height: 24px; }
+.managedSection .intro { font-size: 13px; line-height: 20px; }
+.managedRows {
+  list-style: none;
+  padding: 0 12px;
+  margin: 2px 0 0;
+  border: 1px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-settings-card-fill);
+}
+.managedRow {
+  display: grid;
+  gap: 3px;
+  padding-block: 10px;
+  border-block-end: 1px solid var(--dsw-alias-settings-card-stroke);
+  overflow-wrap: anywhere;
+}
+.managedRow:last-child { border-block-end: 0; }
+.managedRow .rowName { font-size: 14px; line-height: 20px; font-weight: 500; }
+.managedModelId { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
+.managedError { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
 @media (pointer: coarse) {
   .input {
     font-size: 16px;

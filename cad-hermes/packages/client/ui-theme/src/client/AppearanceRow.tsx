@@ -7,6 +7,7 @@
  */
 import clsx from 'clsx'
 import {
+  DesktopSettingsToggle,
   IconDarkOutlineMedium, IconFollowsystemOutlineMedium, IconLightOutlineMedium,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -41,6 +42,14 @@ const CUBES: readonly { id: ThemePreference; labelKey: ThemeKey; Icon: typeof Ic
  */
 export function AppearanceRow({ t, setTheme, useStore }: AppearanceRowComponentProps) {
   const preference = useStore(s => s.preference)
+  if (typeof window !== 'undefined' && '__HALV_CAD_DESKTOP__' in window) {
+    const title = t('appearance.title')
+    return <div className={css.desktopRow}>
+      <span className={css.title}>{title}</span>
+      <DesktopSettingsToggle label={title} value={preference} onChange={setTheme}
+        choices={CUBES.map(({ id, labelKey }) => ({ value: id, label: t(labelKey) }))} />
+    </div>
+  }
   return (
     <div className={css.group}>
       <div className={css.title}>{t('appearance.title')}</div>

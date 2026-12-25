@@ -6,19 +6,32 @@ import { cadRunningInstanceScript } from './cad-running-instance.ts'
 
 const script = `
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 ${cadRunningInstanceScript}
 try {
   $path = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__PATH__')) | ConvertFrom-Json
   $deadline = [DateTime]::UtcNow.AddSeconds(90)
+  $attachDeadline = [DateTime]::UtcNow.AddSeconds(8)
+  $startupAttempted = $false
   $cad = $null
   while ($null -eq $cad) {
-    try { $cad = GetRunningAutoCad }
-    catch { try { $cad = StartAutoCad } catch {} }
-    if ([DateTime]::UtcNow -gt $deadline) { throw 'AutoCAD startup timed out. Check its authorization window.' }
-    if ($null -eq $cad) { Start-Sleep -Milliseconds 500 }
+    try { $cad = GetRunningAutoCad; break }
+    catch {
+      if ($_.Exception.GetBaseException().HResult -notin @(-2147221021, -2147221005, -2147418111, -2147417846)) { throw }
+      if (!$startupAttempted -and !(TestAutoCadProcess)) {
+        $startupAttempted = $true
+        $cad = StartAutoCad
+        if ($null -ne $cad) { break }
+      }
+      if ([DateTime]::UtcNow -gt $attachDeadline) { throw '无法连接当前 Windows 会话中的 AutoCAD。请确认已打开 AutoCAD 主窗口并处理其中的提示。' }
+      Start-Sleep -Milliseconds 500
+    }
   }
   while ($true) {
-    try { if ($cad.GetAcadState().IsQuiescent) { break } } catch {}
+    try { if ($cad.GetAcadState().IsQuiescent) { break } }
+    catch {
+      if ($_.Exception.GetBaseException().HResult -notin @(-2147418111, -2147417846)) { throw }
+    }
     if ([DateTime]::UtcNow -gt $deadline) { throw 'AutoCAD is busy. Finish the current command and retry.' }
     Start-Sleep -Milliseconds 500
   }
@@ -29,6 +42,10 @@ try {
   $cad.ZoomExtents()
   @{ document = $document.FullName; entityCount = $document.ModelSpace.Count; visible = $cad.Visible; activeDocument = $cad.ActiveDocument.FullName } | ConvertTo-Json -Compress
 } catch {
+  if ($_.Exception.GetBaseException().HResult -in @(-2147418111, -2147417846)) {
+    @{ error = '现有 AutoCAD 正忙或有待处理的提示，暂时无法打开图纸。请检查当前 CAD 窗口。' } | ConvertTo-Json -Compress
+    exit 1
+  }
   @{ error = $_.Exception.Message } | ConvertTo-Json -Compress
   exit 1
 }

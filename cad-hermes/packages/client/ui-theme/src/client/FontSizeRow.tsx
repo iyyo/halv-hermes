@@ -7,7 +7,7 @@
  * click echo.
  */
 import {
-  IconChevronDownOutlineRegular, IconChevronUpOutlineRegular,
+  DesktopSettingsSelect, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { FONT_SIZE_SPECS, type FontRole } from '../theme-settings.ts'
@@ -56,7 +56,11 @@ export function FontSizeRow({ t, role, setFontSize, useStore, expander }: FontSi
         <div className={css.desc}>{t(`fontSize.${role}.description`)}</div>
       </div>
       <div className={css.control}>
-        <div className={css.stepper}>
+        {typeof window !== 'undefined' && '__HALV_CAD_DESKTOP__' in window ? (
+          <DesktopSettingsSelect label={t(`fontSize.${role}.title`)} value={String(fontSize)}
+            choices={Array.from({ length: max - min + 1 }, (_, index) => ({ value: String(min + index), label: String(min + index) }))}
+            onChange={next => setFontSize(Number(next))} />
+        ) : <div className={css.stepper}>
           <span className={css.value}>{fontSize}</span>
           <span className={css.arrows}>
             <button
@@ -78,7 +82,7 @@ export function FontSizeRow({ t, role, setFontSize, useStore, expander }: FontSi
               <IconChevronDownOutlineRegular size={9} />
             </button>
           </span>
-        </div>
+        </div>}
         <span className={css.unit}>{t('fontSize.unit')}</span>
         {expander !== undefined && (
           <button

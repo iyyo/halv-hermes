@@ -100,6 +100,7 @@ if (location.protocol === `${SCHEME}:` && location.hostname === 'app') {
   contextBridge.exposeInMainWorld('__HALV_CAD_DESKTOP__', true)
   if (process.isMainFrame) contextBridge.exposeInMainWorld('halvCadAccount', {
     read: () => ipcRenderer.invoke(DESKTOP_IPC.cadUsageRead),
+    history: (query: unknown) => ipcRenderer.invoke(DESKTOP_IPC.cadUsageHistory, query),
     checkin: () => ipcRenderer.invoke(DESKTOP_IPC.cadCheckin),
   })
   // Chromium commits about:blank without Electron's cancellable navigation events.

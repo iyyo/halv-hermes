@@ -23,7 +23,7 @@ export function GeneralSection({ renderSlot, useGroups, t }: GeneralSectionCompo
   const groups = useGroups(value => value)
   const headingId = useId()
   return (
-    <div className={css.section}>
+    <div className={css.section} data-cad-general={typeof window !== 'undefined' && '__HALV_CAD_DESKTOP__' in window || undefined}>
       <h2 className={css.title}>{t('general.nav')}</h2>
       {groups.map((group) => {
         const id = `${headingId}-${encodeURIComponent(group.id)}`

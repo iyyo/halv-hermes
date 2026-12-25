@@ -11,6 +11,27 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('validates history requests and keeps authentication in the main process', async () => {
+  const handle = vi.fn<IpcMain['handle']>()
+  const verifySender = vi.fn()
+  registerCadAccountUsage({ handle }, verifySender)
+  const handler = handle.mock.calls.find(([channel]) => channel === DESKTOP_IPC.cadUsageHistory)?.[1]
+  if (!handler) throw new Error('Missing history IPC handler')
+  const event = {} as IpcMainInvokeEvent
+  vi.mocked(cadManagementAccess).mockResolvedValue({ origin: 'https://cad.example.test', key: 'test-key', device: 'device' })
+  const fetch = vi.fn().mockResolvedValue(Response.json({ code: 200, data: { items: [], nextCursor: null } }))
+  vi.stubGlobal('fetch', fetch)
+  await expect(handler(event, { view: 'events', date: '2026-12-25', kind: 'all' }))
+    .resolves.toEqual({ items: [], nextCursor: null })
+  expect(fetch.mock.calls[0]?.[0].pathname).toBe('/cad/desktop/account-usage/events')
+  expect(fetch.mock.calls[0]?.[0].searchParams.get('date')).toBe('2026-12-25')
+  expect(verifySender).toHaveBeenCalledWith(event)
+  expect(() => handler(event, { view: 'detail', kind: 'chat', id: '../../secret' })).toThrow('无效的用量请求')
+  expect(fetch).toHaveBeenCalledOnce()
+  fetch.mockResolvedValueOnce(new Response('', { status: 404 }))
+  await expect(handler(event, { view: 'month', month: '2026-12' })).resolves.toEqual({ unavailable: true })
+})
+
 it('checks the IPC sender before dispatch and returns refreshed account data after check-in', async () => {
   const handle = vi.fn<IpcMain['handle']>()
   const verifySender = vi.fn()

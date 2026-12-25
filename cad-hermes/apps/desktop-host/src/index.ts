@@ -15,6 +15,7 @@ import { maiyulaoCadToolName, registerMaiyulaoCadTool } from './maiyulao-cad-too
 import { parametricModelingToolName, registerParametricModelingTool } from './parametric-modeling-tool.ts'
 import { registerLocalDrawingFiles } from './cad-local-files.ts'
 import { registerAttachmentImport } from './import-attachment.ts'
+import { cadVectorRestoreToolName, registerCadVectorRestore } from './cad-vector-restore.ts'
 import * as sharedTexture from './shared-texture.ts'
 
 import { installDesktopUpdateTaskControl } from './update-tasks.ts'
@@ -55,7 +56,7 @@ async function main(): Promise<void> {
   delete process.env.HALV_DESKTOP_ISOLATED
   if (management) installSkillUsage(management, authentication.signal)
   process.env.HALV_DESKTOP_MANAGED_HOST_TOOLS = [management !== undefined || cadDraftToken ? cadDraftToolName : '',
-    ...(management !== undefined ? [maiyulaoCadToolName, parametricModelingToolName] : [])].filter(Boolean).join(',')
+    ...(management !== undefined ? [maiyulaoCadToolName, parametricModelingToolName, 'halv_read_cad_pdf', cadVectorRestoreToolName] : [])].filter(Boolean).join(',')
   if (management !== undefined) {
     process.env.HALV_DESKTOP_ISOLATED = '1'
     process.env.DSH_MCP_DISABLE_STDIO = '1'
@@ -184,6 +185,7 @@ async function main(): Promise<void> {
   if (management !== undefined) registerMaiyulaoCadTool(ctx)
   if (management !== undefined) registerParametricModelingTool(ctx)
   registerAttachmentImport(ctx)
+  if (management !== undefined) registerCadVectorRestore(ctx)
   if (management !== undefined) {
     installChatArchive(ctx, management, authentication.signal)
     await ctx.plugin(EnvironmentRegistry).await()

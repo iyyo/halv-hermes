@@ -6,7 +6,7 @@
  */
 import { useCallback, useState } from 'react'
 import type { PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { DesktopSettingsSelect, IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { createLanguageRowStore } from './settings-store.ts'
 import css from './LanguageRow.module.css'
@@ -43,7 +43,10 @@ export function LanguageRow({ t, setLocale, useStore }: LanguageRowComponentProp
       <div className={css.rowText}>
         <div className={css.title}>{t('language.title')}</div>
       </div>
-      <Menu
+      {typeof window !== 'undefined' && '__HALV_CAD_DESKTOP__' in window ? (
+        <DesktopSettingsSelect label={t('language.title')} value={active} onChange={setLocale}
+          choices={options.map(option => ({ value: option.id, label: option.label }))} />
+      ) : <Menu
         open={open}
         onClose={closeMenu}
         items={options.map(o => ({ id: o.id, label: o.label }))}
@@ -63,7 +66,7 @@ export function LanguageRow({ t, setLocale, useStore }: LanguageRowComponentProp
             <IconChevronDownOutlineRegular className={css.chevron} />
           </button>
         )}
-      />
+      />}
     </div>
   )
 }

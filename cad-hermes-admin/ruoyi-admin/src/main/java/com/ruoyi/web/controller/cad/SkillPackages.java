@@ -26,6 +26,7 @@ public class SkillPackages
     private static final String PRERELEASE_ID = "(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)";
     private static final String VERSION = VERSION_CORE + "(-" + PRERELEASE_ID + "(\\." + PRERELEASE_ID + ")*)?";
     static final java.util.Map<String, String> HOST_TOOLS = java.util.Map.of(
+            "halv_read_cad_pdf", "PDF 图纸识读", "halv_restore_cad_pdf", "PDF 矢量还原",
             "halv_cad_draft", "CAD 图纸", "halv_maiyulao_cad", "图纸识读",
             "halv_parametric_modeling", "三维建模");
     private java.util.Map<String, String> hostTools = HOST_TOOLS;

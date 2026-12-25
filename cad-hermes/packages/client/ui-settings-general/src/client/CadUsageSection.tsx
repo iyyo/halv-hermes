@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { DesktopSettingsButton, DesktopTabs, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { CadActivity, CadPoints } from './CadUsageRecords.tsx'
+import type { HistoryRead } from './cad-account-history.ts'
 import css from './CadUsageSection.module.css'
 
 interface Usage {
@@ -13,6 +15,7 @@ interface Usage {
 interface CadAccountBridge {
   read(): Promise<Usage>
   checkin(): Promise<Usage>
+  history?: HistoryRead
 }
 
 export function cadAccountBridge(): CadAccountBridge | undefined {
@@ -29,6 +32,7 @@ function CadUsageCard({ bridge }: { bridge: CadAccountBridge }) {
   const [usage, setUsage] = useState<Usage>()
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState(false)
+  const [revision, setRevision] = useState(0)
 
   useEffect(() => {
     let active = true
@@ -47,6 +51,7 @@ function CadUsageCard({ bridge }: { bridge: CadAccountBridge }) {
     setError(false)
     try {
       setUsage(await (sign ? bridge.checkin() : bridge.read()))
+      setRevision(value => value + 1)
     } catch {
       setError(true)
     } finally {
@@ -55,41 +60,46 @@ function CadUsageCard({ bridge }: { bridge: CadAccountBridge }) {
   }
 
   const status = usage?.checkin
-  const completeDays = status && status.streak > 0 ? (status.streak - 1) % 7 + 1 : 0
   return <section className={css.balanceCard} aria-label="CAD 个人用量" aria-busy={busy}>
     <div className={css.row}>
-      <strong>CAD 个人用量</strong>
-      {status && <Button variant="outline" disabled={busy || status.checkedIn} onClick={() => void load(true)}>
-        {status.checkedIn ? '今日已签到' : '每日签到'}
-      </Button>}
+      <h2 className={css.title}>账号</h2>
+      {usage && <DesktopSettingsButton disabled={busy} onClick={() => void load(false)}>刷新</DesktopSettingsButton>}
     </div>
     {error && <div className={css.row}>
       <span role="alert">无法刷新 CAD 账号数据</span>
-      <Button variant="outline" disabled={busy} onClick={() => void load(false)}>重试</Button>
+      <DesktopSettingsButton disabled={busy} onClick={() => void load(false)}>重试</DesktopSettingsButton>
     </div>}
     {!status && busy && <span role="status">正在加载…</span>}
     {usage && <>
-      <div className={css.row}><span>可用积分</span><strong>{usage.checkin.balance}</strong></div>
-      <div className={css.row}><span>累计聊天轮次</span><span>{usage.chatTurns}</span></div>
-      <div className={css.row}><span>累计技能调用</span><span>{usage.skillInvocations}</span></div>
-      <div className={css.row}><span>累计归档图纸</span><span>{usage.drawingArchives}</span></div>
-      <div className={css.divider} />
-      <div className={css.row}><span>连续签到 {usage.checkin.streak} 天</span><span>{usage.checkin.date} · 北京时间</span></div>
-      <ol className={css.checkinDays} aria-label="签到周期">
-        {Array.from({ length: 7 }, (_, index) => <li key={index}>
-          第{index + 1}天 {index < completeDays ? '已签' : index === 6 ? '+10' : '+5'}
-        </li>)}
-      </ol>
-      <div className={css.divider} />
-      <div className={css.row}>
-        <strong>积分明细</strong>
-        <Button variant="outline" disabled={busy} onClick={() => void load(false)}>刷新</Button>
+      <div className={css.summary}>
+        <dl className={css.metrics}>
+          <div><dt>可用积分</dt><dd>{usage.checkin.balance}</dd></div>
+          <div><dt>累计聊天</dt><dd>{usage.chatTurns}</dd></div>
+          <div><dt>累计技能</dt><dd>{usage.skillInvocations}</dd></div>
+          <div><dt>累计归档</dt><dd>{usage.drawingArchives}</dd></div>
+        </dl>
+        <div className={css.toolbar}>
+          <span className={css.secondary}>连续签到 {usage.checkin.streak} 天</span>
+          {usage.checkin.checkedIn
+            ? <Tag tone="success">今日已签到</Tag>
+            : <DesktopSettingsButton disabled={busy} onClick={() => void load(true)}>每日签到</DesktopSettingsButton>}
+        </div>
       </div>
-      {usage.pointsHistory.length === 0 && <div>暂无积分记录</div>}
-      {usage.pointsHistory.map(entry => <div className={css.row} key={entry.id}>
-        <span>{entry.description} <small>{entry.createdAt}</small></span>
-        <span>{entry.delta > 0 ? '+' : ''}{entry.delta} · 余额 {entry.balanceAfter}</span>
-      </div>)}
+      <DesktopTabs.Root defaultValue="activity" className={css.group}>
+        <DesktopTabs.List className={css.tabs} aria-label="账号记录">
+          <DesktopTabs.Tab className={css.tab} value="activity">用量</DesktopTabs.Tab>
+          <DesktopTabs.Tab className={css.tab} value="points">积分明细</DesktopTabs.Tab>
+          <DesktopTabs.Indicator className={css.tabIndicator} />
+        </DesktopTabs.List>
+        <DesktopTabs.Panel value="activity">
+          <CadActivity today={usage.checkin.date} read={bridge.history} revision={revision} />
+        </DesktopTabs.Panel>
+        <DesktopTabs.Panel value="points" className={css.group}>
+          <p className={css.secondary}>每 7 天为一轮，前 6 天每天 +5，第 7 天 +10。</p>
+          <CadPoints today={usage.checkin.date} read={bridge.history} revision={revision}
+            recent={usage.pointsHistory.map(entry => ({ ...entry, occurredAt: entry.createdAt }))} />
+        </DesktopTabs.Panel>
+      </DesktopTabs.Root>
     </>}
   </section>
 }

@@ -31,6 +31,7 @@ import { checkParameterNames, checkRenderArguments, checkConversionArguments, ex
 import { renderFileContent, renderImagesContent, type OfficeFileFormats, type OfficeFileValue,
   type OfficeRenderValue } from './content.ts'
 import { OFFICE_KIT_FAILURE_CODES, OfficeToolError } from './error.ts'
+import { registerCadAttachment } from './cad-attachment.ts'
 
 export type { OfficeToolErrorCode } from './error.ts'
 
@@ -156,6 +157,9 @@ function fileOutput<const Operation extends 'convert' | 'recalculate', const For
  * @param config - validated activation skills and render bounds.
  */
 export function apply(ctx: Context, config: Config): void {
+  if (process.env.HALV_DESKTOP_ISOLATED === '1') {
+    ctx.effect(() => registerCadAttachment(ctx), 'tool-document.halv_read_cad_pdf')
+  }
   const skills = new Set(config.activationSkills)
   const tools = new AgentToolRegistry()
   const add = (agent: Agent): void => { tools.set(agent, DOCUMENT_TOOL_NAMES) }

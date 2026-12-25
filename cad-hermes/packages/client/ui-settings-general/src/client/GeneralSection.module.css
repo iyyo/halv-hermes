@@ -39,6 +39,11 @@
   color: var(--dsw-alias-label-primary);
 }
 
+.section[data-cad-general] { gap: 24px; }
+.section[data-cad-general] .title { font-weight: 600; }
+.section[data-cad-general] .groupTitle { color: var(--dsw-alias-label-secondary); font-weight: 600; }
+.section[data-cad-general] .card { padding-inline: 0; border: 0; border-radius: 0; background: transparent; }
+
 /* Empty outlets remain mounted so late registrations can reveal the group. */
 .group:has(.card > [data-slot='settings.general.group'] > [data-slot-item]:empty),
 .group:has(.card > [data-slot='settings.general.group'] > [data-slot-item] > [data-slot]:only-child:empty) {

@@ -33,13 +33,14 @@ try {
   $job = [Console]::In.ReadToEnd() | ConvertFrom-Json
   $request = $job.drawing
   $deadline = [DateTime]::UtcNow.AddSeconds(90)
+  $attachDeadline = [DateTime]::UtcNow.AddSeconds(8)
   $cad = $null
   $launched = $false
   while ($null -eq $cad) {
     try { $cad = InvokeCadWhenReady { GetRunningAutoCad } }
     catch {
       if ($retryExhausted) { throw }
-      if (!$launched) {
+      if (!$launched -and !(TestAutoCadProcess)) {
         $launched = $true
         try { $cad = InvokeCadWhenReady { StartAutoCad } } catch {
           if ($retryExhausted) { throw }
@@ -55,6 +56,9 @@ try {
       }
     }
     if ($null -eq $cad) {
+      if (!$launched -and [DateTime]::UtcNow -gt $attachDeadline) {
+        throw '无法连接当前 Windows 会话中的 AutoCAD。请确认已打开 AutoCAD 主窗口并处理其中的提示。'
+      }
       if ([DateTime]::UtcNow -gt $deadline) { throw 'AutoCAD 启动超时，请检查 CAD 启动窗口和授权提示。' }
       Start-Sleep -Milliseconds 500
     }
@@ -66,12 +70,14 @@ try {
   }
   $stage = 'document'
   [Console]::Error.WriteLine('connected')
-  $document = InvokeCadWhenReady { $cad.Documents.Add() }
+  InvokeCadWhenReady { $null = $cad.Documents.Add() }
+  $document = InvokeCadWhenReady { ,$cad.ActiveDocument }
+  if ($null -eq $document) { throw 'AutoCAD 未返回新建文档' }
   InvokeCadWhenReady { $document.ActiveSpace = 1 }
   InvokeCadWhenReady { $document.SetVariable('INSUNITS', 4) }
   $fontPath = Join-Path $env:SystemRoot 'Fonts\simhei.ttf'
   if (!(Test-Path -LiteralPath $fontPath)) { throw '系统缺少 SimHei 中文字体，无法保证图纸文字正确显示' }
-  $standardStyle = InvokeCadWhenReady { $document.TextStyles.Item('Standard') }
+  $standardStyle = InvokeCadWhenReady { ,$document.TextStyles.Item('Standard') }
   InvokeCadWhenReady { $standardStyle.FontFile = $fontPath }
   InvokeCadWhenReady { $document.Activate() }
   $space = InvokeCadWhenReady { ,$document.ModelSpace }

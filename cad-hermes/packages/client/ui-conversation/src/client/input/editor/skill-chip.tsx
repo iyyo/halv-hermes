@@ -1,5 +1,5 @@
 import { $createTextNode, $getNodeByKey, $isTextNode, DecoratorNode, type LexicalEditor, type NodeKey, type SerializedLexicalNode } from 'lexical'
-import { IconCloseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconCloseOutlineRegular, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { JSX } from 'react'
 import css from './skill-chip.module.css'
 
@@ -31,19 +31,21 @@ export class SkillChipNode extends DecoratorNode<JSX.Element> {
   override getTextContent(): string { return '/' + this.skillId }
   override decorate(editor: LexicalEditor): JSX.Element {
     const key = this.getKey()
-    return <span className={css.chip} data-composer-skill>
-      {this.label}
-      <button type="button" aria-label={`移除技能 ${this.label}`}
-        onMouseDown={event => event.preventDefault()}
-        onClick={() => {
-          if (!editor.isEditable()) return
-          editor.update(() => {
-            const chip = $getNodeByKey(key)
-            const next = chip?.getNextSibling()
-            if ($isTextNode(next) && next.getTextContent().startsWith(' ')) next.spliceText(0, 1, '')
-            chip?.remove()
-          })
-        }}><IconCloseOutlineRegular size={12} /></button>
+    return <span data-composer-skill>
+      <Tag tone="neutral" className={css.chip}>
+        {this.label}
+        <button type="button" aria-label={`移除技能 ${this.label}`}
+          onMouseDown={event => event.preventDefault()}
+          onClick={() => {
+            if (!editor.isEditable()) return
+            editor.update(() => {
+              const chip = $getNodeByKey(key)
+              const next = chip?.getNextSibling()
+              if ($isTextNode(next) && next.getTextContent().startsWith(' ')) next.spliceText(0, 1, '')
+              chip?.remove()
+            })
+          }}><IconCloseOutlineRegular size={12} /></button>
+      </Tag>
     </span>
   }
 }

@@ -1,6 +1,7 @@
 /** Read-only view of the model catalog supplied to HALV CAD by the desktop Host. */
 import { useEffect, useState } from 'react'
 import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { DesktopSettingsButton, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ModelsSectionInjected } from './ModelsSection.tsx'
 import styles from './ModelsSection.module.css'
 
@@ -25,25 +26,24 @@ export function ManagedModelsSection({ injected }: {
     return () => { active = false }
   }, [controller, attempt])
   return (
-    <div className={styles['section']}>
+    <div className={`${styles['section']} ${styles['managedSection']}`} aria-busy={!failed && models === undefined}>
       <div className={styles['sectionHeader']}>
         <h2 className={styles['title']}>{t('title')}</h2>
         <p className={styles['intro']}>{t('managedIntro')}</p>
       </div>
-      {failed && <div>
+      {!failed && models === undefined && <div role="status" aria-label={t('title')}><IconLoadingOutlineRegular size={16} /></div>}
+      {failed && <div className={styles['managedError']}>
         <p className={styles['error']} role="alert">{t('loadFailed')}</p>
-        <button type="button" className={styles['secondaryButton']} onClick={() => {
+        <DesktopSettingsButton onClick={() => {
           setFailed(false)
           setAttempt(value => value + 1)
-        }}>{t('retry')}</button>
+        }}>{t('retry')}</DesktopSettingsButton>
       </div>}
       {models?.length === 0 && <p className={styles['intro']}>{t('managedEmpty')}</p>}
-      {models && models.length > 0 && <ul className={styles['rows']}>
-        {models.map(model => <li className={styles['rowCard']} key={model.id}>
-          <div className={styles['rowHead']}>
+      {models && models.length > 0 && <ul className={styles['managedRows']}>
+        {models.map(model => <li className={styles['managedRow']} key={model.id}>
             <span className={styles['rowName']}>{model.name}</span>
-            {model.name !== model.id && <span className={styles['intro']}>{model.id}</span>}
-          </div>
+            {model.name !== model.id && <span className={styles['managedModelId']}>{model.id}</span>}
         </li>)}
       </ul>}
     </div>

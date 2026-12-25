@@ -309,7 +309,7 @@ export function SidebarRoot({
       {/* macOS hiddenInset titlebar: the strip shares the row with the
           traffic lights and keeps the toggle at the sidebar's top-right. */}
       {darwinDesktop && <div className={css.topStrip} data-window-drag>{toggle}</div>}
-      <div className={css.logoRow} data-window-drag>
+      <div className={css.logoRow} data-window-drag data-cad-brand={desktopBrand !== undefined && wide || undefined}>
         {/* Expanded, the brand doubles as a New Session shortcut while the
             access snapshot allows `session/create` — except on
             macOS, where it stays part of the logo row's window-drag surface
@@ -333,7 +333,7 @@ export function SidebarRoot({
                     : (
                       <span className={clsx(css.localBuildBrand, css.copyVersion)} data-copy-version onClick={copyVersion(buildVersion)}>
                         <span className={css.localBuildTitle}>{localBrandName}</span>
-                        <span className={css.buildVersion}>{buildVersion}</span>
+                        <span className={css.buildVersion} title={desktopBrand && buildVersion}>{buildVersion}</span>
                       </span>
                     ),
                 })}

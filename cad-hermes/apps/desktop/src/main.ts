@@ -109,7 +109,19 @@ const desktopStarted = performance.now()
 logCadRequest('desktop_start', {})
 
 function currentDesktopLocale(): ReturnType<typeof resolveDesktopLocale> {
-  return resolveDesktopLocale(windowsLanguage ?? app.getLocale())
+  const locale = resolveDesktopLocale(windowsLanguage ?? app.getLocale())
+  const productName = desktopProductName()
+  return productName === 'DeepSeek Harness' ? locale : {
+    ...locale,
+    messages: { ...locale.messages, aboutProduct: productName },
+  }
+}
+function isHalvBrandedDesktop(): boolean {
+  return process.env.HALV_DESKTOP_BRAND === '1' || app.getName().startsWith('HALV')
+}
+function desktopProductName(): string {
+  if (!isHalvBrandedDesktop()) return 'DeepSeek Harness'
+  return process.env.HALV_DESKTOP_BRAND === '1' ? 'HALV' : app.getName()
 }
 /** Quit without the task confirmation; the caller has already decided the application must stop. */
 function quitWithoutConfirmation(): void {
@@ -439,10 +451,12 @@ async function main(): Promise<void> {
     hostEnvironment.HALV_DESKTOP_DRAWINGS_ROOT = app.getPath('documents')
     hostEnvironment.HALV_DESKTOP_MANAGED_SKILLS = skillPackages.active
     hostEnvironment.HALV_DESKTOP_MANAGED_SKILL_IDS = skillPackages.managedIds
+    hostEnvironment.HALV_DESKTOP_SKILL_DIR = app.isPackaged
+      ? join(process.resourcesPath, 'halv', 'skills')
+      : join(app.getAppPath(), '..', '..', 'skills')
     if (origin) await skillPackages.refresh(origin).catch(() => console.warn('HALV 技能目录暂时不可用'))
     if (app.isPackaged) {
       hostEnvironment.HALV_DESKTOP_SKILL_PATCH = join(process.resourcesPath, 'halv', 'cad-hermes.patch.yml')
-      hostEnvironment.HALV_DESKTOP_SKILL_DIR = join(process.resourcesPath, 'halv', 'skills')
     }
   }
   let quitting = false
@@ -1335,10 +1349,11 @@ async function main(): Promise<void> {
     updates.dispose()
   })
 
-  const applicationIconPath = development ? join(app.getAppPath(), 'resources', 'icon-windows.png')
+  const applicationIconPath = development
+    ? join(app.getAppPath(), isHalvBrandedDesktop() ? 'installer/assets/halv/icon.png' : 'resources/icon-windows.png')
     : join(process.resourcesPath, 'icon.png')
   app.setAboutPanelOptions({
-    applicationName: 'DeepSeek Harness',
+    applicationName: desktopProductName(),
     applicationVersion: app.getVersion(),
     // The release has no separate build number; omit Electron's bundle version.
     version: '',
@@ -1423,7 +1438,9 @@ async function main(): Promise<void> {
     tray?.relabel()
   }
   refreshApplicationMenu()
-  const trayIconPath = development ? join(app.getAppPath(), 'resources', 'tray-windows.ico') : join(process.resourcesPath, 'tray.ico')
+  const trayIconPath = development
+    ? join(app.getAppPath(), isHalvBrandedDesktop() ? 'installer/assets/halv/icon.ico' : 'resources/tray-windows.ico')
+    : join(process.resourcesPath, 'tray.ico')
   if (process.platform === 'win32') {
     // The tray is the way back to a hidden window; without it, relaunching the application still focuses it.
     try {

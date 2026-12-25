@@ -439,6 +439,42 @@
   white-space: nowrap;
 }
 
+.logoRow[data-cad-brand] {
+  padding-inline: calc(var(--dsh-sidebar-paint-inset) + 1px);
+}
+
+[data-cad-brand] :is(.brandIdentity, .brandName, .localBuildBrand) {
+  width: 100%;
+  height: auto;
+}
+
+[data-cad-brand] .localBuildBrand {
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 2px;
+}
+
+[data-cad-brand] :is(.localBuildTitle, .fallbackBrandName) {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+[data-cad-brand] .buildVersion {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  overflow: hidden;
+  padding: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+}
+
 /* New session fills the row; the session-action HOC layer renders it, then the occupant's controls. */
 .newSessionRow {
   flex: none;

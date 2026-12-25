@@ -1,6 +1,6 @@
 /** Localized two-column selector shared by Chat preference rows. */
 import { useCallback, useRef, useState } from 'react'
-import { IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { DesktopSettingsSelect, IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './PreferenceRow.module.css'
 
 /**
@@ -44,7 +44,10 @@ export function PreferenceRow({ title, description, value, selectedLabel, option
         <div className={css.title}>{title}</div>
         <div className={css.desc}>{description}</div>
       </div>
-      <Menu
+      {typeof window !== 'undefined' && '__HALV_CAD_DESKTOP__' in window ? (
+        <DesktopSettingsSelect label={title} value={value} onChange={onSelect}
+          choices={options.map(option => ({ value: option.id, label: option.label }))} />
+      ) : <Menu
         open={open}
         onClose={closeMenu}
         items={options}
@@ -53,7 +56,7 @@ export function PreferenceRow({ title, description, value, selectedLabel, option
         align="end"
         portal
         anchor={selector}
-      />
+      />}
     </div>
   )
 }

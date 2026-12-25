@@ -264,6 +264,14 @@
   overflow-y: auto;
 }
 
+.panel[data-cad-settings] { grid-template-columns: 176px minmax(0, 1fr); }
+.panel[data-cad-settings] .options { scrollbar-gutter: stable; }
+
+@media (max-width: 640px) {
+  .panel[data-cad-settings] { grid-template-columns: 132px minmax(0, 1fr); }
+  .panel[data-cad-settings] .options { padding-inline: 16px; }
+}
+
 /* Browsers below 768px use the full-viewport panel and horizontal navigation.
    Windows custom captions and macOS native titlebars retain the desktop rail;
    their independent root markers exclude both window-chrome layouts. Linux

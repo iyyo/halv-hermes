@@ -54,7 +54,7 @@ export function registerCadDraftTool(ctx: Context, token?: string): void {
   })
   ctx.tools.register(defineTool({
     name: cadDraftToolName,
-    description: '交付 DWG 和 PDF。优先在本机 AutoCAD 绘制，调用被拒绝时自动重试最多 3 次，仍拒绝则自动使用独立转换器出图。本工具可直接从当前隔离环境调用，由桌面宿主完成本机绘图。用户同意使用法兰样例时直接传 kind=sample，无需读取文件或提供 input。自定义图纸使用 kind=manifest，严格按 input 参数中的格式提供完整图元。仅在用户明确要求 DXF ZIP 时使用 destination=archive。',
+    description: '根据明确尺寸新绘图时使用此工具并交付 DWG 和 PDF。用户提供 PDF 并要求照图还原时改用 halv_restore_cad_pdf。用户只问 PDF 内容或尺寸时使用 halv_read_cad_pdf。优先在本机 AutoCAD 绘制，调用被拒绝时自动重试最多 3 次，仍拒绝则自动使用独立转换器出图。本工具可直接从当前隔离环境调用，由桌面宿主完成本机绘图。用户同意使用法兰样例时直接传 kind=sample，无需读取文件或提供 input。自定义图纸使用 kind=manifest，严格按 input 参数中的格式提供完整图元。仅在用户明确要求 DXF ZIP 时使用 destination=archive。',
     environment: 'bound',
     parameters: {
       kind: { type: 'string', required: true, enum: ['sample', 'manifest', 'recipe', 'inspect', 'rebuild'], description: 'sample 为内置法兰样例，manifest 为图元清单，recipe 仅用于 DXF ZIP。inspect 本机只读分析 DWG，rebuild 整图另存 DWG 并重开对照，保留原坐标和纸空间布局。两者均通过本机文件选择器选图，无需 input。' },

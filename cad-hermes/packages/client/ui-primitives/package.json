@@ -36,6 +36,11 @@
   },
   "license": "MIT",
   "devDependencies": {
+    "@animate-ui/react": "2.5.2",
+    "@base-ui/react": "1.10.0",
+    "@internationalized/date": "^3.8.2",
+    "motion": "15.0.3",
+    "react-aria-components": "^1.21.1",
     "@deepseek-ai/dsh-client-store": "workspace:*",
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-util-code-language": "workspace:*",
