@@ -148,7 +148,7 @@ xss:
   urlPatterns: /system/*,/monitor/*,/tool/*
 cad:
   skills:
-    host-tools: "{'halv_cad_draft':'CAD 图纸','halv_read_cad_pdf':'PDF 图纸识读','halv_restore_cad_pdf':'PDF 矢量还原','halv_maiyulao_cad':'图纸识读','halv_parametric_modeling':'三维建模'}"
+    host-tools: "{'halv_cad_draft':'CAD 图纸','halv_read_cad_pdf':'PDF 图纸识读','halv_restore_cad_pdf':'PDF 矢量还原','halv_prepare_cad_restore':'图纸还原准备','halv_maiyulao_cad':'图纸识读','halv_parametric_modeling':'三维建模'}"
   desktop:
     download-origin: ${CAD_DESKTOP_DOWNLOAD_ORIGIN:http://127.0.0.1:8080}
     key-encryption-secret: ${CAD_DESKTOP_KEY_ENCRYPTION_SECRET:${token.secret}}

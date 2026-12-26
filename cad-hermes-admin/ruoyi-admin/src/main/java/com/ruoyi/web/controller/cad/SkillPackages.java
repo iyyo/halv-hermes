@@ -28,7 +28,7 @@ public class SkillPackages
     static final java.util.Map<String, String> HOST_TOOLS = java.util.Map.of(
             "halv_read_cad_pdf", "PDF 图纸识读", "halv_restore_cad_pdf", "PDF 矢量还原",
             "halv_cad_draft", "CAD 图纸", "halv_maiyulao_cad", "图纸识读",
-            "halv_parametric_modeling", "三维建模");
+            "halv_parametric_modeling", "三维建模", "halv_prepare_cad_restore", "图纸还原准备");
     private java.util.Map<String, String> hostTools = HOST_TOOLS;
 
     @org.springframework.beans.factory.annotation.Value("#{${cad.skills.host-tools}}")
