@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { requestCadManagement } from './cad-management.ts'
+import { cadModelLabel } from './cad-brand.ts'
 
 /** @param origin - Activated management API origin.
  * @returns Host launch environment and a disposer for the local provider.
@@ -21,7 +22,7 @@ export async function startCadModelProvider(origin: URL) {
     if (typeof entry !== 'object' || entry === null || !('modelKey' in entry) || typeof entry.modelKey !== 'string' ||
         !entry.modelKey.trim() || !('displayName' in entry) || typeof entry.displayName !== 'string' ||
         !entry.displayName.trim()) throw new Error('HALV CAD 模型配置无效')
-    return { id: entry.modelKey, name: entry.displayName, responses: 'protocol' in entry && entry.protocol === 'responses',
+    return { id: entry.modelKey, name: cadModelLabel(entry.displayName), responses: 'protocol' in entry && entry.protocol === 'responses',
       input: 'supportsImages' in entry && entry.supportsImages === true ? ['text', 'image'] : ['text'] }
   })
   if (new Set(models.map(model => model.id)).size !== models.length) throw new Error('HALV CAD 模型标识重复')

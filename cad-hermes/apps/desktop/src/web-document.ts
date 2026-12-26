@@ -1,6 +1,7 @@
 /** Local Web document and authenticated HTTP forwarding for the application window. */
 import { readFile } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
+import { CAD_PRODUCT } from './cad-brand.ts'
 
 const MIME: Readonly<Record<string, string>> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -8,6 +9,7 @@ const MIME: Readonly<Record<string, string>> = {
   '.woff2': 'font/woff2', '.png': 'image/png', '.ico': 'image/x-icon',
 }
 const BOOT = '<script>globalThis.__DSH_BOOT_READY__ = Promise.withResolvers()</script>'
+const CAD_PANEL = '<script defer src="/cad-drawing-panel.js"></script>'
 
 /**
  * Read an application-owned static asset; the index waits for asynchronous Host injections.
@@ -28,8 +30,16 @@ export async function serveWebDocument(request: Request, root: string): Promise<
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return new Response(null, { status: 404 })
     throw error
   }
-  const content = pathname === '/' || pathname === '/index.html'
-    ? body.toString().replace('<head>', '<head>' + BOOT) : new Uint8Array(body)
+  const entryScripts = BOOT + (url.hostname === 'app' ? CAD_PANEL : '')
+  let content: string | Uint8Array<ArrayBuffer>
+  if (pathname === '/' || pathname === '/index.html') {
+    content = body.toString().replace('<head>', '<head>' + entryScripts)
+    if (url.hostname === 'app') {
+      content = content.replace('<title>DSH Local Build</title>', `<title>${CAD_PRODUCT}</title>`)
+        .replace('name="apple-mobile-web-app-title" content="DSH"', `name="apple-mobile-web-app-title" content="${CAD_PRODUCT}"`)
+        .replace(/<link rel="(?:manifest|apple-touch-icon|icon)"[^>]*>/gu, '')
+    }
+  } else content = new Uint8Array(body)
   return new Response(request.method === 'HEAD' ? null : content, {
     headers: { 'content-type': MIME[extname(target)] ?? 'application/octet-stream' },
   })

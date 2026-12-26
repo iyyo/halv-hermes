@@ -1,4 +1,4 @@
-import type { FileSaveResult } from '@deepseek-ai/dsh-client-ui-file-actions/types'
+import type { CadFileOpenResult, FileSaveResult } from '@deepseek-ai/dsh-client-ui-file-actions/types'
 /** Origin-scoped boot, native directory selection, host paths of picked files, and update presentation with native confirmation actions. */
 
 import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
@@ -24,8 +24,7 @@ function createProductApi(): DshDesktopProductApi {
     },
     fileActions: {
       save: request => ipcRenderer.invoke(DESKTOP_IPC.fileSave, request) as Promise<FileSaveResult>,
-      openCad: request => ipcRenderer.invoke(DESKTOP_IPC.cadFileOpen, request) as
-        Promise<{ status: 'opened'; path: string; entityCount: number }>,
+      openCad: request => ipcRenderer.invoke(DESKTOP_IPC.cadFileOpen, request) as Promise<CadFileOpenResult>,
       readClipboardImage: url => ipcRenderer.invoke(DESKTOP_IPC.clipboardImageRead, url) as
         Promise<{ bytes: Uint8Array; mediaType: string }>,
     },

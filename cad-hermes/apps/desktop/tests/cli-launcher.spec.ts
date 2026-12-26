@@ -7,8 +7,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { prepareDesktopCli } from '../scripts/prepare-cli.ts'
+import { resolveDesktopProductName } from '../scripts/desktop-release-environment.mjs'
 
-function fixture() {
+function fixture(env: NodeJS.ProcessEnv = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-cli-launcher-')))
   const children: ChildProcessWithoutNullStreams[] = []
   const exits: Promise<unknown>[] = []
@@ -23,8 +24,9 @@ function fixture() {
   const platform = process.platform === 'win32' ? 'win32' : 'darwin'
   const resources = join(application, ...platform === 'darwin' ? ['Contents', 'Resources'] : ['resources'])
   const cli = join(resources, 'runtime', 'cli')
-  prepareDesktopCli(cli, platform)
-  const electron = join(application, ...platform === 'darwin' ? ['Contents', 'MacOS', 'DeepSeek Harness'] : ['DeepSeek Harness.exe'])
+  prepareDesktopCli(cli, platform, env)
+  const product = resolveDesktopProductName(env)
+  const electron = join(application, ...platform === 'darwin' ? ['Contents', 'MacOS', 'DeepSeek Harness'] : [product + '.exe'])
   mkdirSync(dirname(electron), { recursive: true })
   if (platform === 'win32') copyFileSync(process.execPath, electron)
   else symlinkSync(process.execPath, electron)
@@ -39,7 +41,8 @@ function fixture() {
     'process.exitCode = 23',
     '',
   ].join('\n'))
-  const command = join(cli, 'bin', platform === 'win32' ? 'dsh.cmd' : 'dsh')
+  const windowsCommand = product.startsWith('HALV') ? 'halv.cmd' : 'dsh.cmd'
+  const command = join(cli, 'bin', platform === 'win32' ? windowsCommand : 'dsh')
   function start(args: string[], executable = command) {
     // cmd fixture inputs contain no metacharacters; POSIX cases exercise literal expansion characters separately.
     const child = platform === 'win32'
@@ -61,6 +64,18 @@ function fixture() {
   }
   return { root, command, start }
 }
+
+it.skipIf(process.platform !== 'win32').each([
+  { CAD_HERMES_RELEASE_ORIGIN: 'https://cad.example.com' },
+  { CAD_HERMES_LOCAL_INSTALLER: '1' },
+  { CAD_HERMES_MANUAL_INSTALLER: '1' },
+])('launches the HALV executable via halv.cmd for %j', async env => {
+  const run = fixture(env).start(['--version'])
+  run.child.stdin.end()
+  expect(await run.closed, run.stderr()).toBe(23)
+  expect(JSON.parse(run.stdout()).args).toEqual(['--version'])
+  expect(run.stderr()).toBe('separate stderr\n')
+})
 
 it('preserves common arguments, cwd, environment, binary input, stderr and exit status', async () => {
   const f = fixture()

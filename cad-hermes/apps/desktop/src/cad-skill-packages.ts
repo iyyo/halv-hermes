@@ -1,14 +1,17 @@
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import extract from 'extract-zip'
 import * as semver from 'semver'
 import { requestCadManagement } from './cad-management.ts'
+import { skillCatalog, skillMembers } from './cad-skill-groups.ts'
 
 const catalogPath = '/cad/desktop/skill-packages'
 const maxArchiveSize = 130 * 1024 * 1024
 const idPattern = /^[a-z][a-z0-9-]{0,63}$/
 const versionPattern = /^\d{1,8}\.\d{1,8}\.\d{1,8}$/
+type Toggle = { id: string; enabled: boolean }
+const drafting = 'omnicad-drafting'
 
 type Release = {
   manifest: {
@@ -50,46 +53,91 @@ export class CadSkillPackages {
     this.preferences = join(root, 'preferences')
   }
 
-  refresh(origin: URL, toggle?: { id: string; enabled: boolean }) {
-    const operation = this.pending.then(() => this.reconcile(origin, toggle))
+  private enqueue<T>(task: () => Promise<T>) {
+    const operation = this.pending.then(task)
     this.pending = operation.catch(() => undefined)
     return operation
   }
 
-  private async reconcile(origin: URL, toggle?: { id: string; enabled: boolean }) {
+  refresh(origin: URL, toggle?: Toggle) {
+    return this.enqueue(() => this.reconcile(origin, toggle))
+  }
+
+  /** Both the skill manager and composer consume this same catalog. */
+  catalog(origin: URL | undefined, flag: string, toggle?: Toggle) {
+    return this.enqueue(async () => {
+      const drawing = toggle && skillMembers(toggle.id).includes(drafting)
+      const rows = origin ? await this.reconcile(origin, toggle, true) : []
+      // Once managed, withdrawal must not resurrect the bundled drawing tool.
+      const managed = await access(join(this.managedIds, drafting)).then(() => true, missing)
+      if (managed) return skillCatalog(rows)
+      if (drawing && !rows.some(row => row.error && skillMembers(row.skillId).includes(drafting))) {
+        if (toggle.enabled) await rm(flag, { force: true })
+        else await writeFile(flag, '')
+      }
+      const disabled = await access(flag).then(() => true, missing)
+      return skillCatalog([{ skillId: drafting, name: 'CAD 图纸', description: '生成可编辑的 CAD 图纸。',
+        enabled: !disabled, builtin: true }, ...rows])
+    })
+  }
+
+  private async reconcile(origin: URL, toggle?: Toggle, allowBuiltin = false) {
     if (toggle && !idPattern.test(toggle.id)) throw new Error('技能标识无效')
     await Promise.all([this.active, this.preferences, this.managedIds].map(path => mkdir(path, { recursive: true })))
-    if (toggle && !toggle.enabled) {
-      await rm(join(this.preferences, toggle.id), { force: true })
-      await rm(join(this.active, toggle.id), { recursive: true, force: true })
-    }
+    const targets = new Set(toggle ? skillMembers(toggle.id) : [])
     const response = await requestCadManagement(origin, catalogPath)
     const input: unknown = await response.json()
     if (!Array.isArray(input)) throw new Error('技能目录格式无效')
     const releases = (input as Release[]).filter(release => compatible(release, this.clientVersion))
     const ids = new Set(releases.map(release => release.manifest.skillId))
     for (const id of ids) await writeFile(join(this.managedIds, id), '')
+    if (toggle && !toggle.enabled) await this.disable(targets)
     const preferences = new Set(await readdir(this.preferences))
     for (const id of await readdir(this.active)) {
       if (!ids.has(id) || !preferences.has(id)) await rm(join(this.active, id), { recursive: true, force: true })
     }
-    if (toggle?.enabled && !ids.has(toggle.id)) throw new Error('该技能已下架或与当前客户端不兼容')
+    if (toggle?.enabled && !ids.has(toggle.id) && !(allowBuiltin && toggle.id === drafting
+      && !await access(join(this.managedIds, drafting)).then(() => true, missing))) {
+      throw new Error('该技能已下架或与当前客户端不兼容')
+    }
     const rows = []
+    const newlyEnabled: string[] = []
     for (const release of releases) {
       const { skillId, version, name, description } = release.manifest
-      const enabled = preferences.has(skillId) || (toggle?.id === skillId && toggle.enabled)
+      const enabled = preferences.has(skillId) || (targets.has(skillId) && toggle?.enabled === true)
       let error: string | undefined
       if (enabled) {
         try {
           await this.install(origin, release)
-          if (toggle?.id === skillId && toggle.enabled) await writeFile(join(this.preferences, skillId), '')
+          if (!preferences.has(skillId)) newlyEnabled.push(skillId)
         } catch {
           error = '安装或更新失败，可刷新后重试'
         }
       }
       rows.push({ skillId, version, name, description, enabled: preferences.has(skillId) || (enabled && !error), error })
     }
+    if (newlyEnabled.length) {
+      const failed = rows.some(row => targets.has(row.skillId) && row.error)
+      if (failed) {
+        await this.disable(newlyEnabled)
+        for (const row of rows) if (newlyEnabled.includes(row.skillId)) row.enabled = false
+      } else {
+        try {
+          for (const id of newlyEnabled) await writeFile(join(this.preferences, id), '')
+        } catch (error) {
+          await this.disable(newlyEnabled)
+          throw error
+        }
+      }
+    }
     return rows
+  }
+
+  private async disable(ids: Iterable<string>) {
+    for (const id of ids) {
+      await rm(join(this.preferences, id), { force: true })
+      await rm(join(this.active, id), { recursive: true, force: true })
+    }
   }
 
   private async install(origin: URL, release: Release) {
@@ -158,4 +206,9 @@ export class CadSkillPackages {
       if (!keepBackup) await rm(stage, { recursive: true, force: true })
     }
   }
+}
+
+function missing(error: NodeJS.ErrnoException): false {
+  if (error.code !== 'ENOENT') throw error
+  return false
 }

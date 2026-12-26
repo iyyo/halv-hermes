@@ -1,5 +1,7 @@
-import { useState } from 'react'
-import { DesktopAccordion, DesktopSettingsButton, DesktopSettingsToggle, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { useRef, useState } from 'react'
+import {
+  DesktopAccordion, DesktopSettingsButton, DesktopSettingsToggle, IconChevronDownOutlineRegular, Tag,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   type Activity, type ActivityDetail, type ActivityFilter, type ActivityPage, type HistoryRead,
   type Page, type PointsEntry, usageTime, useHistory,
@@ -20,7 +22,7 @@ function HistoryMessage({ error, unavailable, onRetry }: {
 
 function Pager({ previous, next, onChange }: { previous: boolean; next: string | null; onChange(cursor: string | null): void }) {
   if (!previous && !next) return null
-  return <div className={css.toolbar}>
+  return <div className={css.pager}>
     <DesktopSettingsButton disabled={!previous} onClick={() => onChange(null)}>上一页</DesktopSettingsButton>
     <DesktopSettingsButton disabled={!next} onClick={() => onChange(next)}>下一页</DesktopSettingsButton>
   </div>
@@ -56,42 +58,47 @@ export function CadActivity({ today, read, revision }: { today: string; read: Hi
   const [kind, setKind] = useState<ActivityFilter>('all')
   const [cursors, setCursors] = useState<string[]>([])
   const [expanded, setExpanded] = useState<string[]>([])
+  const list = useRef<HTMLDivElement>(null)
   const [retry, setRetry] = useState(0)
   const date = selectedDate ?? today
   const cursor = cursors.at(-1)
   const result = useHistory<ActivityPage>(read, { view: 'events', date, kind, ...(cursor ? { cursor } : {}) }, revision + retry, date)
   const counts = (result.value ?? result.previousValue)?.counts
   function selectDate(next: string) { setCursors([]); setExpanded([]); setSelectedDate(next === today ? undefined : next) }
-  const allCount = counts && counts.chat + counts.skill + counts.drawing
+  const totals = counts && { ...counts, all: counts.chat + counts.skill + counts.drawing }
   const choices = (Object.keys(labels) as ActivityFilter[]).map(value => ({
-    value, label: `${labels[value]}${counts ? ` ${value === 'all' ? allCount : counts[value]}` : ''}`,
+    value, label: totals ? `${labels[value]} ${totals[value]}` : labels[value],
   }))
   return <div className={css.group}>
     <div className={css.row}>
-      <div className={css.toolbar}>
-        <CadUsageDate date={date} today={today} read={read} revision={revision} onChange={selectDate} />
+      <DesktopSettingsToggle label="用量类型" value={kind} choices={choices} onChange={next => {
+        setKind(next); setCursors([]); setExpanded([])
+      }} />
+      <div className={css.dateActions}>
         {date !== today && <DesktopSettingsButton onClick={() => selectDate(today)}>今天</DesktopSettingsButton>}
+        <CadUsageDate date={date} today={today} read={read} revision={revision} onChange={selectDate} />
       </div>
-      <span className={css.secondary}>北京时间</span>
     </div>
-    <DesktopSettingsToggle label="用量类型" value={kind} choices={choices} onChange={next => {
-      setKind(next); setCursors([]); setExpanded([])
-    }} />
     {!result.value ? <HistoryMessage {...result} onRetry={() => setRetry(value => value + 1)} /> : <>
       {!result.value.items.length && <p className={css.secondary}>{kind === 'all' ? '当天暂无用量。' : `当天暂无${labels[kind]}记录。`}</p>}
-      <DesktopAccordion.Root<string> value={expanded} onValueChange={setExpanded} className={css.recordList}>
+      <DesktopAccordion.Root<string> ref={list} value={expanded} className={css.recordList} onValueChange={next => {
+        if (next.length && list.current) {
+          list.current.style.setProperty('--previous-list-height', `${list.current.offsetHeight}px`)
+        }
+        setExpanded(next)
+      }}>
         {result.value.items.map(item => {
           const id = `${item.kind}:${item.id}`
           return <DesktopAccordion.Item key={id} value={id}>
             <DesktopAccordion.Header className={css.recordHeading}>
               <DesktopAccordion.Trigger className={css.recordTrigger}>
-                <time dateTime={item.occurredAt}>{usageTime(item.occurredAt).slice(11)}</time>
-                <Tag tone="neutral">{labels[item.kind]}</Tag>
+                <Tag tone={item.kind === 'drawing' ? 'info' : 'neutral'}>{labels[item.kind]}</Tag>
                 <span className={css.recordTitle}>{item.label.trim() || '无摘要'}</span>
-                <span className={css.chevron} aria-hidden="true">⌄</span>
+                <time dateTime={item.occurredAt}>{usageTime(item.occurredAt).slice(11)}</time>
+                <span className={css.chevron} aria-hidden="true"><IconChevronDownOutlineRegular size={14} /></span>
               </DesktopAccordion.Trigger>
             </DesktopAccordion.Header>
-            <DesktopAccordion.Panel className={css.recordPanel}>
+            <DesktopAccordion.Panel className={css.recordPanel} transition={{ duration: 0 }}>
               {expanded.includes(id) && <EntryDetails item={item} read={read} revision={revision} />}
             </DesktopAccordion.Panel>
           </DesktopAccordion.Item>
@@ -115,12 +122,12 @@ export function CadPoints({ today, read, revision, recent }: {
   const entries = result.value?.items ?? (result.unavailable && !date ? recent : undefined)
   return <div className={css.group}>
     <div className={css.row}>
-      <div className={css.toolbar}>
-        <CadUsageDate date={date ?? today} label={date ?? '选择日期'} today={today} read={read} revision={revision}
-          onChange={next => { setDate(next); setCursors([]) }} />
+      <p className={css.secondary}>每 7 天为一轮，前 6 天每天 +5，第 7 天 +10。</p>
+      <div className={css.dateActions}>
         <DesktopSettingsButton disabled={!date} onClick={() => { setDate(undefined); setCursors([]) }}>全部日期</DesktopSettingsButton>
+        <CadUsageDate date={date} today={today} read={read} revision={revision}
+          onChange={next => { setDate(next); setCursors([]) }} />
       </div>
-      <span className={css.secondary}>北京时间</span>
     </div>
     {entries === undefined ? <HistoryMessage {...result} onRetry={() => setRetry(value => value + 1)} /> : <>
       {result.unavailable && <p className={css.secondary}>显示最近积分记录。</p>}
@@ -128,7 +135,10 @@ export function CadPoints({ today, read, revision, recent }: {
       <ul className={css.pointsList}>
         {entries.map(entry => <li className={css.historyRow} key={entry.id}>
           <div><div>{entry.description}</div><time dateTime={entry.occurredAt}>{usageTime(entry.occurredAt)}</time></div>
-          <div className={css.pointsAmount}><strong>{entry.delta > 0 ? '+' : ''}{entry.delta}</strong><span>余额 {entry.balanceAfter}</span></div>
+          <div className={css.pointsAmount}>
+            <strong className={entry.delta > 0 ? css.credit : undefined}>{entry.delta > 0 ? '+' : ''}{entry.delta}</strong>
+            <span>余额 {entry.balanceAfter}</span>
+          </div>
         </li>)}
       </ul>
       <Pager previous={!!cursor} next={result.value?.nextCursor ?? null} onChange={next => {

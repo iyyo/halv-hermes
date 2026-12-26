@@ -9,6 +9,9 @@
   ],
   "references": [
     {
+      "path": "../ui-file-actions"
+    },
+    {
       "path": "../../../vendor/cordis"
     },
     {

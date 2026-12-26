@@ -42,8 +42,7 @@ export function ManagedModelsSection({ injected }: {
       {models?.length === 0 && <p className={styles['intro']}>{t('managedEmpty')}</p>}
       {models && models.length > 0 && <ul className={styles['managedRows']}>
         {models.map(model => <li className={styles['managedRow']} key={model.id}>
-            <span className={styles['rowName']}>{model.name}</span>
-            {model.name !== model.id && <span className={styles['managedModelId']}>{model.id}</span>}
+          <span className={styles['rowName']}>{model.name}</span>
         </li>)}
       </ul>}
     </div>

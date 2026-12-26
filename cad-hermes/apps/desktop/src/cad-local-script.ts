@@ -33,35 +33,11 @@ try {
   $job = [Console]::In.ReadToEnd() | ConvertFrom-Json
   $request = $job.drawing
   $deadline = [DateTime]::UtcNow.AddSeconds(90)
-  $attachDeadline = [DateTime]::UtcNow.AddSeconds(8)
-  $cad = $null
-  $launched = $false
-  while ($null -eq $cad) {
-    try { $cad = InvokeCadWhenReady { GetRunningAutoCad } }
-    catch {
-      if ($retryExhausted) { throw }
-      if (!$launched -and !(TestAutoCadProcess)) {
-        $launched = $true
-        try { $cad = InvokeCadWhenReady { StartAutoCad } } catch {
-          if ($retryExhausted) { throw }
-          if ($_.Exception.HResult -eq -2147221164) {
-            if (Get-Process -Name acad -ErrorAction SilentlyContinue) {
-              throw '检测到 AutoCAD 已运行，但无法连接自动化接口。'
-            }
-            @{ unavailable = $true } | ConvertTo-Json -Compress
-            exit 0
-          }
-          if ($_.Exception.HResult -ne -2147418111) { throw }
-        }
-      }
-    }
-    if ($null -eq $cad) {
-      if (!$launched -and [DateTime]::UtcNow -gt $attachDeadline) {
-        throw '无法连接当前 Windows 会话中的 AutoCAD。请确认已打开 AutoCAD 主窗口并处理其中的提示。'
-      }
-      if ([DateTime]::UtcNow -gt $deadline) { throw 'AutoCAD 启动超时，请检查 CAD 启动窗口和授权提示。' }
-      Start-Sleep -Milliseconds 500
-    }
+  try { $cad = InvokeCadWhenReady { GetRunningAutoCad } }
+  catch {
+    if ($_.Exception.GetBaseException().HResult -notin @(-2147221021, -2147221005, -2147221164)) { throw }
+    @{ unavailable = $true } | ConvertTo-Json -Compress
+    exit 0
   }
   InvokeCadWhenReady { $cad.Visible = $true }
   while (!(InvokeCadWhenReady { $cad.GetAcadState().IsQuiescent })) {
@@ -106,7 +82,17 @@ try {
         $entity = InvokeCadWhenReady { $space.AddText($text, (Point $item.insert), [double]$item.height) }
         if ($item.rotation) { InvokeCadWhenReady { $entity.Rotation = [double]$item.rotation * [Math]::PI / 180 } }
       }
-      'linear_dimension' { $entity = InvokeCadWhenReady { $space.AddDimRotated((Point $item.start), (Point $item.end), (Point $item.base), [double]$item.angle * [Math]::PI / 180) } }
+      'linear_dimension' {
+        $angle = (([double]$item.angle % 360) + 360) % 360
+        $entity = InvokeCadWhenReady { $space.AddDimRotated((Point $item.start), (Point $item.end), (Point $item.base), $angle * [Math]::PI / 180) }
+        if ($null -ne $item.expected) {
+          $measurement = InvokeCadWhenReady { $entity.Measurement }
+          $expected = [double]$item.expected
+          if ($null -eq $measurement -or [Math]::Abs([double]$measurement - $expected) -gt [Math]::Max(1, $expected) * 1e-6) {
+            throw "CAD 尺寸校验失败，预期 $expected mm，实际 $measurement mm"
+          }
+        }
+      }
       'feature_control_frame' {
         $x = [double]$item.insert[0]
         $y = [double]$item.insert[1]

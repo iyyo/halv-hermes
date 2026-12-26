@@ -13,8 +13,10 @@
 | `arc` | `center`、`radius`、`start_angle`、`end_angle`（逆时针角度） |
 | `polyline` | `points`、可选 `closed` |
 | `text` | `insert`、`height`、`text` |
-| `linear_dimension` | `start`、`end`、`base`、`expected`（实测目标值）、可选 `angle` |
+| `linear_dimension` | `start`、`end`、`base`、可选 `expected`（已确认的正数毫米值）、可选 `angle`（标注方向与 X 轴的夹角，单位为度，默认 0，竖向为 90） |
 | `feature_control_frame` | `insert`、`height`、`cells`（符号格、公差值格、1 至 3 个基准格，分别使用 `symbol`、`value`、`datum` 与 `width`） |
+
+线性标注的 `expected` 与两端点沿标注方向的投影长度核对。只有已确认尺寸才能填入该字段。
 
 形位公差符号使用语义枚举：`straightness`、`flatness`、`circularity`、`cylindricity`、`profile_line`、`profile_surface`、`parallelism`、`perpendicularity`、`angularity`、`position`、`concentricity`、`symmetry`、`circular_runout`、`total_runout`。不得把形位公差框拆成普通文字猜符号。基准和公差值分别放入独立单元格，单元格宽度按内容确定。
 

@@ -27,6 +27,7 @@ import { canonicalizeWatchPath, resolveAgentsHome, resolveDshHome } from '@deeps
 import {
   BUNDLED_SKILL_RANK,
   isSkillName,
+  managedGroups,
   SkillError,
   type SkillCandidate,
   type SkillDefinition,
@@ -222,12 +223,14 @@ export class FileSystemSkillProvider implements SkillProvider {
       complete = false
     }
     const candidates: SkillCandidate[] = []
+    const groups = managedGroups(this.managedSkillDir)
     for (const root of roots) {
       options.signal?.throwIfAborted()
       try {
         const discovered = await discoverRoot(root, this.ctx, this.name, this.files(root.trustedHost === true, root.environment))
         options.signal?.throwIfAborted()
         for (const candidate of discovered) {
+          if (root.source === 'bundled' && groups.managedOnly(candidate.name)) continue
           if (root.source === 'bundled' && this.managedSkillIdsDir !== undefined
             && await pathExistsInNode(join(this.managedSkillIdsDir, candidate.name))) continue
           candidates.push(candidate)

@@ -30,6 +30,14 @@ try {
     $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($environmentKey)
     try { $key.SetValue('Path', $npm, [Microsoft.Win32.RegistryValueKind]::ExpandString) }
     finally { $key.Dispose() }
+    $halv = Join-Path $Root 'HALV CAD'
+    New-Item -ItemType Directory -Force $halv | Out-Null
+    [IO.File]::WriteAllText((Join-Path $halv 'halv.cmd'), 'fixture')
+    Require ($null -eq (State $halv).activeCommand) 'unrelated npm dsh command selected for HALV'
+    $installed = Apply 'install' $halv
+    Require ($installed.commandName -eq 'halv' -and $installed.available -and $installed.activeCommand -eq (Join-Path $installed.directory 'halv.cmd')) 'HALV command was not selected'
+    [void](Apply 'remove' $halv)
+    Require ((UserPath) -eq $npm) 'HALV removal changed unrelated PATH entries'
     $before = State $desktop
     # .NET may expand a CI runner's short temporary-directory name.
     $desktop = $before.directory

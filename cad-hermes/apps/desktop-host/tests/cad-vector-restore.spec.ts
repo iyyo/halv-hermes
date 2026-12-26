@@ -1,10 +1,19 @@
-import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { AttachmentId, FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import { ToolArgsError } from '@deepseek-ai/dsh-tools'
 import { expect, it } from 'vitest'
-import { selectDrawingPdf } from '../src/cad-vector-restore.ts'
+import { selectDrawingPdf, vectorSummary } from '../src/cad-vector-restore.ts'
 
-const first: FileAttachmentRef = { name: 'first.pdf', attachmentId: `sha256:${'11111111'.repeat(8)}`, bytes: 100 }
-const second: FileAttachmentRef = { name: 'second.pdf', attachmentId: `sha256:${'22222222'.repeat(8)}`, bytes: 200 }
+const first: FileAttachmentRef = { name: 'first.pdf', attachmentId: brandString<AttachmentId>(`sha256:${'11111111'.repeat(8)}`), bytes: 100 }
+const second: FileAttachmentRef = { name: 'second.pdf', attachmentId: brandString<AttachmentId>(`sha256:${'22222222'.repeat(8)}`), bytes: 200 }
+
+it('reports actual measurements and keeps paper-scale drawings separate', () => {
+  const report = { modelEntities: 3328, dimensionsMm: [18, 280, 18] }
+  expect(vectorSummary(report, true)).toContain('3328 个图元。已核对 3 处间距（280、18 mm）')
+  const paper = { modelEntities: 82, dimensionsMm: [] }
+  expect(vectorSummary(paper, false)).toContain('82 个图元。按 PDF 纸面比例还原')
+  expect(() => vectorSummary(paper, true)).toThrow('缺少尺寸回读数据')
+})
 
 function session(events: unknown[]) {
   return { snapshotEvents: () => events } as never

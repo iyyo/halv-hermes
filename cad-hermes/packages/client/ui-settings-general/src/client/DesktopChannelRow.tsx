@@ -1,6 +1,6 @@
 /** Desktop channel selection; persistence and updater transitions remain in Electron. */
 import { useCallback, useState } from 'react'
-import { Menu, Toast, IconWarningOutlineRegular, IconLoadingOutlineRegular, IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Menu, Toast, IconWarningOutlineRegular, IconLoadingOutlineRegular, IconChevronDownOutlineRegular, desktopSettingsControlClassName } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DesktopChannelSnapshot, DesktopChannelSource } from './desktop-channel-source.ts'
 import type { DesktopUpdateChannel } from '../types.ts'
@@ -39,12 +39,12 @@ export function DesktopChannelRow({ useChannel, select, t }:
       items={[{ id: 'stable', label: t('desktop.channel.stable') }, { id: 'develop', label: t('desktop.channel.develop') },
         ...(state?.unlocked === true ? [{ id: 'nightly', label: t('desktop.channel.nightly') }] : [])]}
       onSelect={selectChannel}
-      anchor={<button type="button" className={css.selector} disabled={busy || state === undefined}
+      anchor={<button type="button" className={desktopSettingsControlClassName} disabled={busy || state === undefined}
         aria-busy={busy} aria-label={t('desktop.channel.title')} aria-haspopup="menu" aria-expanded={open}
         onClick={() => { setOpen(!open) }}>
         {channel === undefined || channel === null
           ? t('desktop.channel.unavailable') : t(`desktop.channel.${channel}`)}
-        {busy ? <IconLoadingOutlineRegular className={css.spinner} /> : <IconChevronDownOutlineRegular className={css.chevron} />}
+        {busy ? <IconLoadingOutlineRegular className={css.spinner} size={14} /> : <IconChevronDownOutlineRegular className={css.chevron} size={14} />}
       </button>} />
   </div>
 }

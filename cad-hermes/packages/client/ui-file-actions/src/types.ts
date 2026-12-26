@@ -11,6 +11,8 @@ export interface FileActionSource {
 export type FileSaveResult = { readonly status: 'cancelled' }
   | { readonly status: 'requested' }
   | { readonly status: 'saved'; readonly path: string }
+
+export type CadFileOpenResult = { readonly status: 'saved'; readonly path: string }
 /** Desktop-owned operations exposed only to the trusted application frame. */
 export interface DesktopFileActions {
   /**
@@ -18,8 +20,8 @@ export interface DesktopFileActions {
    * @returns the completed destination path, or cancellation.
    */
   save(this: void, request: { url: string; name?: string; mediaType?: string; mode: 'download' | 'saveAs' }): Promise<FileSaveResult>
-  /** Save authorized CAD bytes locally and open the completed file in AutoCAD. */
-  openCad(this: void, request: { name: string; bytes: Uint8Array }): Promise<{ status: 'opened'; path: string; entityCount: number }>
+  /** Save authorized CAD bytes locally and reveal the completed file in its folder. */
+  openCad(this: void, request: { name: string; bytes: Uint8Array }): Promise<CadFileOpenResult>
   /**
    * Read cross-origin originals only for the source-captured clipboard operation.
    * @param url - HTTP(S) original fetched without credentials.

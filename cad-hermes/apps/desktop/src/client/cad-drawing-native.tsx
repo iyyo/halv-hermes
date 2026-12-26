@@ -1,5 +1,10 @@
 /** Native readiness and uncertain draft controls for the desktop drawing card. */
 import type { CadNativeStatus } from '../cad-native-status.ts'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
+import { DesktopAccordion } from '@deepseek-ai/dsh-client-ui-primitives/src/client/DesktopSettingsControls.tsx'
+import {
+  IconCheckCircleFillRegular, IconChevronDownOutlineRegular, IconLinkOutlineRegular, IconWarningOutlineRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives/src/client/icons/index.tsx'
 
 /** Localized planning progress shared by the native drawing panel. */
 export const stages = (zh: boolean) => ({
@@ -69,15 +74,69 @@ export function nativeDiagnosis(status: CadNativeStatus, zh = false): string | u
     ? '未发现 AutoCAD 安装。安装 AutoCAD 后重试，或联系支持并提供 CAD-NOT-INSTALLED。'
     : 'No AutoCAD installation was found. Install AutoCAD and retry, or contact support with CAD-NOT-INSTALLED.'
   if (status.candidates.some(candidate => candidate.signature !== 'Valid' && candidate.signature !== 'MissingExecutable')) return zh
-    ? 'AutoCAD 主程序的 Authenticode 状态异常。仍可尝试专属实例连接；绘图桥接签名、管道身份和试画校验仍会强制检查。'
+    ? 'AutoCAD 主程序签名异常，仍可尝试连接。连接时会校验桥接签名、管道身份和试画结果。'
     : 'The AutoCAD executable Authenticode status is abnormal. A dedicated connection may still be attempted. The bridge signature, pipe identity and probe checks remain enforced.'
   return undefined
+}
+
+/** Keep blocking issues visible and put installation metadata behind an explicit toggle. */
+export function NativeConnection({ native, zh, ready, checking, unavailable, connect }: {
+  native: CadNativeStatus | undefined
+  zh: boolean
+  ready: boolean
+  checking: boolean
+  unavailable: string
+  connect(): void
+}) {
+  const status = ready ? (zh ? 'AutoCAD 已就绪' : 'AutoCAD ready') : unavailable
+  if (!native) return <p role="status">{status}</p>
+  const diagnosis = nativeDiagnosis(native, zh)
+  const signatureWarning = diagnosis && !native.failure &&
+    (native.state === 'detected' || native.state === 'bridge_connected') &&
+    native.candidates.every(candidate => candidate.signature !== 'MissingExecutable')
+  let details = zh ? '连接详情' : 'Connection details'
+  if (signatureWarning) details = zh ? '主程序签名异常' : 'Signature warning'
+  let action = zh ? '连接 AutoCAD' : 'Connect to AutoCAD'
+  if (native.failure) action = zh ? '重试连接' : 'Retry connection'
+  if (checking) action = zh ? '正在连接…' : 'Connecting…'
+  return <DesktopAccordion.Root<string> keepMounted className="halv-drawing-status">
+    <DesktopAccordion.Item value="diagnostics">
+      <div className="halv-connection-row">
+        <span role="status" className="halv-connection-state">
+          {ready ? <IconCheckCircleFillRegular size={16} className="halv-connection-ready" />
+            : <IconWarningOutlineRegular size={16} className="halv-connection-warning" />}
+          {status}
+        </span>
+        <DesktopAccordion.Header className="halv-cad-heading">
+          <DesktopAccordion.Trigger className="halv-connection-trigger">
+            {details}<IconChevronDownOutlineRegular size={14} />
+          </DesktopAccordion.Trigger>
+        </DesktopAccordion.Header>
+        {!ready && <Button size="sm" variant="outline" className="halv-connect" icon={<IconLinkOutlineRegular size={16} />}
+          disabled={checking} onClick={connect}>{action}</Button>}
+      </div>
+      {diagnosis && !signatureWarning && <p role="alert">{diagnosis}</p>}
+      <DesktopAccordion.Panel>
+        <div className="halv-connection-details">
+          {ready && <p>{zh ? '绘图连接已就绪，可提交法兰尺寸。' : 'Ready to submit flange dimensions.'}</p>}
+          {!ready && !diagnosis && <p>{nativeStatus(native.state, zh)}</p>}
+          {signatureWarning && <p role="status">{diagnosis}</p>}
+          {native.candidates.map((candidate, index) =>
+            <p key={`${candidate.product}:${candidate.version}:${index}`}>
+              {candidate.product} · {candidate.version} · {candidate.bits === null ? (zh ? '位数未知' : 'Unknown architecture') : `${candidate.bits}-bit`} · {candidate.publisherVerified
+                ? (zh ? 'Autodesk Authenticode 有效' : 'Autodesk Authenticode valid')
+                : `${zh ? '主程序签名警告' : 'Executable signature warning'} (${candidate.signature})`}
+            </p>)}
+        </div>
+      </DesktopAccordion.Panel>
+    </DesktopAccordion.Item>
+  </DesktopAccordion.Root>
 }
 
 /** Offer reconciliation before retrying a draft whose creation receipt was lost. */
 export function DraftRetry({ zh, ready, cancelled, retry }: { zh: boolean; ready: boolean; cancelled: boolean; retry: () => void }) {
   return <>
     <p role="alert">{zh ? '建图结果待核对，重试将先检查原任务草稿。' : 'Draft creation needs verification. Retry checks the existing task first.'}</p>
-    {!cancelled && <button type="button" disabled={!ready} onClick={retry}>{zh ? '核对并重试建图' : 'Verify and retry draft'}</button>}
+    {!cancelled && <Button size="sm" variant="outline" disabled={!ready} onClick={retry}>{zh ? '核对并重试建图' : 'Verify and retry draft'}</Button>}
   </>
 }

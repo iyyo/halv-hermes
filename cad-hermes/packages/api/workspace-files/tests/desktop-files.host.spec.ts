@@ -154,6 +154,25 @@ it('reports Host file-manager metadata and dispatches reveal separately from def
   } finally { await ctx.fiber.dispose() }
 })
 
+it('limits configured extensions to reveal for both default and explicit application actions', async () => {
+  const openPath = vi.fn(async () => {})
+  const revealPath = vi.fn(async () => {})
+  const openFileApplication = vi.fn(async () => {})
+  const fileApplications = vi.fn(async () => [])
+  const controller = createDesktopFiles(await context(), { openPath, revealPath, openFileApplication, fileApplications })
+  controller.restrictToReveal(['.dwg', '.dxf'])
+  const signal = new AbortController().signal
+  await expect(controller.applications({ path: '/plate.DWG' }, signal)).resolves.toEqual([])
+  expect(fileApplications).not.toHaveBeenCalled()
+  await controller.open({ path: '/plate.DWG' }, signal)
+  await controller.open({ path: '/plate.dxf', application: 'editor' }, signal)
+  expect(revealPath).toHaveBeenCalledTimes(2)
+  expect(openFileApplication).not.toHaveBeenCalled()
+  expect(openPath).not.toHaveBeenCalled()
+  await controller.open({ path: '/report.pdf' }, signal)
+  expect(openPath).toHaveBeenCalledWith(resolve('/report.pdf'), signal)
+})
+
 it('uses the native reveal adapter without a test override and respects unsupported desktop metadata', async () => {
   const ctx = await context()
   const reveal = vi.spyOn(nativeCommand, 'revealNativePath').mockResolvedValue(undefined)

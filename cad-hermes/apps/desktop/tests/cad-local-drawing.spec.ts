@@ -1,7 +1,44 @@
 import { describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 vi.mock('../src/cad-request-log.ts', () => ({ logCadRequest: vi.fn() }))
-import { localDrawingName, parseLocalDrawing } from '../src/cad-local-drawing.ts'
+import { createLocalCadChannel, localDrawingName, parseLocalDrawing } from '../src/cad-local-drawing.ts'
+
+it('publishes a verified vector restore result once without starting the drawing writer', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'halv-restore-channel-'))
+  try {
+    const folder = await mkdtemp(join(root, 'HALV-CAD-'))
+    const dwgPath = join(folder, 'drawing.dwg')
+    const pdfPath = join(folder, 'drawing.pdf')
+    await Promise.all([
+      writeFile(dwgPath, 'AC1015'.padEnd(1200)),
+      writeFile(pdfPath, '%PDF-1.7'.padEnd(1200)),
+    ])
+    const summary = '已保留纸面比例，模型尺寸未校准。'
+    const sessionId = 'cad-session'
+    const requestId = '2ab08a91-cd33-483e-a768-d720a8263c61'
+    const progress = vi.fn()
+    const complete = vi.fn()
+    const restore = vi.fn()
+    const channel = createLocalCadChannel(root, '', progress, complete, undefined, undefined, restore)
+    const response = await new Promise(resolve => {
+      const receive = channel.attach({ connected: true, send(message) { resolve(message); return true }, kill: vi.fn() },
+        { fail: vi.fn(), stopping: () => false })
+      expect(receive({ type: 'halv-cad-local', operation: 'restore-result', sessionId, requestId,
+        input: JSON.stringify({ dwgPath, pdfPath, summary }) })).toBe(true)
+    })
+    expect(response).toEqual({ type: 'halv-cad-local', requestId, value: '已登记还原结果' })
+    expect(restore).toHaveBeenCalledExactlyOnceWith(sessionId, requestId, {
+      dwgPath: expect.stringMatching(/drawing\.dwg$/u), pdfPath: expect.stringMatching(/drawing\.pdf$/u), live: false,
+    }, summary)
+    expect(progress).not.toHaveBeenCalled()
+    expect(complete).not.toHaveBeenCalled()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 describe('local CAD manifest boundary', () => {
   it('accepts the bundled flange sample passed by the desktop host', () => {
@@ -37,9 +74,22 @@ describe('local CAD manifest boundary', () => {
   it('accepts spline fit points and defaults dimension angle', () => {
     const result = parseLocalDrawing(JSON.stringify({ ...manifest, entities: [
       { type: 'spline', points: [[0, 0], [70, 100], [32.5, 240]] },
-      { type: 'linear_dimension', start: [0, 0], end: [0, 240], base: [-90, 120] },
+      { type: 'linear_dimension', start: [0, 0], end: [240, 30], base: [120, -90], expected: 240 },
     ] }))
     expect(result.entities[1]).toHaveProperty('angle', 0)
+  })
+  it.each([{ angle: 90, expected: 40 }, { angle: 180, expected: 30 }, { angle: 45, expected: 70 / Math.SQRT2 }])(
+    'checks dimensions against the projection along $angle degrees', ({ angle, expected }) => {
+      const drawing = parseLocalDrawing(JSON.stringify({ ...manifest, entities: [
+        { type: 'linear_dimension', start: [10, 10], end: [40, 50], base: [0, 60], angle, expected },
+      ] }))
+      expect(drawing.entities[0]).toMatchObject({ angle, expected })
+    },
+  )
+  it('rejects the point-to-point length when it differs from the dimension projection', () => {
+    expect(() => parseLocalDrawing(JSON.stringify({ ...manifest, entities: [
+      { type: 'linear_dimension', start: [0, 0], end: [30, 40], base: [-90, 120], angle: 90, expected: 50 },
+    ] }))).toThrow('尺寸标注值 50 mm 与标注方向的投影长度 40.000 mm 不一致')
   })
   it('accepts a semantic feature control frame with datum reference', () => {
     const result = parseLocalDrawing(JSON.stringify({ ...manifest, entities: [

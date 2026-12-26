@@ -11,11 +11,19 @@ from pathlib import Path
 import ezdxf
 from pypdf.errors import PdfReadError
 from vector_pdf_input import read_sheet
+from cad_model_geometry import promote_model_primitives
 
 
 POINTS_TO_MM = 25.4 / 72
 CALIBRATED_SOURCE = "a48f2410a89a2a0bad7343b69db65f74ae4b842e46fecdc18e50432c4aeaa8b0"
 BALL_CENTER = (157.2, 528.57)
+# Place the title block clear of the calibrated section's rightmost witness line.
+FRAME_SCALE = 1.64
+
+
+def frame_point(point: tuple[float, float]) -> tuple[float, float]:
+    x, y = point
+    return 190 + (372.57 - y) * FRAME_SCALE, 450 + (x - 297.5) * FRAME_SCALE
 
 
 def bounding_box(paths):
@@ -154,6 +162,9 @@ def restore(source: Path, target: Path, review_ball: bool = False) -> None:
     model = doc.modelspace()
     sheet = doc.layouts.new("SOURCE_A4" if calibrated else "SOURCE_SHEET")
     sheet.page_setup(size=(width_mm, height_mm), margins=(0, 0, 0, 0), units="mm")
+    for viewport in sheet.query('VIEWPORT'):
+        if viewport.dxf.id == 1:
+            viewport.dxf.layer = '0'
 
     def paper(point):
         x, y = point
@@ -165,14 +176,23 @@ def restore(source: Path, target: Path, review_ball: bool = False) -> None:
     add_vectors(sheet, vectors, paper, "SOURCE_VECTORS")
     add_text(sheet, texts, paper, POINTS_TO_MM, "SOURCE_VECTORS", 90 if rotate else 0)
     doc.layouts.set_active_layout(sheet.name)
-    doc.header["$TILEMODE"] = 0
+    doc.header["$TILEMODE"] = 1
     if not calibrated:
         for entity in sheet.query("LWPOLYLINE HATCH TEXT"):
             model.add_entity(entity.copy())
         doc.set_modelspace_vport(height_mm * 1.1, center=(width_mm / 2, height_mm / 2))
+        counts = promote_model_primitives(model)
         doc.saveas(target)
-        print(json.dumps({"mode": "sheet", "source_paths": len(vectors), "source_text": len(texts)}))
+        print(json.dumps({"mode": "sheet", "source_paths": len(vectors), "source_text": len(texts),
+                          "model_entities": counts}))
         return
+    # The reviewed views use different scales. Keep the surrounding sheet on
+    # its own uniform transform so text and table cells keep their proportions.
+    doc.layers.new("SHEET_DETAILS")
+    add_vectors(model, [row for row in vectors if zone(bounding_box(row[0])) is None],
+                frame_point, "SHEET_DETAILS")
+    add_text(model, [item for item in texts if zone((*item.point, *item.point)) is None],
+             frame_point, FRAME_SCALE, "SHEET_DETAILS")
     views = {
         "MAIN_SECTION": {
             "origin": (100, 130),
@@ -187,7 +207,7 @@ def restore(source: Path, target: Path, review_ball: bool = False) -> None:
                        (1, (207.12, 608.49), (219.84, 608.49), 18)],
         },
         "BRANCH_VIEW": {
-            "origin": (620, 440),
+            "origin": (-200, 615),
             "x": (618.57, 734.73, 200),
             "y": (405.48, 489.0, 140),
             "checks": [(0, (519.24, 629.49), (519.24, 723.81), 160),
@@ -231,7 +251,8 @@ def restore(source: Path, target: Path, review_ball: bool = False) -> None:
                           for axis, start, end, nominal in plan["checks"]],
             "entities": dict(Counter(e.dxftype() for e in model.query(f'*[layer=="{view}"]'))),
         }
-    doc.set_modelspace_vport(1200, center=(120, 380))
+    doc.set_modelspace_vport(page_width * FRAME_SCALE * 1.08, center=frame_point((page_width / 2, page_height / 2)))
+    report["model_entities"] = promote_model_primitives(model)
     doc.saveas(target)
     print(json.dumps(report, indent=2))
 

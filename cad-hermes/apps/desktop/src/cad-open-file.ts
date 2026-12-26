@@ -1,137 +1,82 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { extname, win32 } from 'node:path'
+import { win32 } from 'node:path'
+import { promisify } from 'node:util'
 import { logCadRequest } from './cad-request-log.ts'
 import { cadRunningInstanceScript } from './cad-running-instance.ts'
 
-const script = `
+const findAutoCad2019 = String.raw`
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 ${cadRunningInstanceScript}
-try {
-  $path = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__PATH__')) | ConvertFrom-Json
-  $deadline = [DateTime]::UtcNow.AddSeconds(90)
-  $attachDeadline = [DateTime]::UtcNow.AddSeconds(8)
-  $startupAttempted = $false
-  $cad = $null
-  while ($null -eq $cad) {
-    try { $cad = GetRunningAutoCad; break }
-    catch {
-      if ($_.Exception.GetBaseException().HResult -notin @(-2147221021, -2147221005, -2147418111, -2147417846)) { throw }
-      if (!$startupAttempted -and !(TestAutoCadProcess)) {
-        $startupAttempted = $true
-        $cad = StartAutoCad
-        if ($null -ne $cad) { break }
-      }
-      if ([DateTime]::UtcNow -gt $attachDeadline) { throw '无法连接当前 Windows 会话中的 AutoCAD。请确认已打开 AutoCAD 主窗口并处理其中的提示。' }
-      Start-Sleep -Milliseconds 500
+$cad = $null
+try { $cad = GetRunningAutoCad }
+catch {
+  if ($_.Exception.GetBaseException().HResult -notin @(-2147221021, -2147221005, -2147221164)) { throw }
+}
+if ($null -ne $cad) {
+  $path = $env:HALV_CAD_OPEN_FILE
+  foreach ($document in $cad.Documents) {
+    if ($document.FullName -ieq $path) {
+      $document.Activate()
+      Write-Output 'attached'
+      exit 0
     }
   }
-  while ($true) {
-    try { if ($cad.GetAcadState().IsQuiescent) { break } }
-    catch {
-      if ($_.Exception.GetBaseException().HResult -notin @(-2147418111, -2147417846)) { throw }
-    }
-    if ([DateTime]::UtcNow -gt $deadline) { throw 'AutoCAD is busy. Finish the current command and retry.' }
-    Start-Sleep -Milliseconds 500
+  $null = $cad.Documents.Open($path)
+  Write-Output 'attached'
+  exit 0
+}
+$base = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
+$release = $base.OpenSubKey('SOFTWARE\Autodesk\AutoCAD\R23.0')
+if ($null -eq $release) { exit 0 }
+foreach ($name in $release.GetSubKeyNames()) {
+  $product = $release.OpenSubKey($name)
+  $location = $product.GetValue('AcadLocation')
+  if (!$location) { $location = $product.GetValue('InstallLocation') }
+  if ($location -isnot [string] -or $location -notmatch '^[A-Za-z]:[\\/]') { continue }
+  $exe = [IO.Path]::Combine($location, 'acad.exe')
+  if (![IO.File]::Exists($exe)) { continue }
+  $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+  if ($version.FileVersion -match '^R?23\.0(?:\.|$)') {
+    Write-Output $exe
+    break
   }
-  $cad.Visible = $true
-  $document = $cad.Documents.Open($path)
-  $document.Activate()
-  $document.Regen(1)
-  $cad.ZoomExtents()
-  @{ document = $document.FullName; entityCount = $document.ModelSpace.Count; visible = $cad.Visible; activeDocument = $cad.ActiveDocument.FullName } | ConvertTo-Json -Compress
-} catch {
-  if ($_.Exception.GetBaseException().HResult -in @(-2147418111, -2147417846)) {
-    @{ error = '现有 AutoCAD 正忙或有待处理的提示，暂时无法打开图纸。请检查当前 CAD 窗口。' } | ConvertTo-Json -Compress
-    exit 1
-  }
-  @{ error = $_.Exception.Message } | ConvertTo-Json -Compress
-  exit 1
 }
 `
 
-/** Opens only a completed CAD download and verifies the active AutoCAD document. */
-export async function openDownloadedCad(path: string): Promise<number> {
-  if (!['.dxf', '.dwg'].includes(extname(path).toLowerCase())) throw new Error('Only DXF and DWG drawings are supported')
-  const root = process.env.SystemRoot ?? process.env.WINDIR
-  if (process.platform !== 'win32' || !root || !win32.isAbsolute(root)) throw new Error('Opening a CAD drawing requires Windows')
+/** Open in the running AutoCAD 2019 instance, or launch the installed editor when absent. */
+export async function openDownloadedCad(path: string): Promise<void> {
+  if (!win32.isAbsolute(path) || !['.dxf', '.dwg'].includes(win32.extname(path).toLowerCase())) {
+    throw new Error('Only absolute DXF and DWG paths are supported')
+  }
+  const systemRoot = process.env.SystemRoot
+  if (process.platform !== 'win32' || !systemRoot || !win32.isAbsolute(systemRoot)) {
+    throw new Error('Opening a CAD drawing requires Windows')
+  }
   const requestId = randomUUID()
   const started = performance.now()
   logCadRequest('cad_file_open_started', { requestId, path })
   try {
-    const encodedPath = Buffer.from(JSON.stringify(path), 'utf8').toString('base64')
-    const command = script.replace('__PATH__', encodedPath)
-    const output = await runPowerShell(root, command, path)
-    const result = JSON.parse(output) as {
-      error?: string
-      document?: string
-      activeDocument?: string
-      entityCount?: number
-      visible?: boolean
+    const { stdout } = await promisify(execFile)(win32.join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(findAutoCad2019, 'utf16le').toString('base64')],
+      { timeout: 30_000, windowsHide: true, encoding: 'utf8', env: { ...process.env, HALV_CAD_OPEN_FILE: path } })
+    const executable = stdout.trim()
+    if (executable === 'attached') {
+      logCadRequest('cad_file_open_attached', { requestId, path, durationMs: Math.round(performance.now() - started) })
+      return
     }
-    if (result.error) throw new Error(`AutoCAD failed to open the drawing: ${result.error}. File saved at ${path}`)
-    if (result.visible !== true || typeof result.entityCount !== 'number' || typeof result.document !== 'string'
-      || typeof result.activeDocument !== 'string'
-      || win32.normalize(result.document).toLowerCase() !== win32.normalize(path).toLowerCase()
-      || win32.normalize(result.activeDocument).toLowerCase() !== win32.normalize(path).toLowerCase()) {
-      throw new Error(`AutoCAD did not confirm the drawing as its active document. File saved at ${path}`)
-    }
-    logCadRequest('cad_file_open_completed', {
-      requestId, path, entityCount: result.entityCount, durationMs: Math.round(performance.now() - started),
+    if (!win32.isAbsolute(executable)) throw new Error('未找到已安装的 AutoCAD 2019')
+    const child = spawn(executable, [path], { cwd: win32.dirname(executable), detached: true, stdio: 'ignore' })
+    await new Promise<void>((resolve, reject) => {
+      child.once('spawn', resolve)
+      child.once('error', reject)
     })
-    return result.entityCount
+    child.unref()
+    logCadRequest('cad_file_open_dispatched', { requestId, path, durationMs: Math.round(performance.now() - started) })
   } catch (error) {
     logCadRequest('cad_file_open_failed', { requestId, path, errorType: String(error) })
-    throw error
+    const message = error instanceof Error ? error.message : String(error)
+    throw new Error(`无法启动 AutoCAD 2019：${message}。文件已保存至 ${path}`, { cause: error })
   }
-}
-
-function runPowerShell(root: string, command: string, path: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(win32.join(root, 'System32/WindowsPowerShell/v1.0/powershell.exe'), [
-      '-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand',
-      Buffer.from(command, 'utf16le').toString('base64'),
-    ], { windowsHide: true, stdio: 'pipe' })
-    let stdout = ''
-    let stderr = ''
-    let settled = false
-    const timer = setTimeout(() => finish(new Error(`AutoCAD open timed out. Drawing saved at ${path}`)), 120_000)
-    const finish = (error?: Error, value?: string): void => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      if (error) {
-        child.kill()
-        reject(error)
-      } else resolve(value ?? '')
-    }
-    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-      stdout += chunk
-      if (stdout.length > 64 * 1024) finish(new Error('AutoCAD returned too much output'))
-    })
-    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-      stderr += chunk
-      if (stderr.length > 8 * 1024) stderr = stderr.slice(-8 * 1024)
-    })
-    child.once('error', error => finish(new Error(`Could not start AutoCAD control script: ${error.message}`)))
-    child.once('close', code => {
-      if (settled) return
-      if (code !== 0) {
-        const structuredError = stdout.match(/\{[^\r\n]*"error"[^\r\n]*\}/)?.[0]
-        if (structuredError !== undefined) {
-          try {
-            const result = JSON.parse(structuredError) as { error?: string }
-            if (typeof result.error === 'string') {
-              finish(new Error(`AutoCAD failed to open the drawing: ${result.error}. File saved at ${path}`))
-              return
-            }
-          } catch { /* Fall back to process diagnostics when PowerShell output is malformed. */ }
-        }
-        finish(new Error(`AutoCAD control script exited with code ${code}: ${stderr.trim() || stdout.trim() || 'no details'}. Drawing saved at ${path}`))
-        return
-      }
-      finish(undefined, stdout)
-    })
-  })
 }

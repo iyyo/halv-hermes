@@ -2,7 +2,7 @@
 import { useCallback, useState } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { desktopSettingsControlClassName, IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { BusyEnterBehavior } from '../contract/composer-submission.ts'
 import type { ConversationKey } from '../locales.ts'
 import css from './EnterBehaviorRow.module.css'
@@ -46,6 +46,7 @@ export function EnterBehaviorRow({ useBusyEnter, setBusyEnter, t }: EnterBehavio
     setBusyEnter(id as BusyEnterBehavior)
   }, [setBusyEnter])
   const selectedLabel = behavior === 'queue' ? 'settings.enter.queue' : 'settings.enter.steer'
+  const desktop = typeof window !== 'undefined' && '__HALV_CAD_DESKTOP__' in window
 
   return (
     <div className={css.row}>
@@ -64,13 +65,13 @@ export function EnterBehaviorRow({ useBusyEnter, setBusyEnter, t }: EnterBehavio
         anchor={(
           <button
             type="button"
-            className={css.selector}
+            className={desktop ? desktopSettingsControlClassName : css.selector}
             aria-haspopup="menu"
             aria-expanded={open}
             onClick={toggleMenu}
           >
             {t(selectedLabel)}
-            <IconChevronDownOutlineRegular className={css.chevron} />
+            <IconChevronDownOutlineRegular className={css.chevron} size={desktop ? 14 : undefined} />
           </button>
         )}
       />

@@ -37,6 +37,18 @@ describe('LocaleRuntime', () => {
     vi.unstubAllGlobals()
   })
 
+  it('brands desktop templates before interpolation and releases them on unload', () => {
+    vi.stubGlobal('__HALV_CAD_DESKTOP__', true)
+    const { svc } = make()
+    const entries = { label: 'DeepSeek Harness / DSH / DeepSeek / dsh plugin / {path}' }
+    const dispose = svc.register('test', 'zh', entries)
+    const translate = svc.bind('test')
+    expect(translate('label', { path: 'DeepSeek/DSH.txt' })).toBe('HALV CAD / HALV CAD / HALV / halv plugin / DeepSeek/DSH.txt')
+    dispose()
+    expect(translate('label')).toBe('label')
+    expect(entries.label).toContain('DeepSeek Harness')
+  })
+
   it('checks additional dictionaries against the declared namespace and requires both baseline locales', () => {
     const { svc } = make()
     svc.addLanguage({ id: 'ja', label: '日本語', fallback: 'en' })

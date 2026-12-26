@@ -17,6 +17,7 @@
     { "path": "../../packages/experimental/environment" },
     { "path": "../../packages/experimental/tool-environment" },
     { "path": "../../packages/attachment/attachment" },
+    { "path": "../../packages/client/file-upload/tsconfig.host.json" },
     { "path": "../../packages/fs/fs-env" },
     { "path": "../../packages/sandbox/sandbox" },
     { "path": "../../packages/jobs/jobs" },

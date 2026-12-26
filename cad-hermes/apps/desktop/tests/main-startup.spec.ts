@@ -1476,6 +1476,25 @@ describe('desktop main startup', () => {
     expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).message).toBe(zh.fatalSummary)
   })
 
+  it('keeps the HALV Windows menu and About dialog branded after switching languages', async () => {
+    vi.stubEnv('HALV_DESKTOP_BRAND', '1')
+    vi.spyOn(harness.app, 'getPreferredSystemLanguages').mockReturnValue(['en-US'])
+    await readyForUpdate()
+    expect(applicationMenuItems()[0]?.label).toBe('About HALV CAD')
+    const sender = harness.windows[0]!.webContents
+    harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.localeChanged)![1](
+      { sender, senderFrame: sender.mainFrame }, 'zh',
+    )
+    const menu = applicationMenuItems()
+    expect(menu.map(item => item.label)).toContain('管理 halv 命令…')
+    expect(menu[0]?.label).toBe('关于 HALV CAD')
+    ;(menu[0]!.click as () => void)()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.dialog.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({
+      title: '关于 HALV CAD', message: 'HALV CAD',
+    }))
+  })
+
   it('maps Windows caption menus to localized native commands and rejects foreign popup requests', async () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
     await import('../src/main.ts')

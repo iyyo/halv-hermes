@@ -255,7 +255,9 @@ export function apply(ctx: ClientContext): void {
   ctx.on('connection/reset', clearAll)
   ctx.effect(() => {
     const unregister = inputTriggers.registerSource(source)
+    if (typeof window !== 'undefined') window.addEventListener('halv:skills-changed', clearAll)
     return () => {
+      if (typeof window !== 'undefined') window.removeEventListener('halv:skills-changed', clearAll)
       unregister()
       clearAll()
     }

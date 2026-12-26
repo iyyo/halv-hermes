@@ -102,6 +102,11 @@ body {
   -webkit-user-drag: none;
 }
 
+.cad-brand {
+  font: 700 32px/40px var(--dsw-font-family-brand);
+  text-align: center;
+}
+
 .tagline {
   margin: 0;
   color: var(--dsw-alias-label-secondary);

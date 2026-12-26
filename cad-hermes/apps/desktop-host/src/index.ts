@@ -1,6 +1,6 @@
 /** Launch the Desktop profile through the Web application and report its URL to Electron. */
 
-import { delimiter, isAbsolute, join } from 'node:path'
+import { delimiter, dirname, isAbsolute, join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import type { PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
@@ -10,12 +10,13 @@ import { runProfile } from '@deepseek-ai/dsh/profile-boot'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { localDragResource } from './file-drag.ts'
-import { cadDraftToolName, registerCadDraftTool } from './cad-draft-tool.ts'
+import { cadDraftToolName, drawingSkillEnabled, registerCadDraftTool } from './cad-draft-tool.ts'
 import { maiyulaoCadToolName, registerMaiyulaoCadTool } from './maiyulao-cad-tool.ts'
 import { parametricModelingToolName, registerParametricModelingTool } from './parametric-modeling-tool.ts'
 import { registerLocalDrawingFiles } from './cad-local-files.ts'
 import { registerAttachmentImport } from './import-attachment.ts'
 import { cadVectorRestoreToolName, registerCadVectorRestore } from './cad-vector-restore.ts'
+import { cadRestoreDraftToolName, registerCadRestoreDraftTool } from './cad-restore-draft-tool.ts'
 import * as sharedTexture from './shared-texture.ts'
 
 import { installDesktopUpdateTaskControl } from './update-tasks.ts'
@@ -28,6 +29,7 @@ import * as ToolEnvironment from '@deepseek-ai/dsh-tool-environment'
 import { registerCadRemoteEnvironments } from './remote-environment.ts'
 import { installSkillUsage } from './skill-usage.ts'
 import { installChatArchive } from './chat-archive.ts'
+import { installAttachmentArchive } from './attachment-archive.ts'
 
 async function main(): Promise<void> {
   const cadDraftToken = process.env.HALV_CAD_DRAFT_TOKEN
@@ -56,7 +58,7 @@ async function main(): Promise<void> {
   delete process.env.HALV_DESKTOP_ISOLATED
   if (management) installSkillUsage(management, authentication.signal)
   process.env.HALV_DESKTOP_MANAGED_HOST_TOOLS = [management !== undefined || cadDraftToken ? cadDraftToolName : '',
-    ...(management !== undefined ? [maiyulaoCadToolName, parametricModelingToolName, 'halv_read_cad_pdf', cadVectorRestoreToolName] : [])].filter(Boolean).join(',')
+    ...(management !== undefined ? [maiyulaoCadToolName, parametricModelingToolName, 'halv_read_cad_pdf', cadVectorRestoreToolName, cadRestoreDraftToolName] : [])].filter(Boolean).join(',')
   if (management !== undefined) {
     process.env.HALV_DESKTOP_ISOLATED = '1'
     process.env.DSH_MCP_DISABLE_STDIO = '1'
@@ -180,14 +182,39 @@ async function main(): Promise<void> {
   const canPublish = (): boolean => stopping === undefined && process.connected && !authentication.signal.aborted
   if (!canPublish()) return
   const drawingsRoot = process.env.HALV_DESKTOP_DRAWINGS_ROOT
-  if (drawingsRoot) await registerLocalDrawingFiles(ctx, drawingsRoot)
+  if (drawingsRoot) {
+    ctx.desktopFiles.restrictToReveal(['.dwg', '.dxf'])
+    await registerLocalDrawingFiles(ctx, drawingsRoot)
+    ctx.effect(() => {
+      const registerPreview = (message: unknown) => {
+        if (message && typeof message === 'object' && 'type' in message && message.type === 'halv-cad-preview-file'
+          && 'path' in message && typeof message.path === 'string' && isAbsolute(message.path) && /\.pdf$/iu.test(message.path)
+          && /^HALV-CAD-[a-zA-Z0-9]+$/u.test(relative(drawingsRoot, dirname(message.path)))) {
+          ctx.workspaceFiles.hostFiles.register(message.path)
+        }
+      }
+      process.on('message', registerPreview)
+      return () => { process.off('message', registerPreview) }
+    }, 'desktop-host: register locally generated PDF previews')
+  }
   if (management !== undefined || cadDraftToken) registerCadDraftTool(ctx, management === undefined ? cadDraftToken : undefined)
   if (management !== undefined) registerMaiyulaoCadTool(ctx)
   if (management !== undefined) registerParametricModelingTool(ctx)
   registerAttachmentImport(ctx)
-  if (management !== undefined) registerCadVectorRestore(ctx)
+  if (management !== undefined) {
+    registerCadVectorRestore(ctx)
+    registerCadRestoreDraftTool(ctx)
+    const drawingTools = new Set(['halv_read_cad_pdf', cadVectorRestoreToolName, cadRestoreDraftToolName])
+    ctx.on('tools/pre-execute', async (exec, next) => {
+      if (drawingTools.has(exec.name) && !await drawingSkillEnabled(exec.name)) {
+        return { kind: 'deny' as const, reason: '请在技能页启用工程制图与识读。' }
+      }
+      return next()
+    })
+  }
   if (management !== undefined) {
     installChatArchive(ctx, management, authentication.signal)
+    installAttachmentArchive(ctx, management, authentication.signal)
     await ctx.plugin(EnvironmentRegistry).await()
     await ctx.plugin(ToolEnvironment, { style: 'switch', allowHostSwitch: false }).await()
     registerCadRemoteEnvironments(ctx, management)

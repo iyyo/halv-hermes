@@ -1,6 +1,22 @@
 /** Render one confirmed-recipe workflow and its saved CAD checkpoints. */
 import { useEffect, useRef, useState } from 'react'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 import type { DrawingSnapshot } from '../cad-drawing-events.ts'
+
+/** Localized labels for flange setup and saved drawings. */
+export const drawingCopy = (zh: boolean): CadDrawingCardCopy => zh ? {
+  title: '法兰图纸', outline: '轮廓', holes: '孔位', dimensions: '尺寸', outerDiameter: '外径', boreDiameter: '内径',
+  holeCount: '孔数', holeDiameter: '孔径', pitchDiameter: '孔中心圆直径', startAngle: '起始角', direction: '方向',
+  clockwise: '顺时针', counterclockwise: '逆时针', confirm: '确认尺寸', confirmationFailed: '确认失败，请刷新配方后重试。',
+  cadUnavailable: 'AutoCAD 未就绪', waitingForDraw: '等待已保存批次', awaitingSave: '草稿已绘制，待保存', preview: '法兰预览',
+  saving: '正在保存 DWG', saveFailed: 'DWG 保存失败。草稿已保留，可重新选择保存位置', completed: 'DWG 已保存',
+} : {
+  title: 'Flange drawing', outline: 'Outline', holes: 'Holes', dimensions: 'Dimensions', outerDiameter: 'Outer diameter', boreDiameter: 'Bore diameter',
+  holeCount: 'Hole count', holeDiameter: 'Hole diameter', pitchDiameter: 'Pitch diameter', startAngle: 'Starting angle', direction: 'Direction',
+  clockwise: 'Clockwise', counterclockwise: 'Counterclockwise', confirm: 'Confirm dimensions', confirmationFailed: 'Refresh the recipe and retry confirmation.',
+  cadUnavailable: 'AutoCAD is not ready', waitingForDraw: 'Waiting for a saved batch', awaitingSave: 'Draft ready to save', preview: 'Flange preview',
+  saving: 'Saving DWG', saveFailed: 'DWG save failed. The draft is retained. Choose a new destination to retry.', completed: 'DWG saved',
+}
 
 export interface CadDrawingCardCopy {
   readonly title: string
@@ -108,7 +124,7 @@ export function CadDrawingCard({ snapshot, phase = snapshot.phase, cadReady, con
     <h3>{copy.title}</h3>
     {!confirmed && phase === 'waiting_confirmation' && <>
       <dl>{fields.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value ?? '—'}</dd></div>)}</dl>
-      <button type="button" disabled={!cadReady || confirmationBlocked || pending} onClick={() => { void confirm() }}>{copy.confirm}</button>
+      <Button size="sm" variant="primary" disabled={!cadReady || confirmationBlocked || pending} onClick={() => { void confirm() }}>{copy.confirm}</Button>
       {!cadReady && <p role="status">{copy.cadUnavailable}</p>}
       {failedRevision === revision && <p role="alert">{copy.confirmationFailed}</p>}
     </>}

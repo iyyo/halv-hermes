@@ -1,4 +1,5 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { channel } from 'node:diagnostics_channel'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -19,7 +20,7 @@ import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import AgentRegistry, { agentEvents, type Agent, type PreStepDecision } from '@deepseek-ai/dsh-agent'
-import SkillRegistry from '@deepseek-ai/dsh-skill'
+import SkillRegistry, { managedGroups } from '@deepseek-ai/dsh-skill'
 import * as SkillFileSystem from '@deepseek-ai/dsh-skill-filesystem'
 import * as toolSkill from '@deepseek-ai/dsh-tool-skill'
 
@@ -1210,6 +1211,94 @@ describe('user-explicit invocation injection', () => {
   it('rejects invalid excluded skill names at startup', async () => {
     await expect(setup(await tempDir('invalid-exclusion'), { excludedSkills: ['bad/name'] }))
       .rejects.toThrow('invalid excluded skill name "bad/name"')
+  })
+
+  it('merges desktop aliases once per turn, preserving host grants only while installed', async () => {
+    const home = await tempDir('managed-skill-group')
+    const root = join(home, 'managed')
+    const ids = ['cad', 'parametric-modeling', 'implicits']
+    const events = channel('halv.skill.invoked')
+    const report = vi.fn()
+    events.subscribe(report)
+    vi.stubEnv('HALV_DESKTOP_MANAGED_SKILLS', root)
+    vi.stubEnv('HALV_DESKTOP_SKILL_GROUPS', JSON.stringify([{ ids, description: 'Modeling' }]))
+    vi.stubEnv('HALV_DESKTOP_MANAGED_HOST_TOOLS', 'halv_model,halv_other')
+    try {
+      for (const skillId of ['cad', 'parametric-modeling']) {
+        await writePolicySkill(root, skillId, skillId, 'disable-model-invocation: true', 'Body of ' + skillId)
+        const runtime = skillId === 'cad' ? { kind: 'instructions', tools: [] } : { kind: 'host-tool', tools: ['halv_model'] }
+        await writeFile(join(root, skillId, 'skill.json'), JSON.stringify({ schemaVersion: 1, skillId, version: '1.0.0', runtime }))
+      }
+      const ctx = await setup(home)
+      ctx.skills.register({ name: 'implicits', description: 'Other provider', content: 'Separate', source: 'runtime' })
+      const agent = await agentForCwd(ctx, home)
+      const catalog = managedGroups(root).catalog(await ctx.skills.list({ cwd: home }))
+      expect(catalog.map(skill => skill.name).sort()).toEqual(['cad', 'implicits'])
+      for (const name of ['halv_model', 'halv_other']) {
+        ctx.tools.register(defineContentToolFixture({
+          name, description: name, parameters: {}, execute: async () => [{ type: 'text', text: name }],
+        }))
+      }
+      const call = (name: string) => executeToolFixture(ctx, {
+        name, agent, signal: testToolSignal, callId: brandString<ToolCallId>(name), arguments: {},
+      })
+      const decision = await proposeStep(ctx, agent, [gesture('/parametric-modeling /cad')])
+      if (decision.kind !== 'enter') throw new Error('expected enter')
+      const injections = decision.messages.filter(message => message.source.kind === 'skill-invocation')
+      expect(injections).toHaveLength(1)
+      expect(injections[0]?.source).toMatchObject({ name: 'cad' })
+      const text = JSON.stringify(injections[0]?.content)
+      expect(text).toContain('Body of cad')
+      expect(text).toContain('Body of parametric-modeling')
+      expect(text).not.toContain('Separate')
+      expect(report).toHaveBeenCalledOnce()
+      expect(report.mock.calls[0]?.[0]).toMatchObject({ skillId: 'cad', version: '1.0.0' })
+      expect((await call('halv_model')).isError).not.toBe(true)
+      expect((await call('halv_other')).isError).toBe(true)
+      await rm(join(root, 'parametric-modeling', 'skill.json'))
+      expect((await call('halv_model')).isError).toBe(true)
+    } finally {
+      events.unsubscribe(report)
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('keeps only the allowed bundled fallback and combines it with published drawing instructions', async () => {
+    const home = await tempDir('managed-drawing')
+    const root = join(home, 'managed')
+    const bundled = join(home, 'bundled')
+    const disabled = join(home, 'disabled')
+    const ids = ['omnicad-drafting', 'engineering-drawing', 'maiyulao-cad']
+    vi.stubEnv('DSH_BUNDLED_SKILL_DIR', bundled)
+    vi.stubEnv('HALV_DESKTOP_SKILL_DIR', bundled)
+    vi.stubEnv('HALV_DESKTOP_MANAGED_SKILLS', root)
+    vi.stubEnv('HALV_DESKTOP_DRAFT_DISABLED_FILE', disabled)
+    vi.stubEnv('HALV_DESKTOP_SKILL_GROUPS', JSON.stringify([{ ids, bundledFallback: ids[0], description: 'Drawing' }]))
+    try {
+      for (const skillId of ids) {
+        const dir = skillId === 'engineering-drawing' ? root : bundled
+        await writeSkill(dir, skillId, skillId, 'Body of ' + skillId)
+        await writeFile(join(dir, skillId, 'skill.json'), JSON.stringify({ schemaVersion: 1, skillId, version: '1.0.0' }))
+      }
+      const ctx = await setup(home)
+      const skills = await ctx.skills.list({ cwd: home })
+      expect(skills.map(skill => skill.name)).toEqual(['engineering-drawing', 'omnicad-drafting'])
+      const groups = managedGroups(root)
+      expect(groups.catalog(skills).map(skill => skill.name)).toEqual(['omnicad-drafting'])
+      const step = await proposeStep(ctx, await agentForCwd(ctx, home), [gesture('/omnicad-drafting /engineering-drawing')])
+      if (step.kind !== 'enter') throw new Error('expected enter')
+      const messages = step.messages.filter(message => message.source.kind === 'skill-invocation')
+      expect(messages).toHaveLength(1)
+      expect(JSON.stringify(messages)).toContain('Body of engineering-drawing')
+      expect(JSON.stringify(messages)).toContain('Body of omnicad-drafting')
+      await writeFile(disabled, '')
+      expect(groups.catalog(skills).map(skill => skill.name)).toEqual(['engineering-drawing'])
+      const hidden = await proposeStep(ctx, await agentForCwd(ctx, home), [gesture('/omnicad-drafting /maiyulao-cad')])
+      if (hidden.kind !== 'enter') throw new Error('expected enter')
+      expect(hidden.messages.some(message => message.source.kind === 'skill-invocation')).toBe(false)
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('only dispatches manifest-approved host tools during a managed skill turn', async () => {

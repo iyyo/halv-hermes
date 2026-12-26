@@ -1,0 +1,51 @@
+/** Localized copy owned by the desktop drawing review surface. */
+const zh = {
+  title: '检查识别结果', refresh: '刷新识别稿', loading: '正在读取识别稿',
+  unavailable: '桌面绘图连接不可用', loadFailed: '识别稿读取失败，请重试', retry: '重试', draft: '选择识别稿',
+  source: '来源位置', sourceHint: '按下列页号与位置框核对原附件', page: '页码', pagePrefix: '第', pageSuffix: '页',
+  bounds: '位置框', pixels: '像素', points: 'PDF 点', confidence: '识别置信度',
+  dimensions: '关键尺寸', noDimensions: '本页没有识别到尺寸，可按未校准比例生成', value: '尺寸值', unit: '单位', units: '图纸单位',
+  unknown: '待确认', mm: '毫米', cm: '厘米', in: '英寸', accepted: '确认此尺寸',
+  linear: '线性尺寸', diameter: '直径', radius: '半径', baseline: '校准基准', noBaseline: '选择已确认的基准尺寸',
+  save: '保存确认', saving: '正在保存', saved: '确认已保存', generate: '按基准生成 DWG', estimated: '按图像比例生成 DWG',
+  generating: '正在生成 DWG', completed: 'DWG 已生成，请在绘图结果中查看校验信息',
+  reconciling: '生成结果待核对，已产生的文件保留在本机，请等待任务恢复', failed: '生成失败，已产生的文件保留在本机，可核对识别稿后重试',
+  awaiting_review: '等待核对', reviewed: '已保存确认',
+  uncalibrated: '按图像比例生成时，1 像素对应 1 毫米，模型实际尺寸未校准', calibrated: '已由确认尺寸校准',
+  changed: '修改后请先保存确认，再生成 DWG', conflict: '识别稿已有新修订，请重新读取后核对当前修改', reload: '重新读取',
+  invalid: '尺寸须为大于零的有限数值，确认的尺寸须选择单位', operationFailed: '操作失败，请重试',
+  entities: '图元', dimensionCount: '标注', sourceMissing: '来源页信息缺失，请重新识别',
+  revision: '修订', pending: '图元复核', noPending: '本页图元已核对', accept: '确认', ignore: '忽略',
+  confirmPage: '确认本页列出图元', line: '直线', polyline: '多段线', circle: '圆', arc: '圆弧', text: '文字',
+  spline: '样条曲线', feature_control_frame: '形位公差框',
+  printed: '原图标注', userBaseline: '人工基准', position: '原图位置',
+  preview: '原图预览', previewLoading: '正在读取原图', previewUnavailable: '原图预览暂不可用，可继续按来源坐标核对和编辑尺寸',
+  zoomIn: '放大', zoomOut: '缩小', fitWidth: '适合宽度', zoom: '缩放比例', locate: '查看原图位置', highlightedRegion: '当前来源位置框',
+}
+const en: typeof zh = {
+  title: 'Review recognition', refresh: 'Refresh drafts', loading: 'Loading recognition draft',
+  unavailable: 'Desktop drawing connection is unavailable', loadFailed: 'Could not load the draft. Retry', retry: 'Retry', draft: 'Select recognition draft',
+  source: 'Source location', sourceHint: 'Check the original attachment using the page and bounds below', page: 'Page', pagePrefix: 'Page', pageSuffix: '',
+  bounds: 'Bounds', pixels: 'pixels', points: 'PDF points', confidence: 'Recognition confidence',
+  dimensions: 'Key dimensions', noDimensions: 'No dimensions were recognized on this page. Uncalibrated generation is available', value: 'Dimension value', unit: 'Unit', units: 'Drawing units',
+  unknown: 'Unconfirmed', mm: 'Millimeters', cm: 'Centimeters', in: 'Inches', accepted: 'Confirm this dimension',
+  linear: 'Linear dimension', diameter: 'Diameter', radius: 'Radius', baseline: 'Calibration baseline', noBaseline: 'Select a confirmed baseline dimension',
+  save: 'Save review', saving: 'Saving', saved: 'Review saved', generate: 'Generate calibrated DWG', estimated: 'Generate DWG at image scale',
+  generating: 'Generating DWG', completed: 'DWG generated. Check validation in drawing results',
+  reconciling: 'Generation needs reconciliation. Files already produced remain on this device. Wait for recovery', failed: 'Generation failed. Files already produced remain on this device. Review the draft and retry',
+  awaiting_review: 'Awaiting review', reviewed: 'Review saved',
+  uncalibrated: 'Image-scale output maps 1 pixel to 1 millimeter. Actual model dimensions are uncalibrated', calibrated: 'Calibrated using confirmed dimensions',
+  changed: 'Save your changes before generating DWG', conflict: 'A newer revision is available. Reload and check your current edits', reload: 'Reload draft',
+  invalid: 'Dimensions must be finite positive numbers. Confirmed dimensions require a unit', operationFailed: 'Operation failed. Retry',
+  entities: 'entities', dimensionCount: 'dimensions', sourceMissing: 'Source page information is missing. Recognize the drawing again',
+  revision: 'Revision', pending: 'Entity review', noPending: 'Page entities reviewed', accept: 'Accept', ignore: 'Ignore',
+  confirmPage: 'Accept listed page entities', line: 'Line', polyline: 'Polyline', circle: 'Circle', arc: 'Arc', text: 'Text',
+  spline: 'Spline', feature_control_frame: 'Feature control frame',
+  printed: 'Printed dimension', userBaseline: 'User baseline', position: 'Source location',
+  preview: 'Original page preview', previewLoading: 'Loading original page', previewUnavailable: 'The original preview is unavailable. Source coordinates and dimension editing remain available',
+  zoomIn: 'Zoom in', zoomOut: 'Zoom out', fitWidth: 'Fit width', zoom: 'Zoom', locate: 'Locate on original', highlightedRegion: 'Current source region',
+}
+/** Typed labels shared by review sections. */
+export type RestoreReviewCopy = typeof zh
+/** Select the current desktop language. */
+export function restoreReviewCopy(chinese: boolean): RestoreReviewCopy { return chinese ? zh : en }

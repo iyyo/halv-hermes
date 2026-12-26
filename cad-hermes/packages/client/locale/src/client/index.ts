@@ -28,6 +28,7 @@ import {
 import type { LanguageRowInjected } from './LanguageRow.tsx'
 import { LanguageRow } from './LanguageRow.tsx'
 import { createLanguageRowStore } from './settings-store.ts'
+import { cadCopy } from './cad-copy.ts'
 
 export type { LanguageRowComponentProps, LanguageRowInjected } from './LanguageRow.tsx'
 export type { LanguageOptionRow, LanguageRowState } from './settings-store.ts'
@@ -421,7 +422,10 @@ export class LocaleRuntime {
         throw new Error(`locale namespace "${ns}" already has locale "${locale}"`)
       }
     }
-    for (const [locale, entries] of pairs) locales.set(localeKey(locale), entries)
+    for (const pair of pairs) {
+      if ('__HALV_CAD_DESKTOP__' in globalThis) pair[1] = cadCopy(ns, pair[1])
+      locales.set(localeKey(pair[0]), pair[1])
+    }
     this.publish(this.snapshot.active, false)
     return () => {
       const owner = this.dicts.get(ns)

@@ -6,7 +6,7 @@ import { $composerLayout, detectOffsetOfClipboardOffset } from '../input/editor/
 import { SkillChipNode } from '../input/editor/skill-chip.tsx'
 import { $replaceDetectSpanWithNodes } from '../input/editor/span-map.ts'
 
-type Skill = { skillId: string; name: string; enabled: boolean; error?: string }
+type Skill = { skillId: string; name: string; enabled: boolean; aliases?: string[]; error?: string }
 const status = (text: string): MenuEntry[] => [{ type: 'label', id: 'status', text }]
 
 export function skillTokens(draft: string) {
@@ -31,6 +31,16 @@ export function ComposerSkills({ disabled, draft, editor, onToggle }: {
   const active = '__HALV_CAD_DESKTOP__' in window && desktop !== undefined
   const hasTokens = skillTokens(draft).length > 0
   useEffect(() => {
+    if (!active) return
+    const reset = () => {
+      requestId.current++
+      setOpen(false)
+      setSkills([])
+    }
+    window.addEventListener('halv:skills-changed', reset)
+    return () => window.removeEventListener('halv:skills-changed', reset)
+  }, [active])
+  useEffect(() => {
     if (!active || !desktop || !hasTokens) return
     const initialRequest = requestId.current
     let disposed = false
@@ -42,17 +52,22 @@ export function ComposerSkills({ disabled, draft, editor, onToggle }: {
 
   useEffect(() => {
     if (!active || !editor || !hasTokens || skills.length === 0) return
-    const labels = new Map(skills.map(skill => [skill.skillId, skill.name]))
+    const byId = new Map<string, Skill>()
+    for (const skill of skills) {
+      if (!skill.enabled || skill.error) continue
+      byId.set(skill.skillId, skill)
+      for (const alias of skill.aliases ?? []) byId.set(alias, skill)
+    }
     editor.update(() => {
       const layout = $composerLayout()
       for (const token of skillTokens(layout.clipboardText).reverse()) {
-        const label = labels.get(token.id)
+        const skill = byId.get(token.id)
         const segment = layout.segments.find(segment => segment.clipboardStart <= token.start
           && token.start < segment.clipboardStart + segment.clipboardLength)
-        if (!label || segment?.kind !== 'text') continue
+        if (!skill || segment?.kind !== 'text') continue
         const start = detectOffsetOfClipboardOffset(layout, token.start)
         const end = detectOffsetOfClipboardOffset(layout, token.start + token.id.length + 1)
-        $replaceDetectSpanWithNodes({ start, end }, [new SkillChipNode(token.id, label)])
+        $replaceDetectSpanWithNodes({ start, end }, [new SkillChipNode(skill.skillId, skill.name)])
       }
     }, { tag: HISTORY_MERGE_TAG })
   }, [active, draft, editor, hasTokens, skills])

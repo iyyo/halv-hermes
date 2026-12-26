@@ -57,6 +57,7 @@ The Host plugin provides `ctx.fileUploads`. It owns the authenticated streaming 
 </details>
 
 Each upload receipt belongs to one exact Session, and each request uses one selected carrier. Unsupported stream carriers fail before the body is sent.
+Registered `file-upload/stored` serial listeners finish after local storage and before receipt issuance for encoded files, streamed files, and images. A listener failure rejects the upload while retaining the local content-addressed object for a retry.
 
 -----
 

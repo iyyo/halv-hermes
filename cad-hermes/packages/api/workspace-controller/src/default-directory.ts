@@ -74,5 +74,6 @@ export async function defaultWorkspaceDirectory(
   }
   directory = validateDocumentsDirectory(directory, platform)
   signal.throwIfAborted()
-  return paths.join(directory, 'deepseek-harness', DEFAULT_WORKSPACE_DIRECTORY)
+  const product = process.env.HALV_DESKTOP_ISOLATED === '1' ? 'HALV CAD' : 'deepseek-harness'
+  return paths.join(directory, product, DEFAULT_WORKSPACE_DIRECTORY)
 }

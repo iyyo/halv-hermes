@@ -28,7 +28,7 @@ import { OpenInAppPathController } from './open-path.ts'
 import { OpenPathAction, type OpenPathInjected } from './OpenPathAction.tsx'
 import { FileRouteAction } from './FileRouteAction.tsx'
 import { OpenPathEmptyAction } from './OpenPathEmptyAction.tsx'
-import { cadFileActions } from './cad-file.ts'
+import { cadFileActions, registerCadPdfPreview } from './cad-file.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { OpenTargetReporter } from './OpenTargetButton.tsx'
 import { en, ja, es, fr, de, ru, pt, NS, zh, type OpenInAppKey } from './locales.ts'
@@ -72,6 +72,7 @@ export function apply(ctx: ClientContext): void {
     yield ctx.slots.register({ name: 'contextMenu.icon', key: 'open-in-app.application' }, ContextMenuApplicationIcon)
   })
   registerContextMenus(ctx, paths, t, controller, announcement.report)
+  registerCadPdfPreview(ctx)
   registerSessionOpenWith(ctx, controller, t, announcement.report)
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({
     name: 'shell.overlay', id: 'open-in-app.toast', locale: NS,
@@ -123,30 +124,19 @@ export function apply(ctx: ClientContext): void {
   const applications: OpenPathInjected['applications'] = (path, signal) => paths.applications(path, signal)
   const pathInjected = (sessionId: SessionId, cad = cadFileActions(ctx, sessionId)): OpenPathInjected => {
     return {
-    hooks: { openInAppDesktop: paths.desktop },
-    loadDesktop: () => paths.load(),
-    cadApplications: path => cad.applications(path),
-    openCad: async path => {
-      try { await cad.open(path); return { kind: 'opened' } }
-      catch (error) {
-        ctx.contextMenus.notify(error instanceof Error ? error.message : 'AutoCAD 打开失败', false)
-        return { kind: 'skipped' }
-      }
-    },
-    openPath: async (path, action, application) => {
-      if (!cad.supports(path) || action === 'reveal' || application !== undefined && application !== 'halv-local-autocad') {
-        return paths.openPath(path, action, application)
-      }
-      try { return await cad.open(path) ? { kind: 'opened' } as const : { kind: 'skipped' } as const }
-      catch (error) {
-        ctx.contextMenus.notify(error instanceof Error ? error.message : 'AutoCAD 打开失败', false)
-        return { kind: 'skipped' } as const
-      }
-    },
-    applications: (path, signal) => cad.supports(path)
-      ? Promise.resolve([{ id: 'halv-local-autocad', name: 'AutoCAD', default: true, icon: null }])
-      : applications(path, signal),
-    report: announcement.report,
+      hooks: { openInAppDesktop: paths.desktop },
+      loadDesktop: () => paths.load(),
+      isCadFile: path => cad.supports(path),
+      openPath: async (path, action, application) => {
+        if (!cad.supports(path)) return paths.openPath(path, action, application)
+        try { return await cad.reveal(path) }
+        catch (error) {
+          ctx.contextMenus.notify(error instanceof Error ? error.message : '图纸保存失败', false)
+          return { kind: 'skipped' }
+        }
+      },
+      applications: (path, signal) => cad.supports(path) ? Promise.resolve([]) : applications(path, signal),
+      report: announcement.report,
     }
   }
   const pathInjections = new Map<SessionId, OpenPathInjected>()

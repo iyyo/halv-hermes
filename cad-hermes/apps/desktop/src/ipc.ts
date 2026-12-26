@@ -100,7 +100,7 @@ export interface DesktopUpdatePresentation {
 /** Product documents cannot supply update versions, package URLs, or installation authorization. */
 export interface DshDesktopProductApi {
   cadDrawing?(request: unknown): Promise<unknown>
-  cadDrawingSubscribe?(listener: (event: { sessionId: string; jobId: string; seq: number; type: string; text?: string }) => void): () => void
+  cadDrawingSubscribe?(listener: (event: { sessionId: string; jobId: string; seq: number; type: string; text?: string; hasPdf?: boolean }) => void): () => void
   readonly fileActions: DesktopFileActions
   readonly protocolVersion: 1
   readonly browser: DesktopBrowserBridge

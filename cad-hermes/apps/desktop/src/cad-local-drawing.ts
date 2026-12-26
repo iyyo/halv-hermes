@@ -1,14 +1,13 @@
-import { spawn } from 'node:child_process'
 import { mkdtemp } from 'node:fs/promises'
-import { join, win32 } from 'node:path'
+import { join } from 'node:path'
 import { z } from 'zod'
 import type { DesktopHostChannel } from './host-process.ts'
-import { cadLocalScript } from './cad-local-script.ts'
 import { inspectLocalDwg } from './cad-local-inspect.ts'
 import { analyzeMaiyulaoDrawing } from './maiyulao-cad.ts'
 import { logCadRequest } from './cad-request-log.ts'
-import { deliverLocalDrawing } from './cad-local-delivery.ts'
+import { deliverLocalDrawing, LocalDrawingDeliveryError, type DrawingArchive, type LocalDrawingFiles } from './cad-local-delivery.ts'
 import { assertDrawingWithinSheet, inferSheetBounds } from './cad-sheet-bounds.ts'
+import { validateCadRestoreResult } from './cad-restore-result.ts'
 
 const coordinate = z.number().finite().min(-1e6).max(1e6)
 const point = z.tuple([coordinate, coordinate])
@@ -21,7 +20,7 @@ const entity = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('polyline'), points: z.array(point).min(2).max(2000), closed: z.boolean().default(false) }),
   z.object({ ...base, type: z.literal('spline'), points: z.array(point).min(3).max(2000) }),
   z.object({ ...base, type: z.literal('text'), insert: point, text: z.string().min(1).max(2000), height: radius, rotation: coordinate.optional() }),
-  z.object({ ...base, type: z.literal('linear_dimension'), start: point, end: point, base: point, angle: coordinate.default(0), expected: z.number().finite().optional() }),
+  z.object({ ...base, type: z.literal('linear_dimension'), start: point, end: point, base: point, angle: coordinate.default(0), expected: z.number().finite().positive().optional() }),
   z.object({ ...base, type: z.literal('feature_control_frame'), insert: point, height: radius,
     cells: z.tuple([
       z.object({ symbol: z.enum(['straightness', 'flatness', 'circularity', 'cylindricity', 'profile_line', 'profile_surface', 'parallelism', 'perpendicularity', 'angularity', 'position', 'concentricity', 'symmetry', 'circular_runout', 'total_runout']), width: radius }),
@@ -59,100 +58,109 @@ export function localDrawingName(drawing: ReturnType<typeof parseLocalDrawing>):
   return safe
 }
 
-/** Validate Main's process boundary before starting AutoCAD or creating a document. */
+/** Validate Main's process boundary before creating a drawing. */
 export function parseLocalDrawing(input: unknown) {
   if (typeof input !== 'string' || Buffer.byteLength(input) > 2 * 1024 * 1024) throw new Error('CAD 图元清单须为小于 2 MiB 的 JSON')
   const drawing = localDrawing.parse(JSON.parse(input))
+  for (const item of drawing.entities) {
+    if (item.type !== 'linear_dimension' || item.expected === undefined) continue
+    const angle = (item.angle % 360) * Math.PI / 180
+    const deltaX = item.end[0] - item.start[0]
+    const deltaY = item.end[1] - item.start[1]
+    const measured = Math.abs(deltaX * Math.cos(angle) + deltaY * Math.sin(angle))
+    const tolerance = Math.max(1, item.expected) * 1e-6
+    if (Math.abs(measured - item.expected) > tolerance) {
+      throw new Error(`尺寸标注值 ${item.expected} mm 与标注方向的投影长度 ${measured.toFixed(3)} mm 不一致`)
+    }
+  }
   const bounds = drawing.sheet?.bounds ?? inferSheetBounds(drawing.entities)
   if (!bounds) return drawing
   assertDrawingWithinSheet(drawing.entities, bounds)
   return { ...drawing, sheet: { bounds } }
 }
 
-/** Draw and save a visible AutoCAD document when COM automation is available. */
-async function drawInLocalCad(drawing: ReturnType<typeof parseLocalDrawing>, requestId: string, dwgPath: string, pdfPath: string,
-  progress: (message: string) => void): Promise<boolean | 'rejected'> {
-  if (process.platform !== 'win32') return false
-  const systemRoot = process.env.SystemRoot
-  if (!systemRoot || !win32.isAbsolute(systemRoot)) throw new Error('Windows 系统目录不可用')
-  const started = performance.now()
-  logCadRequest('cad_local_started', { requestId })
-  return new Promise((resolve, reject) => {
-    const child = spawn(win32.join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
-      ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', Buffer.from(cadLocalScript, 'utf16le').toString('base64')],
-      { windowsHide: true, stdio: 'pipe' })
-    let output = ''
-    let settled = false
-    const finish = (error?: Error, available: boolean | 'rejected' = true) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      const event = error ? 'cad_local_failed' : available === true ? 'cad_local_completed' : 'cad_local_fallback'
-      logCadRequest(event, {
-        requestId, durationMs: Math.round(performance.now() - started), ...(error ? { errorType: error.name } : {}),
-      })
-      if (error) reject(error)
-      else resolve(available)
-    }
-    const timer = setTimeout(() => {
-      child.kill()
-      finish(new Error('本机 CAD 绘图超时，结果尚未确认。请检查 CAD 中的新文档，避免重复绘制。'))
-    }, 150_000)
-    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-      output += chunk
-      if (output.length > 64 * 1024) { child.kill(); finish(new Error('CAD 返回内容超过限制，请检查 CAD 文档')) }
-    })
-    let pending = ''
-    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-      const lines = (pending + chunk).split(/\r?\n/u)
-      pending = (lines.pop() ?? '').slice(-256)
-      for (const line of lines) {
-        if (line === 'connected') progress('AutoCAD 已启动，正在创建图纸')
-        const match = /^draw:(\d+)$/u.exec(line)
-        if (match) progress(`AutoCAD 已绘制 ${match[1]} / ${drawing.entities.length} 个图元`)
-      }
-    })
-    child.once('error', finish)
-    child.stdin.on('error', error => { child.kill(); finish(error) })
-    child.once('close', code => {
-      try {
-        const result = JSON.parse(output)
-        if (code === 1 && result.retryExhausted === true) { finish(undefined, 'rejected'); return }
-        if (code === 0 && result.unavailable === true) { finish(undefined, false); return }
-        if (code !== 0 || result.error) throw new Error(`CAD 绘图失败 ${JSON.stringify(result)}。请检查已创建文档后再重试。`)
-        if (result.entityCount !== drawing.entities.length || result.visible !== true || typeof result.document !== 'string') {
-          throw new Error('CAD 绘图结果校验失败，请检查 CAD 新文档')
-        }
-        finish()
-      } catch (error) { finish(error instanceof Error ? error : new Error('CAD 返回结果无效')) }
-    })
-    child.stdin.end(JSON.stringify({ drawing, dwgPath, pdfPath }))
-  })
+export interface LocalCadChannel extends DesktopHostChannel {
+  draw(input: string, sessionId: string, requestId: string, summary?: string): Promise<LocalDrawingFiles>
 }
 
-/** Reuse one channel across Host children to serialize document activation. */
+/** Reuse one channel across Host children and desktop review actions to serialize CAD writes. */
 export function createLocalCadChannel(root: string, script: string,
-  onProgress: (sessionId: string, requestId: string, message: string, completed?: boolean) => void,
-  onComplete: (sessionId: string, requestId: string, files: { dwgPath: string; pdfPath: string; live: boolean }) => void,
+  onProgress: (sessionId: string, requestId: string, message: string) => void,
+  onComplete: (sessionId: string, requestId: string, files: LocalDrawingFiles, summary: string) => void | Promise<void>,
   chooseDwg?: (includeDxf?: boolean) => Promise<string | undefined>,
-  parametricModeling?: (input: unknown) => Promise<string>): DesktopHostChannel {
+  parametricModeling?: (input: unknown) => Promise<string>,
+  onRestoreComplete?: (sessionId: string, requestId: string, files: { dwgPath: string; pdfPath: string; live: false }, summary: string) => void | Promise<void>,
+  onRestoreDraft?: (sessionId: string, requestId: string, input: unknown) => Promise<string>,
+  archive?: (sessionId: string, requestId: string) => DrawingArchive): LocalCadChannel {
   let busy = false
+  let registerPreview: ((path: string) => void) | undefined
+  const draw: LocalCadChannel['draw'] = async (input, sessionId, requestId, summary) => {
+    if (busy) throw new LocalDrawingDeliveryError('CAD 正在处理绘图，请稍后重试。', false)
+    busy = true
+    const progress = (text: string) => onProgress(sessionId, requestId, text)
+    try {
+      const drawing = parseLocalDrawing(input)
+      const files = await deliverLocalDrawing({ root, script, input: JSON.stringify(drawing), name: localDrawingName(drawing), progress,
+        archive: archive?.(sessionId, requestId) })
+      // Review-confirmed drawings originate in Main and never pass through the Host tool response.
+      if (files.pdfPath) registerPreview?.(files.pdfPath)
+      const verified = summary ?? 'DWG 已生成并回读校验。'
+      await onComplete(sessionId, requestId, files, files.pdfPath ? verified : verified + ' PDF 导出失败，已保留 DWG。')
+      return files
+    } catch (error) {
+      logCadRequest('cad_local_delivery_failed', { requestId, errorType: error instanceof Error ? error.name : 'unknown' })
+      progress(error instanceof Error ? error.message : String(error))
+      throw error
+    } finally { busy = false }
+  }
   return {
+    draw,
     attach(child, host) {
+      registerPreview = path => {
+        if (host.stopping() || !child.connected) return
+        child.send({ type: 'halv-cad-preview-file', path }, error => {
+          if (error) console.error('cad_preview_registration_failed', error.name)
+        })
+      }
       return message => {
         if (typeof message !== 'object' || message === null || !('type' in message) || message.type !== 'halv-cad-local') return false
         if (!('requestId' in message) || typeof message.requestId !== 'string' || !/^[a-f0-9-]{36}$/.test(message.requestId)) return true
         const requestId = message.requestId
         const sessionId = 'sessionId' in message && typeof message.sessionId === 'string' ? message.sessionId : ''
-        const progress = (text: string) => {
-          onProgress(sessionId, requestId, text)
-        }
         const reply = (result: { value: string } | { error: string }) => {
           if (child.connected) child.send({ type: 'halv-cad-local', requestId, ...result }, error => { if (error) host.fail(error) })
         }
         if (host.stopping() || busy) { reply({ error: 'CAD 正在处理绘图或桌面正在退出，请稍后重试。' }); return true }
-        busy = true
+        if ('operation' in message && message.operation === 'restore-draft') {
+          busy = true
+          void Promise.resolve().then(() => {
+            if (!onRestoreDraft || !sessionId || !('input' in message) || typeof message.input !== 'string'
+                || Buffer.byteLength(message.input) > 32 * 1024 * 1024) throw new Error('CAD 识别稿保存不可用。')
+            const input: unknown = JSON.parse(message.input)
+            return onRestoreDraft(sessionId, requestId, input)
+          }).then(value => reply({ value }), (error: unknown) => {
+            reply({ error: error instanceof Error ? error.message : 'CAD 识别稿保存失败。' })
+          }).finally(() => { busy = false })
+          return true
+        }
+        if ('operation' in message && message.operation === 'restore-result') {
+          busy = true
+          void Promise.resolve().then(async () => {
+            if (!onRestoreComplete || !sessionId || !('input' in message) || typeof message.input !== 'string') {
+              throw new Error('CAD 还原结果注册不可用。')
+            }
+            const input: unknown = JSON.parse(message.input)
+            const { dwgPath, pdfPath, summary } = await validateCadRestoreResult(root, input)
+            if (host.stopping() || !child.connected) throw new Error('桌面或会话正在退出。')
+            await onRestoreComplete(sessionId, requestId, { dwgPath, pdfPath, live: false }, summary)
+            return '已登记还原结果'
+          }).then(value => reply({ value }), (error: unknown) => {
+            reply({ error: error instanceof Error ? error.message : String(error) })
+          }).finally(() => { busy = false })
+          return true
+        }
         if ('operation' in message && message.operation === 'parametric-modeling') {
+          busy = true
           void Promise.resolve().then(() => {
             if (!parametricModeling) throw new Error('三维建模不可用。')
             return parametricModeling('input' in message ? message.input : undefined)
@@ -162,6 +170,7 @@ export function createLocalCadChannel(root: string, script: string,
           return true
         }
         if ('operation' in message && (message.operation === 'maiyulao-inspect' || message.operation === 'maiyulao-stats')) {
+          busy = true
           const operation = message.operation === 'maiyulao-stats' ? 'stats' : 'inspect'
           void Promise.resolve().then(async () => {
             const path = await chooseDwg?.(true)
@@ -172,6 +181,7 @@ export function createLocalCadChannel(root: string, script: string,
           return true
         }
         if ('operation' in message && (message.operation === 'inspect' || message.operation === 'rebuild')) {
+          busy = true
           const operation = message.operation
           void Promise.resolve().then(async () => {
             const path = await chooseDwg?.()
@@ -186,23 +196,14 @@ export function createLocalCadChannel(root: string, script: string,
           }).finally(() => { busy = false })
           return true
         }
-        void Promise.resolve().then(() => {
-          const input = 'input' in message ? message.input : undefined
-          const drawing = parseLocalDrawing(input)
-          return deliverLocalDrawing({ root, script, input: JSON.stringify(drawing), name: localDrawingName(drawing), progress,
-            draw: (dwgPath, pdfPath) => drawInLocalCad(drawing, requestId, dwgPath, pdfPath, progress) })
-        }).then(result => {
-          onComplete(sessionId, requestId, result)
-          onProgress(sessionId, requestId, 'DWG 和 PDF 已生成', true)
-          const status = result.live ? '已在 AutoCAD 中绘制' : '已使用独立转换器出图'
-          reply({ value: `${status}\nDWG: ${result.dwgPath}\nPDF: ${result.pdfPath}` })
-        }, error => {
+        if (!('input' in message) || typeof message.input !== 'string') { reply({ error: 'CAD 图元清单无效。' }); return true }
+        void draw(message.input, sessionId, requestId).then(result => {
+          const preview = result.pdfPath ? 'PDF: ' + result.pdfPath : 'PDF 导出失败，已保留 DWG。'
+          reply({ value: `已回读校验图元坐标、图层和标注\nDWG: ${result.dwgPath}\n${preview}` })
+        }).catch(error => {
           const detail = error instanceof Error ? error.message : String(error)
-          logCadRequest('cad_local_delivery_failed', { requestId, errorType: error instanceof Error ? error.name : 'unknown' })
-          progress(detail)
           reply({ error: detail })
         })
-          .finally(() => { busy = false })
         return true
       }
     },

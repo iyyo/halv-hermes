@@ -1,14 +1,18 @@
 """Render an audited drawing and verify an independently converted DWG."""
 
 import argparse
+from collections import Counter
 import json
 import math
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 import ezdxf
+from ezdxf.lldxf.encoding import decode_dxf_unicode
+from cad_native_conversion import autocad_2019_console, convert_native
 
 FEATURE_CONTROL_SYMBOLS = {
     'straightness': '—', 'flatness': '▱', 'circularity': '○', 'cylindricity': '⌭',
@@ -61,12 +65,6 @@ def build_dxf(folder: Path, dxf: Path, font_path: Path) -> ezdxf.document.Drawin
         elif kind == 'text':
             height = item['height']
             text = item['text'].replace('⌀', 'Ø')
-            if text == '技术要求':
-                height = 6
-            elif text.startswith(('1 对材料的要求', '2 未注锐角倒钝')):
-                height = 3.5
-            elif text == '共   张   第   张':
-                height = 2.4
             text_style = 'CADSymbols' if 'Ø' in text else 'Standard'
             space.add_text(text, dxfattribs={
                 **attrs, 'insert': item['insert'], 'height': height,
@@ -75,9 +73,14 @@ def build_dxf(folder: Path, dxf: Path, font_path: Path) -> ezdxf.document.Drawin
             })
         elif kind == 'linear_dimension':
             dimension = space.add_linear_dim(base=item['base'], p1=item['start'],
-                                             p2=item['end'], angle=item['angle'],
+                                             p2=item['end'], angle=item.get('angle', 0) % 360,
                                              dxfattribs=attrs)
             dimension.render()
+            expected = item.get('expected')
+            if expected is not None:
+                measured = dimension.dimension.get_measurement()
+                if not math.isclose(measured, expected, rel_tol=0, abs_tol=max(1, expected) * 1e-6):
+                    raise ValueError(f'Dimension mismatch: expected {expected} mm, measured {measured} mm')
         elif kind == 'feature_control_frame':
             x, y = item['insert']
             height = item['height']
@@ -111,6 +114,31 @@ def run(*args: str) -> None:
     subprocess.run(args, check=True, stdout=sys.stderr, timeout=40)
 
 
+def converter_input(dxf: Path) -> Path:
+    # LibreDWG 0.15 reads group 50 only after the AcDbRotatedDimension marker.
+    # ezdxf writes it at the end of the preceding subclass. Keep the original
+    # DXF for comparison and normalize only the converter's input.
+    data = dxf.read_bytes()
+    converted, count = re.subn(
+        rb'(^ *50\r?\n[-+0-9.eE]+\r?\n)(100\r?\nAcDbRotatedDimension\r?\n)',
+        rb'\2\1', data, flags=re.MULTILINE,
+    )
+    if count == 0:
+        return dxf
+    adjusted = dxf.with_name('libredwg-input.dxf')
+    adjusted.write_bytes(converted)
+    return adjusted
+
+
+def read_drawing(path: Path) -> ezdxf.document.Drawing:
+    drawing = ezdxf.readfile(path)
+    # R2000 stores Unicode as DXF escapes, which the PDF renderer measures literally.
+    for entity in drawing.entitydb.values():
+        if entity.dxftype() == 'TEXT':
+            entity.dxf.text = decode_dxf_unicode(entity.dxf.text)
+    return drawing
+
+
 def sheet_bounds(drawing: ezdxf.document.Drawing, folder: Path) -> tuple[float, float, float, float] | None:
     request = json.loads((folder / 'input.json').read_text(encoding='utf-8'))
     sheet = request.get('sheet')
@@ -122,14 +150,52 @@ def sheet_bounds(drawing: ezdxf.document.Drawing, folder: Path) -> tuple[float, 
     tolerance = 0.25
     if (extents.extmin.x < bounds[0] - tolerance or extents.extmin.y < bounds[1] - tolerance
             or extents.extmax.x > bounds[2] + tolerance or extents.extmax.y > bounds[3] + tolerance):
-        raise ValueError('Drawing geometry exceeds the declared sheet bounds')
+        raise ValueError(f'Drawing geometry exceeds the declared sheet bounds: '
+                         f'{extents.extmin} to {extents.extmax}, sheet {bounds}')
     return bounds
+
+
+def geometry_signature(entity):
+    def point(values):
+        return tuple(round(float(value), 6) for value in values)
+
+    data = entity.dxf
+    kind = entity.dxftype()
+    if kind == 'LINE':
+        geometry = point(data.start), point(data.end)
+    elif kind == 'CIRCLE':
+        geometry = point(data.center), round(data.radius, 6)
+    elif kind == 'ARC':
+        geometry = (point(data.center), round(data.radius, 6),
+                    round(data.start_angle % 360, 6), round(data.end_angle % 360, 6))
+    elif kind == 'LWPOLYLINE':
+        geometry = entity.closed, tuple(point(vertex) for vertex in entity.get_points('xyb'))
+    elif kind == 'SPLINE':
+        geometry = data.degree, tuple(point(vertex) for vertex in entity.fit_points)
+    elif kind == 'TEXT':
+        geometry = data.text, point(data.insert), round(data.height, 6), round(data.rotation % 360, 6), data.style.upper()
+    elif kind == 'DIMENSION':
+        geometry = (point(data.defpoint), point(data.defpoint2), point(data.defpoint3),
+                    round(data.angle % 360, 6), round(entity.get_measurement(), 6))
+    else:
+        raise ValueError(f'Unsupported drawing entity in DWG verification: {kind}')
+    return kind, decode_dxf_unicode(data.layer).upper(), geometry
+
+
+def verify_readback(source: ezdxf.document.Drawing, restored: ezdxf.document.Drawing) -> None:
+    if restored.units != source.units or not len(restored.modelspace()) or restored.audit().errors:
+        raise ValueError('Invalid DWG readback or drawing units changed')
+    before = Counter(geometry_signature(entity) for entity in source.modelspace())
+    after = Counter(geometry_signature(entity) for entity in restored.modelspace())
+    if before != after:
+        kinds = sorted({entry[0] for entry in (before - after) | (after - before)})
+        raise ValueError(f'DWG conversion changed geometry, layer or placement: {", ".join(kinds)}')
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
-    parser.add_argument('stage', choices=('render', 'convert'))
+    parser.add_argument('stage', choices=('build', 'convert', 'render'))
     parser.add_argument('--name', required=True)
     parser.add_argument('--converter')
     parser.add_argument('--reader')
@@ -137,6 +203,11 @@ def main() -> None:
     folder = args.folder
     dxf = folder / 'source' / 'drawing.dxf'
     dwg = folder / f'{args.name}.dwg'
+    readback = folder / 'readback.dxf'
+    if args.stage == 'build':
+        drawing = build_dxf(folder, dxf, chinese_font_path())
+        sheet_bounds(drawing, folder)
+        return
     if args.stage == 'render':
         font_path = chinese_font_path()
         symbol_font_path = cad_symbol_font_path()
@@ -152,7 +223,7 @@ def main() -> None:
 
         font_face = get_ttf_font_face(font_path)
         ezdxf_fonts.font_manager._font_cache.add_entry(font_path, font_face)
-        drawing = build_dxf(folder, dxf, font_path)
+        drawing = read_drawing(readback)
         ezdxf_fonts.font_manager._font_cache.add_entry(
             symbol_font_path, get_ttf_font_face(symbol_font_path),
         )
@@ -166,29 +237,30 @@ def main() -> None:
         frontend.draw_layout(
             drawing.modelspace(), finalize=True, layout_properties=layout_properties,
         )
-        # Keep the exported sheet fixed to A4 landscape and provide enough inset
-        # for the drawing extents discovered by ezdxf, including oversized notes.
         sheet = sheet_bounds(drawing, folder)
         if sheet:
             min_x, min_y, max_x, max_y = sheet
+            figure.set_size_inches((max_x - min_x) / 25.4, (max_y - min_y) / 25.4)
+            axes.set_xlim(min_x, max_x)
+            axes.set_ylim(min_y, max_y)
         else:
             bounds = bbox.extents(drawing.modelspace())
             min_x, min_y = bounds.extmin.x, bounds.extmin.y
             max_x, max_y = bounds.extmax.x, bounds.extmax.y
-        width = max_x - min_x
-        height = max_y - min_y
-        margin = max(width, height) * 0.035
-        sheet_ratio = 297 / 210
-        content_width = width + 2 * margin
-        content_height = height + 2 * margin
-        if content_width / content_height > sheet_ratio:
-            content_height = content_width / sheet_ratio
-        else:
-            content_width = content_height * sheet_ratio
-        center_x = (min_x + max_x) / 2
-        center_y = (min_y + max_y) / 2
-        axes.set_xlim(center_x - content_width / 2, center_x + content_width / 2)
-        axes.set_ylim(center_y - content_height / 2, center_y + content_height / 2)
+            width = max_x - min_x
+            height = max_y - min_y
+            margin = max(width, height) * 0.035
+            sheet_ratio = 297 / 210
+            content_width = width + 2 * margin
+            content_height = height + 2 * margin
+            if content_width / content_height > sheet_ratio:
+                content_height = content_width / sheet_ratio
+            else:
+                content_width = content_height * sheet_ratio
+            center_x = (min_x + max_x) / 2
+            center_y = (min_y + max_y) / 2
+            axes.set_xlim(center_x - content_width / 2, center_x + content_width / 2)
+            axes.set_ylim(center_y - content_height / 2, center_y + content_height / 2)
         axes.set_aspect('equal', adjustable='box')
         figure.savefig(folder / f'{args.name}.pdf', dpi=300, facecolor='#FFFFFF')
         plt.close(figure)
@@ -196,21 +268,20 @@ def main() -> None:
 
     if not args.converter or not args.reader:
         raise ValueError('Configure dxf2dwg and dwgread for drawing without AutoCAD')
-    run(args.converter, '--as', 'r2000', '-o', str(dwg), str(dxf))
-    readback = folder / 'readback.dxf'
+    console = autocad_2019_console()
+    if console:
+        convert_native(console, dxf, dwg)
+    else:
+        run(args.converter, '--as', 'r2000', '-o', str(dwg), str(converter_input(dxf)))
     run(args.reader, '-O', 'DXF', '-o', str(readback), str(dwg))
     # LibreDWG's Windows text-mode exporter can double the carriage returns.
     contents = readback.read_bytes()
     if b'\r\r\n' in contents:
         readback.write_bytes(contents.replace(b'\r\r\n', b'\r\n'))
-    restored = ezdxf.readfile(readback)
-    source = ezdxf.readfile(dxf)
-    if not len(restored.modelspace()) or restored.audit().errors:
-        raise ValueError('Invalid DWG readback')
-    if sorted(entity.dxftype() for entity in restored.modelspace()) != sorted(
-        entity.dxftype() for entity in source.modelspace()
-    ):
-        raise ValueError('DWG conversion changed the drawing entity types or counts')
+    restored = read_drawing(readback)
+    source = read_drawing(dxf)
+    verify_readback(source, restored)
+    sheet_bounds(restored, folder)
 
 
 if __name__ == '__main__':

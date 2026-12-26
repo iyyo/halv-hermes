@@ -23,6 +23,8 @@ vi.mock('../src/preload-mandatory-overlay.ts', () => ({ installMandatoryUpdateOv
 it('shows failed, timed-out, cancelled and completed saves through preload and the drawing panel', async () => {
   vi.stubGlobal('process', { ...process, isMainFrame: true })
   vi.stubGlobal('navigation', new EventTarget())
+  vi.stubGlobal('matchMedia', (media: string) => ({ media, matches: true, onchange: null,
+    addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn() }))
   vi.stubGlobal('location', new URL('dsh-app://app/'))
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
   const directory = mkdtempSync(join(tmpdir(), 'halv-cad-save-'))
@@ -58,11 +60,14 @@ it('shows failed, timed-out, cancelled and completed saves through preload and t
   let endpoint = reopen()
   electron.ipcRenderer.invoke.mockImplementation(async (channel, request) => {
     expect(channel).toBe(DESKTOP_IPC.cadDrawing)
+    if (request.action === 'local-result') return undefined
+    if (request.action === 'restore-drafts') return []
     return endpoint.invoke(request)
   })
   const host = document.createElement('div')
   host.dataset.conversationContent = ''
   host.dataset.conversationSession = sessionId
+  host.dataset.contentPhase = 'active'
   const seat = document.createElement('div')
   seat.dataset.composerSeat = ''
   host.append(seat)
@@ -90,6 +95,8 @@ it('shows failed, timed-out, cancelled and completed saves through preload and t
       const button = await screen.findByRole('button', { name })
       await act(async () => { fireEvent.click(button) })
     }
+    await click('Flange task history')
+    expect(screen.queryByRole('button', { name: 'Submit dimensions' })).toBeNull()
     await click('Save DWG')
     expect(save).not.toHaveBeenCalled()
     expect(screen.getByText('Draft ready to save')).toBeTruthy()
@@ -133,9 +140,9 @@ it('shows failed, timed-out, cancelled and completed saves through preload and t
     endpoint = reopen()
     await send({ ...next.command, action: 'cancel' })
     await expect(next.read()).resolves.toMatchObject({ phase: 'completed' })
-    await click('Open drawing')
+    expect(screen.queryByRole('button', { name: 'Open drawing' })).toBeNull()
     await click('Show in folder')
-    expect(open.mock.calls).toEqual([[target, false], [target, true]])
+    expect(open.mock.calls).toEqual([[target, true]])
     expect(save).toHaveBeenCalledTimes(3)
     const corruptSession = 'corrupt-history'
     writeFileSync(join(directory, `${createHash('sha256').update(corruptSession).digest('hex')}.json`), '{')

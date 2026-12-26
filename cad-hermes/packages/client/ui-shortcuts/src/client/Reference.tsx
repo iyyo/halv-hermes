@@ -1,6 +1,6 @@
 /** Searchable editable shortcut reference and its General Settings row. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Button, IconCloseOutlineRegular, IconRefreshOutlineRegular, Modal, ShortcutKeys, Tooltip, Toast, focusWithoutRing, isBehindModal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, IconCloseOutlineRegular, IconRefreshOutlineRegular, Modal, ShortcutKeys, Tooltip, Toast, desktopSettingsControlClassName, focusWithoutRing, isBehindModal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ObservableSnapshot, PropsStore } from '@deepseek-ai/dsh-client-store'
@@ -54,14 +54,15 @@ const coreActionOrder = new Map<string, number>([
  */
 export function ShortcutsRow({ actions, t, useCatalog }: PropsRuntime<'settings.general.group.interaction.item'> & Store & Locale & InjectFace<ReferenceInjected>) {
   const shortcut = useCatalog(rows => rows.find(row => row.id === 'shortcuts.open'))
+  const desktop = typeof window !== 'undefined' && '__HALV_CAD_DESKTOP__' in window
   return <div className={css.setting}>
     <div className={css.settingText}>
       <div className={css.settingTitle}>{t('settings')}</div>
       <p className={css.settingDescription}>{t('description')}</p>
     </div>
     <Tooltip disabled={!shortcut?.keys.length} label={t('global-hint')} shortcutKeys={shortcut?.keys}>
-      <button className={css.button} type="button" aria-label={t('view')} aria-keyshortcuts={shortcut?.aria}
-        onClick={() => { actions.open() }}>{t('view')}</button>
+      <button className={desktop ? desktopSettingsControlClassName : css.button} type="button"
+        aria-label={t('view')} aria-keyshortcuts={shortcut?.aria} onClick={() => { actions.open() }}>{t('view')}</button>
     </Tooltip>
   </div>
 }

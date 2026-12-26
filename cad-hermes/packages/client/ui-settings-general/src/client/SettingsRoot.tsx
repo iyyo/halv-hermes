@@ -24,6 +24,7 @@ import type { ConnectionIndicatorState } from '@deepseek-ai/dsh-client-ui-primit
 import type { SettingsRootComponentProps, SettingsSectionRow } from './shell-contract.ts'
 import css from './SettingsRoot.module.css'
 import { DesktopUpdateIndicator } from './DesktopUpdateIndicator.tsx'
+import { SettingsOptions } from './SettingsOptions.tsx'
 
 const RECOVERY_CONFIRMATION_MS = 2_000
 
@@ -32,7 +33,7 @@ const CONNECTING_MIN_VISIBLE_MS = 800
 
 /** Nav glyph by section id; unknown ids fall back to the settings gear. */
 function navIcon(id: string) {
-  if (id === 'account') return <IconUserOutlineMedium size={16} />
+  if (id === 'account' || id === 'cad-account') return <IconUserOutlineMedium size={16} />
   if (id === 'models') return <IconDataOutlineMedium size={16} />
   if (id === 'agent-presets') return <IconAgentPresetOutlineMedium size={16} />
   if (id === 'plugins') return <IconPersonalizationOutlineMedium size={16} />
@@ -60,6 +61,7 @@ function SettingsPanel({ rows, renderSlot, renderFactorySlot, activeId, onSelect
   // Entries can unmount underneath the requested id, so the render-time
   // projection falls back to the first row when the id is gone.
   const active = rows.find(r => r.id === activeId)?.id ?? rows[0]?.id
+  const cad = typeof window !== 'undefined' && '__HALV_CAD_DESKTOP__' in window
   const titleId = useId()
 
   const panel = useRef<HTMLDivElement>(null)
@@ -72,8 +74,8 @@ function SettingsPanel({ rows, renderSlot, renderFactorySlot, activeId, onSelect
     <div className={css.overlay} role="presentation">
       <div className={css.mask} aria-hidden="true" onClick={onClose} />
       <div ref={panel} tabIndex={-1} data-shortcut-modal="settings" className={css.panel} role="dialog" aria-modal="true" aria-labelledby={titleId}
-        data-cad-settings={typeof window !== 'undefined' && '__HALV_CAD_DESKTOP__' in window || undefined}>
-        {/* The four seats stay direct children of the panel and take their
+        data-cad-settings={cad || undefined}>
+        {/* The visible seats stay direct children of the panel and take their
             places from its grid: title and header share the first row, the
             navigation and the active section the second. */}
         <div className={css.navTitle} id={titleId} tabIndex={-1}
@@ -107,9 +109,7 @@ function SettingsPanel({ rows, renderSlot, renderFactorySlot, activeId, onSelect
             <span className={css.hiddenLabel}>{renderSlot('settings.close', {})}</span>
           </button>
         </div>
-        <div className={css.options}>
-          {active !== undefined && renderFactorySlot('settings.section.view', { id: active, close: onClose })}
-        </div>
+        <SettingsOptions cad={cad} rows={rows} active={active} onClose={onClose} renderFactorySlot={renderFactorySlot} />
       </div>
     </div>
   )

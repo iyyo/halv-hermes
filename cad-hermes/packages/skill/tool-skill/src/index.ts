@@ -218,10 +218,12 @@ export function apply(ctx: Context, config: Config = {}): void {
       // on the loaded definition — the single lookup that produces what is
       // actually injected.
       if (skill === undefined || !isUserInvocable(skill)) continue
-      await managed.invoke(agent, turn, skill)
-      const source: SkillInvocationSource = { kind: 'skill-invocation', name, form: 'instructions' }
+      const members = await managed.invoke(agent, turn, skill, lookup, excludedSkills)
+      const primary = members[0]
+      if (!primary) continue
+      const source: SkillInvocationSource = { kind: 'skill-invocation', name: primary.name, form: 'instructions' }
       injections.push(createUserMessage({
-        content: [{ type: 'text', text: renderSkillContent(skill) }],
+        content: [{ type: 'text', text: members.map(renderSkillContent).join('\n\n') }],
         source,
       }))
     }

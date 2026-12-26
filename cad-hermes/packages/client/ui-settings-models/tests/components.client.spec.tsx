@@ -382,18 +382,15 @@ it('shows only the administered model catalog in HALV CAD settings', async () =>
   vi.stubGlobal('__HALV_CAD_DESKTOP__', true)
   try {
     const scripted = scriptedFace()
-    const provider = { provider: 'halv-managed', displayName: 'HALV CAD', settingsNs: 'llm-pi-ai',
-      settingsPath: ['providers', 'halv-managed'] }
-    const entries = await scripted.face.llm.listConfigurableProviders()
-    if (!entries.ok) throw new Error('Expected the provider fixture')
-    scripted.face.llm.listConfigurableProviders.mockResolvedValue(remoteOk([...entries.value, provider]))
-    const base = { providers: { 'halv-managed': { models: [{ id: 'managed-one', name: 'Managed model' }] } } }
-    scripted.face.settings.describe.mockResolvedValue(remoteOk({
-      writable: true, hasDocument: false, namespaces: wireNamespaces().map(view =>
-        view.ns === 'llm-pi-ai' ? { ...view, base, value: base } : view),
-    }))
+    Object.assign(ctxWith(scripted.face).remote.models, {
+      catalog: async () => remoteOk({ failures: [], groups: [
+        { id: 'halv-managed', models: [{ id: 'managed-one', name: 'Managed model' }] },
+        { id: 'openai', models: [{ id: 'openai', name: 'openai' }] },
+      ] }),
+    })
     const { view } = await mountFace(scripted)
-    expect(view.getByText('Managed model')).toBeTruthy()
+    expect(await view.findByText('Managed model')).toBeTruthy()
+    expect(view.queryByText('managed-one')).toBeNull()
     expect(view.queryByText('openai')).toBeNull()
     expect(view.queryByRole('button', { name: t('add') })).toBeNull()
   } finally {

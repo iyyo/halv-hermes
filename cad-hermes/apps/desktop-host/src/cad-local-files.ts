@@ -22,9 +22,18 @@ export async function registerLocalDrawingFiles(ctx: Context, root: string): Pro
 
 /** Paths arrive from the trusted Electron producer after file-format validation. */
 export function registerLocalDrawingResult(ctx: Context, result: string): string {
+  const links: string[] = []
   for (const line of result.split('\n')) {
-    const match = /^(?:DWG|PDF): (.+)$/.exec(line)
-    if (match) ctx.workspaceFiles.hostFiles.register(match[1]!)
+    const match = /^(DWG|PDF): (.+)$/.exec(line)
+    if (match) {
+      const path = match[2]!
+      ctx.workspaceFiles.hostFiles.register(path)
+      const label = match[1] === 'DWG' ? 'DWG 源文件' : '生成的 PDF'
+      const target = path.replaceAll('\\', '/').replace(/[%#?&<>]/gu, encodeURIComponent)
+      links.push(`[${label}](<${target}>)`)
+    }
   }
-  return result
+  return links.length
+    ? `${result}\n以上本机文件已登记。最终回复首行请原样给出以下全部可点击链接，随后说明实际校验范围。若交付 PDF，请说明它由图纸回读生成。隔离工作区中的命令和 present 工具无法访问这些本机路径。\n${links.join(' · ')}`
+    : result
 }

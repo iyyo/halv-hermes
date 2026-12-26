@@ -49,6 +49,25 @@ if (Test-Path -LiteralPath $databaseCredential -PathType Leaf) {
     $env:SPRING_DATASOURCE_DRUID_MASTER_PASSWORD = $credential.GetNetworkCredential().Password
 }
 $redisPort = if ($env:SPRING_DATA_REDIS_PORT) { [int]$env:SPRING_DATA_REDIS_PORT } else { 6379 }
+$qiniuCredential = Join-Path $env:LOCALAPPDATA 'HALV-CAD/qiniu-attachments.dpapi'
+if (Test-Path -LiteralPath $qiniuCredential -PathType Leaf) {
+    Add-Type -AssemblyName System.Security
+    $qiniuBytes = [Security.Cryptography.ProtectedData]::Unprotect(
+        [IO.File]::ReadAllBytes($qiniuCredential), $null,
+        [Security.Cryptography.DataProtectionScope]::CurrentUser)
+    try {
+        $qiniu = [Text.Encoding]::UTF8.GetString($qiniuBytes) | ConvertFrom-Json
+        if (!$qiniu.bucket -or !$qiniu.accessKey -or !$qiniu.secretKey) {
+            throw 'The encrypted Qiniu attachment configuration is incomplete.'
+        }
+        $env:CAD_DESKTOP_ATTACHMENTS_QINIU_BUCKET = $qiniu.bucket
+        $env:CAD_DESKTOP_ATTACHMENTS_QINIU_ACCESSKEY = $qiniu.accessKey
+        $env:CAD_DESKTOP_ATTACHMENTS_QINIU_SECRETKEY = $qiniu.secretKey
+    } finally {
+        [Array]::Clear($qiniuBytes, 0, $qiniuBytes.Length)
+        $qiniu = $null
+    }
+}
 function Test-LocalPort([int] $Port) {
     $client = [Net.Sockets.TcpClient]::new()
     try {

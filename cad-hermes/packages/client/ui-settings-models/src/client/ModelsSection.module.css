@@ -1300,7 +1300,6 @@ select.input {
 }
 .managedRow:last-child { border-block-end: 0; }
 .managedRow .rowName { font-size: 14px; line-height: 20px; font-weight: 500; }
-.managedModelId { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
 .managedError { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
 @media (pointer: coarse) {

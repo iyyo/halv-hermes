@@ -18,7 +18,13 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 export { flangeReviewToolId, reviewManagedFlange } from './cad-managed-tool.ts'
 export const cadDraftToolName = 'halv_cad_draft'
 
-async function installedDraftSkill(): Promise<boolean> {
+export async function drawingSkillEnabled(tool = cadDraftToolName): Promise<boolean> {
+  const disabled = process.env.HALV_DESKTOP_DRAFT_DISABLED_FILE
+  if (!disabled) return true
+  const ids = process.env.HALV_DESKTOP_MANAGED_SKILL_IDS
+  const missing = (error: NodeJS.ErrnoException) => error.code === 'ENOENT'
+  if ((!ids || await access(join(ids, 'omnicad-drafting')).then(() => false, missing))
+    && await access(disabled).then(() => false, missing)) return true
   const root = process.env.HALV_DESKTOP_MANAGED_SKILLS
   if (!root) return false
   const directories = await readdir(root, { withFileTypes: true }).catch(() => [])
@@ -26,8 +32,12 @@ async function installedDraftSkill(): Promise<boolean> {
     if (!directory.isDirectory()) continue
     try {
       const manifest = JSON.parse(await readFile(join(root, directory.name, 'skill.json'), 'utf8'))
-      if (manifest.skillId === directory.name && manifest.schemaVersion === 1 && manifest.runtime?.kind === 'host-tool'
-        && Array.isArray(manifest.runtime.tools) && manifest.runtime.tools.includes(cadDraftToolName)) return true
+      if (manifest.skillId !== directory.name || manifest.schemaVersion !== 1 || manifest.runtime?.kind !== 'host-tool'
+        || !Array.isArray(manifest.runtime.tools)) continue
+      if (manifest.runtime.tools.includes(tool)) return true
+      // The original drawing release predates the separate review-draft tool.
+      if (tool === 'halv_prepare_cad_restore' && directory.name === 'omnicad-drafting'
+        && manifest.runtime.tools.includes(cadDraftToolName)) return true
     } catch {
       // Installation may have been withdrawn while the tool was starting.
     }
@@ -54,7 +64,7 @@ export function registerCadDraftTool(ctx: Context, token?: string): void {
   })
   ctx.tools.register(defineTool({
     name: cadDraftToolName,
-    description: '根据明确尺寸新绘图时使用此工具并交付 DWG 和 PDF。用户提供 PDF 并要求照图还原时改用 halv_restore_cad_pdf。用户只问 PDF 内容或尺寸时使用 halv_read_cad_pdf。优先在本机 AutoCAD 绘制，调用被拒绝时自动重试最多 3 次，仍拒绝则自动使用独立转换器出图。本工具可直接从当前隔离环境调用，由桌面宿主完成本机绘图。用户同意使用法兰样例时直接传 kind=sample，无需读取文件或提供 input。自定义图纸使用 kind=manifest，严格按 input 参数中的格式提供完整图元。仅在用户明确要求 DXF ZIP 时使用 destination=archive。',
+    description: '按用户明确尺寸新绘图，交付 DWG 源文件和 PDF。矢量单页 PDF 还原使用 halv_restore_cad_pdf。扫描 PDF 先用 halv_read_cad_pdf 识读，图片使用会话图像，再用 halv_prepare_cad_restore 保存识别稿，让用户通过会话中的确认区生成。用户只询问 PDF 内容或尺寸时使用 halv_read_cad_pdf。本工具 kind=manifest 接收完整图元清单，标注轴投影长度须与 expected 确认尺寸一致。关键尺寸没有可信基准时，结果须标明模型尺寸未校准。按工具返回的实际文件提供全部可点击链接，不调用 AutoCAD 打开图纸。桌面宿主负责本机绘制，工具可从隔离会话调用。用户同意法兰样例时传 kind=sample。只有明确要求 DXF ZIP 时使用 destination=archive。',
     environment: 'bound',
     parameters: {
       kind: { type: 'string', required: true, enum: ['sample', 'manifest', 'recipe', 'inspect', 'rebuild'], description: 'sample 为内置法兰样例，manifest 为图元清单，recipe 仅用于 DXF ZIP。inspect 本机只读分析 DWG，rebuild 整图另存 DWG 并重开对照，保留原坐标和纸空间布局。两者均通过本机文件选择器选图，无需 input。' },
@@ -69,7 +79,7 @@ export function registerCadDraftTool(ctx: Context, token?: string): void {
         '{"type":"polyline","points":[[0,0],[100,0],[100,50]],"closed":true}',
         '{"type":"spline","points":[[0,0],[50,100],[100,0]]}，至少三个点。',
         '{"type":"text","insert":[0,60],"text":"法兰","height":5}',
-        '{"type":"linear_dimension","start":[0,0],"end":[100,0],"base":[50,-20],"angle":0}',
+        '{"type":"linear_dimension","start":[0,0],"end":[100,0],"base":[50,-20],"angle":0,"expected":100}，expected 只填写已确认尺寸。angle 默认 0，竖向标注填 90。',
         'radius 和 height 必须大于零。坐标绝对值、半径和字高至多 1000000。',
         '每个图元可选 layer 字段，使用中文、字母、数字、下划线、空格或横杠，最多 64 字符。',
         '直接按上述格式构造完整图纸即可，无需通过无效调用探测字段或在隔离环境搜索本机文件。',
@@ -82,15 +92,7 @@ export function registerCadDraftTool(ctx: Context, token?: string): void {
       render: (args, result) => [{ type: 'text', text: args.destination === 'archive' ? `已生成 DXF 压缩包 ${result}` : result }],
     },
     async execute({ kind, input, destination }, exec) {
-      const disabledFile = process.env.HALV_DESKTOP_DRAFT_DISABLED_FILE
-      if (disabledFile) {
-        const enabled = await access(disabledFile).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT')
-        const ids = process.env.HALV_DESKTOP_MANAGED_SKILL_IDS
-        const managed = ids && await access(join(ids, 'omnicad-drafting')).then(() => true, () => false)
-        if ((managed || !enabled) && !await installedDraftSkill()) {
-          throw new ToolContextUnavailableError('CAD 图纸技能已关闭，请在技能页启用。')
-        }
-      }
+      if (!await drawingSkillEnabled()) throw new ToolContextUnavailableError('请在技能页启用工程制图与识读。')
       if (kind === 'inspect' || kind === 'rebuild') {
         if (destination === 'archive' || input !== undefined) throw new ToolArgsError(['选取本机 DWG 时只需提供 kind。'])
         return registerLocalDrawingResult(ctx, await requestLocalCad('', exec.signal, exec.agent?.session?.id ?? '', kind))

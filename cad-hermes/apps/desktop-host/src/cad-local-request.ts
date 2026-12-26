@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 /** Removes listeners on reply, IPC loss, cancellation or timeout. Drawing is never retried. */
 export function requestLocalCad(input: string, signal: AbortSignal, sessionId: string,
-  operation: 'draw' | 'inspect' | 'rebuild' | 'maiyulao-inspect' | 'maiyulao-stats' | 'parametric-modeling' = 'draw'): Promise<string> {
+  operation: 'draw' | 'inspect' | 'rebuild' | 'maiyulao-inspect' | 'maiyulao-stats' | 'parametric-modeling' | 'restore-result' | 'restore-draft' = 'draw'): Promise<string> {
   signal.throwIfAborted()
   if (!process.send || !process.connected) return Promise.reject(new Error('本机 CAD 需要通过 HALV CAD 桌面端调用'))
   const requestId = randomUUID()
@@ -25,8 +25,9 @@ export function requestLocalCad(input: string, signal: AbortSignal, sessionId: s
       else finish(new Error('本机 CAD 返回结果无效'))
     }
     // Modeling can wait 45 seconds for confirmation before starting its 210-second execution.
-    const timeoutMs = operation === 'parametric-modeling' ? 275_000 : 250_000
-    const timer = setTimeout(() => finish(new Error('等待 CAD 结果超时，请检查 CAD 后再重试')), timeoutMs)
+    // Drawing runs build, conversion and PDF export with a 90-second limit each.
+    const timeoutMs: Partial<Record<typeof operation, number>> = { 'parametric-modeling': 275_000, draw: 285_000 }
+    const timer = setTimeout(() => finish(new Error('等待 CAD 结果超时，请检查 CAD 后再重试')), timeoutMs[operation] ?? 250_000)
     process.on('message', onMessage)
     process.once('disconnect', onDisconnect)
     signal.addEventListener('abort', onAbort, { once: true })

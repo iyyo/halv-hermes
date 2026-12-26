@@ -3,14 +3,32 @@ import { execFile } from 'node:child_process'
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
+import { z } from 'zod'
 import type { Context } from '@deepseek-ai/cordis'
 import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { registerLocalDrawingResult } from './cad-local-files.ts'
+import { requestLocalCad } from './cad-local-request.ts'
 
 export const cadVectorRestoreToolName = 'halv_restore_cad_pdf'
 const run = promisify(execFile)
+
+const readbackReport = z.object({
+  modelEntities: z.number().int().positive(),
+  dimensionsMm: z.array(z.number().positive()),
+})
+
+/** Describe only measurements verified on the converted DWG. */
+export function vectorSummary(report: unknown, calibrated: boolean): string {
+  const { modelEntities, dimensionsMm } = readbackReport.parse(report)
+  const result = `已生成整页可编辑 DWG，模型空间回读 ${modelEntities} 个图元。`
+  if (!calibrated) return result + '按 PDF 纸面比例还原，实物尺寸未校准。'
+  if (!dimensionsMm.length) throw new Error('缺少尺寸回读数据。')
+  const sizes = [...new Set(dimensionsMm)].sort((a, b) => b - a).join('、')
+  return result + `已核对 ${dimensionsMm.length} 处间距（${sizes} mm）。`
+    + '原标注为独立线条和文字，整图 1:1 精度及装配关系尚未验证。'
+}
 
 /** Select the current turn's only PDF, or a uniquely named historical upload when specified. */
 export function selectDrawingPdf(session: Agent['session'], name?: string, digest?: string): FileAttachmentRef {
@@ -98,13 +116,13 @@ export function registerCadVectorRestore(ctx: Context): void {
             throw new ToolArgsError(['此 PDF 暂不支持整页矢量转换。请直接用 halv_read_cad_pdf 读取原附件，识别尺寸和可重绘范围；无法核实的比例请向用户确认。'])
           }
           stage = '生成 DWG'
-          await run(converter, ['-o', dwg, dxf], options)
+          await run(python, [join(scripts, 'cad_native_conversion.py'), dxf, dwg,
+            '--converter', converter, '--fit-sheet'], { ...options, timeout: 75_000 })
           stage = '回读 DWG 并校验版面'
           await run(join(dirname(converter), 'dwg2dxf.exe'), ['-o', readback, dwg], options)
-          await run(python, [join(scripts, 'verify_vector_sheet.py'), readback, pdf, dxf], options)
-          summary = result.mode === 'calibrated'
-            ? '已回读整页、两张视图和关键标注坐标。八孔分布、球体与阀座装配位置仍待校核。'
-            : '已按 PDF 纸面比例生成整页可编辑图并回读。模型实际尺寸尚未校准，请先用 halv_read_cad_pdf 核对比例和尺寸，不能宣称实物 1:1。'
+          const verified = await run(python, [join(scripts, 'verify_vector_sheet.py'), readback, pdf, dxf],
+            { ...options, timeout: 90_000 })
+          summary = vectorSummary(JSON.parse(verified.stdout), result.mode === 'calibrated')
           if ((await stat(dwg)).size < 1024 || (await stat(pdf)).size < 1024) throw new Error('还原结果不完整。')
           await Promise.all([source, dxf, readback].map(path => rm(path)))
         } catch (error) {
@@ -113,7 +131,9 @@ export function registerCadVectorRestore(ctx: Context): void {
           if (error instanceof ToolArgsError) throw error
           throw new ToolContextUnavailableError(`${stage}失败。`, { cause: error })
         }
-        return registerLocalDrawingResult(scope, `${summary}\nDWG: ${dwg}\nPDF: ${pdf}`)
+        const delivery = await requestLocalCad(JSON.stringify({ dwgPath: dwg, pdfPath: pdf, summary }),
+          signal, agent.session.id, 'restore-result').catch(() => '图纸已生成，结果卡暂不可用')
+        return registerLocalDrawingResult(scope, `${summary}\n${delivery}\nDWG: ${dwg}\nPDF: ${pdf}`)
       },
     })), 'HALV CAD vector restore')
   })

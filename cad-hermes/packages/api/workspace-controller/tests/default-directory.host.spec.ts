@@ -3,6 +3,16 @@ import type { NativeCommandRunner } from '@deepseek-ai/dsh-native-command'
 import { defaultWorkspaceDirectory, validateDocumentsDirectory } from '../src/default-directory.ts'
 
 describe('system Documents directory', () => {
+  it('uses the HALV CAD directory for a new managed desktop workspace', async () => {
+    vi.stubEnv('HALV_DESKTOP_ISOLATED', '1')
+    try {
+      await expect(defaultWorkspaceDirectory('D:\\Documents', new AbortController().signal, { platform: 'win32' }))
+        .resolves.toBe('D:\\Documents\\HALV CAD\\default-workspace')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it.each([
     ['darwin', '/Users/a/文档/\n', '/Users/a/文档/deepseek-harness/default-workspace', 'osascript'],
     ['win32', 'D:\\Redirected Documents\r\n', 'D:\\Redirected Documents\\deepseek-harness\\default-workspace', 'powershell.exe'],

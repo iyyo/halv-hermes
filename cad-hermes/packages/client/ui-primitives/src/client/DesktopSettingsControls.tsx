@@ -3,6 +3,7 @@ import { Select } from '@animate-ui/react/primitives/base-ui/select'
 import { Toggle } from '@animate-ui/react/primitives/base-ui/toggle'
 import { ToggleGroup } from '@animate-ui/react/primitives/base-ui/toggle-group'
 import { Button } from '@animate-ui/react/primitives/buttons/button'
+import { DatePicker, Dialog, Group, Popover } from 'react-aria-components'
 import { IconChevronDownOutlineRegular } from './icons/index.tsx'
 import css from './DesktopSettingsControls.module.css'
 
@@ -15,7 +16,13 @@ export { Calendar, CalendarGrid, CalendarCell, Heading as CalendarHeading, Butto
 export { I18nProvider as CalendarLocale } from 'react-aria-components/I18nProvider'
 export { parseDate as parseCalendarDate } from '@internationalized/date'
 
+/** React Aria picker parts that share selection, overlay and focus with Calendar. */
+export const DesktopDatePicker = { Root: DatePicker, Group, Popover, Dialog } as const
+
 interface Choice<T extends string> { value: T; label: ReactNode }
+
+/** Shared appearance for native settings buttons that own their menu behavior. */
+export const desktopSettingsControlClassName = css.control
 
 export function DesktopSettingsToggle<T extends string>({ label, value, choices, onChange }: {
   label: string; value: T; choices: readonly Choice<T>[]; onChange(value: T): void
@@ -37,7 +44,7 @@ export function DesktopSettingsSelect<T extends string>({ label, value, choices,
     <Select.Trigger ref={node => { if (node) setContainer(node.closest<HTMLElement>('[data-shortcut-modal="settings"]') ?? undefined) }}
       aria-label={label} className={css.control}>
       {choices.find(choice => choice.value === value)?.label ?? placeholder ?? value}
-      <Select.Icon><IconChevronDownOutlineRegular size={14} /></Select.Icon>
+      <Select.Icon className={css.selectIcon}><IconChevronDownOutlineRegular size={14} /></Select.Icon>
     </Select.Trigger>
     <Select.Portal {...(container ? { container } : {})}>
       <Select.Positioner align="end" sideOffset={4} alignItemWithTrigger={false} className={css.positioner}>

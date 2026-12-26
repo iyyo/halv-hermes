@@ -1,29 +1,43 @@
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { Context } from '@deepseek-ai/cordis'
-import type { NativeFileApplication } from '@deepseek-ai/dsh-api-remotes/client'
+import type { DesktopFileActions } from '@deepseek-ai/dsh-client-ui-file-actions/types'
 import type {} from '@deepseek-ai/dsh-api-workspace-files/remote'
 import type { OpenInAppOutcome } from './outcome.ts'
+import { sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 
-interface CadDownload {
-  openCad(request: { name: string; bytes: Uint8Array }): Promise<{ status: 'opened'; path: string; entityCount: number }>
+/** The desktop drawing controls live in a separate React root beside the composer. */
+export function registerCadPdfPreview(ctx: Context): void {
+  if (!('__HALV_CAD_DESKTOP__' in globalThis)) return
+  const preview = (event: Event) => {
+    if (!(event instanceof CustomEvent) || event.defaultPrevented) return
+    const { sessionId, path } = event.detail ?? {}
+    if (typeof sessionId !== 'string' || typeof path !== 'string' || !/\.pdf$/iu.test(path)) return
+    const session = Object.values(ctx.sessions.list.getSnapshot().byId).find(row => row.id === sessionId)
+    if (!session || !session.retainedBy.mainView) return
+    ctx.sidebarRight.openResourceIn(session.id, sessionFileAddress(session.id, path), { destination: 'sidebar' })
+    event.preventDefault()
+  }
+  ctx.effect(() => {
+    window.addEventListener('halv-cad-preview-pdf', preview)
+    return () => window.removeEventListener('halv-cad-preview-pdf', preview)
+  }, 'open-in-app: desktop drawing preview')
 }
 
 /** Read through the owning Session before handing original CAD bytes to Desktop. */
 export function cadFileActions(ctx: Context, sessionId: SessionId) {
-  const desktop = (window as Window & { dshDesktop?: { fileActions?: CadDownload } }).dshDesktop?.fileActions
+  const desktop = (window as Window & { dshDesktop?: { fileActions?: Pick<DesktopFileActions, 'openCad'> } }).dshDesktop?.fileActions
   return {
     supports: (path: string) => desktop !== undefined && /\.(dxf|dwg)$/i.test(path),
-    applications(path: string): readonly NativeFileApplication[] | undefined {
-      return this.supports(path) ? [{ id: 'halv-local-autocad', name: 'AutoCAD', default: true, icon: null }] : undefined
-    },
-    async open(path: string): Promise<OpenInAppOutcome> {
-      if (desktop === undefined) throw new Error('请在 HALV CAD 桌面端打开图纸')
+    async reveal(path: string): Promise<OpenInAppOutcome> {
+      if (desktop === undefined) throw new Error('请在 HALV CAD 桌面端保存图纸')
       const result = await ctx.remote.workspaceFiles.readBytes(sessionId, path, {}, AbortSignal.timeout(60_000))
       if (!result.ok) throw new Error('读取图纸失败，请检查会话工作区连接和文件权限')
       const bytes = new Uint8Array(result.value.data)
-      if (bytes.byteLength === 0) throw new Error('图纸文件为空，无法打开')
+      if (bytes.byteLength === 0) throw new Error('图纸文件为空，无法保存')
       await desktop.openCad({ name: path.split(/[\\/]/).pop() || 'drawing.dxf', bytes })
-      return { kind: 'opened' }
+      return { kind: 'revealed' }
     },
   }
 }

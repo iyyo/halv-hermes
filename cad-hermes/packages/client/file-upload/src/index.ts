@@ -17,6 +17,16 @@ import type {
 export type * from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /** @mode serial
+     * @param attachment - Stored attachment awaiting a staged receipt.
+     * @param signal - Upload cancellation, when supplied by the transport.
+     */
+    'file-upload/stored'(attachment: StagedAttachment, signal?: AbortSignal): Promise<void>
+  }
+}
+
+declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Host storage and staged-receipt service for browser file and image uploads. */
     fileUploads: FileUploads
@@ -116,7 +126,8 @@ export class FileUploads extends TypertRemoteService {
       data: request.data,
       ...(request.name === undefined ? {} : { name: request.name }),
     }))
-    return { receiptId: this.stage(agent, { type: 'file', attachment: file }), file }
+    const receiptId = await this.stageStored(agent, { type: 'file', attachment: file }, signal)
+    return { receiptId, file }
   }
 
   /**
@@ -136,7 +147,8 @@ export class FileUploads extends TypertRemoteService {
       ...(request.signal === undefined ? {} : { signal: request.signal }),
       ...(request.name === undefined ? {} : { name: request.name }),
     }))
-    return { receiptId: this.stage(agent, { type: 'file', attachment: file }), file }
+    const receiptId = await this.stageStored(agent, { type: 'file', attachment: file }, request.signal)
+    return { receiptId, file }
   }
 
   /**
@@ -182,7 +194,8 @@ export class FileUploads extends TypertRemoteService {
       // saveImages returns one reference per input, in input order.
       return { type: 'image' as const, attachment: refs[0] as ImageAttachmentRef, encodedBytes: data.byteLength }
     })
-    return { receiptId: this.stage(agent, staged), image: staged.attachment }
+    const receiptId = await this.stageStored(agent, staged, request.signal)
+    return { receiptId, image: staged.attachment }
   }
 
   /**
@@ -251,8 +264,11 @@ export class FileUploads extends TypertRemoteService {
     }
   }
 
-  /** Stage one stored upload under a new receipt for the Agent's exact Session. */
-  private stage(agent: Agent, attachment: StagedAttachment): FileUploadReceiptId {
+  /** Complete registered storage work before issuing the Session's upload receipt. */
+  private async stageStored(agent: Agent, attachment: StagedAttachment, signal?: AbortSignal): Promise<FileUploadReceiptId> {
+    signal?.throwIfAborted()
+    await this.ctx.serial('file-upload/stored', attachment, signal)
+    signal?.throwIfAborted()
     if (this.ctx.agents.get(agent.id) !== agent) {
       throw new RemoteError(
         'session/not-found',

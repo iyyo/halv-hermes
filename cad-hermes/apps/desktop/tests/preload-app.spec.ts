@@ -107,7 +107,7 @@ it('binds through the managed drawing IPC before inference and recovers the same
     expect(headers.get('x-cad-desktop-device')).toBe('test-device')
     if (url.pathname === '/cad/desktop/drawing-jobs') {
       bindIds.push(payload.jobId)
-      return reject ? new Response(null, { status: 409 }) : Response.json({ code: 200, data: { profileVersion: 2, protocolVersion: 1 } })
+      return reject ? new Response(null, { status: 409 }) : Response.json({ code: 200, data: { profileVersion: 2, protocolVersion: 1, toolIds: [] } })
     }
     expect(url.pathname).toBe('/cad/desktop/v1/chat/completions')
     planIds.push(headers.get('x-cad-job-id') ?? '')
@@ -199,7 +199,7 @@ it('accepts during a slow binding and prevents late planning from replacing a ca
     if (url.pathname === '/cad/desktop/drawing-jobs') {
       bindingSignal = options.signal
       if (delayBinding) return new Promise<Response>(resolve => { finishBinding = resolve })
-      return Response.json({ code: 200, data: { profileVersion: 2, protocolVersion: 1 } })
+      return Response.json({ code: 200, data: { profileVersion: 2, protocolVersion: 1, toolIds: [] } })
     }
     planningSignals.push(options.signal as AbortSignal)
     planningCalls += 1
@@ -235,7 +235,7 @@ it('accepts during a slow binding and prevents late planning from replacing a ca
     await send({ action: 'cancel', sessionId, jobId })
     expect(bindingSignal?.aborted).toBe(true)
     delayBinding = false
-    finishBinding(Response.json({ code: 200, data: { profileVersion: 2, protocolVersion: 1 } }))
+    finishBinding(Response.json({ code: 200, data: { profileVersion: 2, protocolVersion: 1, toolIds: [] } }))
     await vi.waitFor(async () => {
       const read = await send({ action: 'read', sessionId, jobId, afterSeq: 0 }) as { phase: string; snapshot: { phase: string } }
       expect(read.phase).toBe('cancelled')
@@ -304,7 +304,7 @@ it('returns after job acceptance and persists each SSE text delta before rendere
   })
   vi.stubGlobal('fetch', vi.fn(async (url: URL, options: RequestInit) => {
     if (url.pathname === '/cad/desktop/drawing-jobs') {
-      return Response.json({ code: 200, data: { profileVersion: 7, protocolVersion: 1 } })
+      return Response.json({ code: 200, data: { profileVersion: 7, protocolVersion: 1, toolIds: [] } })
     }
     expect(url.pathname).toBe('/cad/desktop/v1/chat/completions')
     expect(new Headers(options.headers).get('x-cad-job-id')).toBeTruthy()

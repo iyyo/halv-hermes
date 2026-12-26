@@ -1,6 +1,6 @@
 /** Native desktop file operations after verification through the Host filesystem. */
 import { hostname } from 'node:os'
-import { resolve } from 'node:path'
+import { extname, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-fs'
 import { canOpenNativePath, nativeFileManager, nativeFileApplications, openNativeFileApplication, openNativeAssociatedPath, revealNativePath } from '@deepseek-ai/dsh-native-command'
@@ -38,6 +38,7 @@ export class DesktopFiles extends TypertRemoteService {
   private readonly openFileApplication: typeof openNativeFileApplication
   private readonly revealPath: (path: string, signal: AbortSignal) => Promise<void>
   private readonly canOpenPath: () => boolean
+  private readonly revealOnly = new Set<string>()
 
   /**
    * @param ctx - Host context carrying the composed filesystem.
@@ -52,6 +53,14 @@ export class DesktopFiles extends TypertRemoteService {
     this.revealPath = internals.revealPath ?? revealNativePath
     this.canOpenPath = internals.canOpenPath
       ?? (() => config.nativeOpen ?? (internals.openPath !== undefined || canOpenNativePath()))
+  }
+
+  /**
+   * Limit a desktop profile's file types to file-manager navigation, including older clients.
+   * @param extensions - File extensions including the leading dot.
+   */
+  restrictToReveal(extensions: readonly string[]): void {
+    for (const extension of extensions) this.revealOnly.add(extension.toLowerCase())
   }
 
   /**
@@ -86,7 +95,7 @@ export class DesktopFiles extends TypertRemoteService {
   ): Promise<DesktopFileOpenValue> {
     try {
       const path = await this.verifyDesktopPath(request.path, signal)
-      if (request.action === 'reveal') await this.revealPath(path, signal)
+      if (request.action === 'reveal' || this.revealOnly.has(extname(path).toLowerCase())) await this.revealPath(path, signal)
       else if (request.application !== undefined) await this.openFileApplication(path, request.application, signal)
       else await this.openPath(path, signal)
       return { opened: true }
@@ -116,6 +125,7 @@ export class DesktopFiles extends TypertRemoteService {
     if (!this.canOpenPath()) return []
     try {
       const path = await this.verifyDesktopPath(request.path, signal)
+      if (this.revealOnly.has(extname(path).toLowerCase())) return []
       return await this.fileApplications(path, signal)
     } catch (error: unknown) {
       if (signal.aborted) throw new RemoteError('gateway/cancelled', 'application query was aborted', {})

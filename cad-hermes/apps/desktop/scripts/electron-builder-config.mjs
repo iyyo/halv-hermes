@@ -150,7 +150,7 @@ export function createElectronBuilderConfig(
       ...(cadOrigin ? { cadHermesManagementOrigin: cadOrigin } : {}),
       ...(cadManual ? { cadHermesManagementOrigin: 'https://49.232.56.91:18443', cadHermesManualInstaller: true } : {}),
       ...(cadLocalTest ? { cadHermesLocalInstaller: true } : {}),
-      ...(halvBrand ? { author: { name: 'HALV' } } : {}),
+      ...(halvBrand ? { productName: resolveDesktopProductName(env), author: { name: 'HALV' } } : {}),
       dshDesktopUpdateChannel: update?.channel ?? resolveDesktopUpdateChannel(env),
       ...(policy === undefined ? {} : { dshMandatoryUpdatePolicy: policy }),
       ...buildVersion === productVersion ? {} : { version: buildVersion },
@@ -174,7 +174,7 @@ export function createElectronBuilderConfig(
       })
       const strings = renderInstallerStrings(readInstallerLocales())
       await writeFile(join(buildPaths.root, 'installer-ui', 'strings.nsh'),
-        halvBrand ? strings.replaceAll('DeepSeek Harness', 'HALV') : strings, 'utf8')
+        halvBrand ? strings.replaceAll('DeepSeek Harness', 'HALV CAD') : strings, 'utf8')
       if (windowsSigner !== undefined) {
         await windowsSigner({ path: join(buildPaths.root, 'installer-ui', 'window-frame.dll'), hash: 'sha256', isNest: false })
       }

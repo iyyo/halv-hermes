@@ -3,6 +3,15 @@
 import { installFileActions } from './file-actions.ts'
 import { configureCadRequestLog, logCadRequest } from './cad-request-log.ts'
 import { createLocalCadChannel } from './cad-local-drawing.ts'
+import { CadLocalResultStore } from './cad-local-result-store.ts'
+import type { LocalDrawingFiles } from './cad-local-delivery.ts'
+import { downloadLocalDrawing } from './cad-file-open.ts'
+import { configureCadRuntimeEnvironment } from './cad-runtime-environment.ts'
+import { saveCadRestoreDraft } from './cad-restore-recognition-journal.ts'
+import { CadRestoreController } from './cad-restore-controller.ts'
+import { CadRestoreGeneration } from './cad-restore-generation.ts'
+import { saveCadRestoreSourceImages, readCadRestoreSourceImage } from './cad-restore-source-images.ts'
+import { parseCadRestoreRecognition } from './cad-restore-recognition.ts'
 import { runParametricModeling } from './parametric-modeling.ts'
 import { archiveDrawing } from './cad-activity-archive.ts'
 import { configurationFailure, channelSaveFailure, configurationMessage } from './update-configuration.ts'
@@ -11,7 +20,7 @@ import { DesktopUpdateSettings, type DesktopUpdateConfigVersion } from './update
 import { isDesktopUpdateChannel } from './settings-file.ts'
 import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/types'
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
-import { access, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -43,10 +52,12 @@ import { registerCadAccountUsage } from './cad-account-usage.ts'
 import { readDeviceInfo } from './device-info.ts'
 import { desktopUpdateReadyConfirmation, formatDesktopMessage, resolveDesktopLocale, resolveDesktopStartupLocale } from './locale.ts'
 import type { DesktopMessages } from './locale.ts'
+import { cadLocale, CAD_PRODUCT } from './cad-brand.ts'
 import { claimDesktopSingleInstance } from './single-instance.ts'
 import { DesktopUpdateCoordinator } from './update-coordinator.ts'
 import { authorizeCadDesktop, cadManagementAccess, cadManagementOrigin, requestCadManagement, type CadManagementAccess } from './cad-management.ts'
 import { CadSkillPackages } from './cad-skill-packages.ts'
+import { cadSkillGroups } from './cad-skill-groups.ts'
 import { CadDrawingIpc } from './cad-drawing-ipc.ts'
 import { createDrawingPlanner } from './cad-drawing-planner.ts'
 import { startCadModelProvider } from './cad-model-provider.ts'
@@ -109,19 +120,13 @@ const desktopStarted = performance.now()
 logCadRequest('desktop_start', {})
 
 function currentDesktopLocale(): ReturnType<typeof resolveDesktopLocale> {
-  const locale = resolveDesktopLocale(windowsLanguage ?? app.getLocale())
-  const productName = desktopProductName()
-  return productName === 'DeepSeek Harness' ? locale : {
-    ...locale,
-    messages: { ...locale.messages, aboutProduct: productName },
-  }
+  return productLocale(resolveDesktopLocale(windowsLanguage ?? app.getLocale()))
 }
 function isHalvBrandedDesktop(): boolean {
-  return process.env.HALV_DESKTOP_BRAND === '1' || app.getName().startsWith('HALV')
+  return process.env.HALV_DESKTOP_BRAND === '1' || app.name.startsWith('HALV')
 }
-function desktopProductName(): string {
-  if (!isHalvBrandedDesktop()) return 'DeepSeek Harness'
-  return process.env.HALV_DESKTOP_BRAND === '1' ? 'HALV' : app.getName()
+function productLocale(locale: ReturnType<typeof resolveDesktopLocale>) {
+  return isHalvBrandedDesktop() ? cadLocale(locale) : locale
 }
 /** Quit without the task confirmation; the caller has already decided the application must stop. */
 function quitWithoutConfirmation(): void {
@@ -179,7 +184,7 @@ function persistCrashReport(error: unknown, source: CrashReportSource): Promise<
     ...(error instanceof DesktopHostFatalError && error.diagnostic !== undefined ? { hostDiagnostic: error.diagnostic } : {}),
     rendererConsole: rendererConsole.snapshot(),
     app: {
-      name: app.name, version: app.getVersion(), platform: process.platform, arch: process.arch,
+      name: isHalvBrandedDesktop() ? CAD_PRODUCT : app.name, version: app.getVersion(), platform: process.platform, arch: process.arch,
       electron: process.versions.electron, node: process.versions.node, locale: currentDesktopLocale().id,
     },
     time: new Date(),
@@ -280,7 +285,7 @@ function chromeFallbackFill(): string {
 
 function createWindow(preload: string, show = false, primary = false): BrowserWindow {
   const window = new BrowserWindow({
-    title: 'HALV CAD',
+    title: CAD_PRODUCT,
     width: 1280,
     height: 820,
     minWidth: 520,
@@ -401,6 +406,7 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
 }
 
 async function main(): Promise<void> {
+  if (process.platform === 'win32') configureCadRuntimeEnvironment(process.env)
   configureCadRequestLog(app.getPath('logs'))
   let workspaceWindowCreated = false
   app.on('window-all-closed', () => {
@@ -444,6 +450,7 @@ async function main(): Promise<void> {
     managementAccess = origin === undefined ? undefined : await cadManagementAccess()
     await previousModels?.dispose()
     hostEnvironment = { ...shellEnvironment }
+    if (process.platform === 'win32') configureCadRuntimeEnvironment(hostEnvironment)
     delete hostEnvironment.HALV_DESKTOP_MODEL_PATCH
     delete hostEnvironment.HALV_DESKTOP_MODEL_TOKEN
     Object.assign(hostEnvironment, managedModels?.environment)
@@ -451,6 +458,7 @@ async function main(): Promise<void> {
     hostEnvironment.HALV_DESKTOP_DRAWINGS_ROOT = app.getPath('documents')
     hostEnvironment.HALV_DESKTOP_MANAGED_SKILLS = skillPackages.active
     hostEnvironment.HALV_DESKTOP_MANAGED_SKILL_IDS = skillPackages.managedIds
+    hostEnvironment.HALV_DESKTOP_SKILL_GROUPS = JSON.stringify(cadSkillGroups.filter(group => group.ids.length > 1))
     hostEnvironment.HALV_DESKTOP_SKILL_DIR = app.isPackaged
       ? join(process.resourcesPath, 'halv', 'skills')
       : join(app.getAppPath(), '..', '..', 'skills')
@@ -494,8 +502,8 @@ async function main(): Promise<void> {
   const updatePresentation = (state: DesktopUpdateState) => ({ ...presentDesktopUpdate(state),
     ...(channelState?.error === undefined ? {} : { configurationError: channelState.error }) })
   const systemLanguages = app.getPreferredSystemLanguages()
-  let locale = windowsLanguage === undefined
-    ? resolveDesktopStartupLocale(null, systemLanguages) : resolveDesktopLocale(windowsLanguage)
+  const startupLocale = (preference: string | null) => productLocale(resolveDesktopStartupLocale(preference, systemLanguages))
+  let locale = windowsLanguage === undefined ? startupLocale(null) : currentDesktopLocale()
   windowsLanguage = locale.id
   let mandatoryPolicy: DesktopMandatoryUpdatePolicy | undefined
   let mandatoryUI: DesktopMandatoryUpdateWindow | undefined
@@ -565,24 +573,44 @@ async function main(): Promise<void> {
   }
   const textures = createDesktopSharedTextures(app.getAppPath(), () => mainWindow)
   const cadNative = new CadNativeReadiness()
-  const localCadResults = new Map<string, { jobId: string; dwgPath: string; pdfPath: string }>()
+  const localCadResultStore = new CadLocalResultStore(
+    join(app.getPath('userData'), 'cad-local-results'), app.getPath('documents'))
+  const publishLocalResult = (sessionId: string, jobId: string) => {
+    const result = localCadResultStore.current(sessionId)
+    if (result?.jobId === jobId && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(DESKTOP_IPC.cadDrawingEvent, { sessionId, jobId, seq: 0,
+        type: 'local-completed', text: result.summary, hasPdf: Boolean(result.pdfPath) })
+    }
+  }
+  const completeLocalDrawing = async (sessionId: string, jobId: string, files: LocalDrawingFiles, summary: string) => {
+    const result = { jobId, dwgPath: files.dwgPath, pdfPath: files.pdfPath, summary }
+    try {
+      await localCadResultStore.save(sessionId, result)
+    } catch (_error) {
+      console.error('cad_local_result_store_failed')
+      result.summary += ' 本机结果恢复记录失败，重启后任务卡不会恢复。'
+    }
+    publishLocalResult(sessionId, jobId)
+  }
+  const restoreDraftDirectory = join(app.getPath('userData'), 'cad-restore-drafts')
+  const restoreDraftLimits = {
+    maxJournalBytes: 4 * 1024 * 1024, maxEvents: 64, maxSourceFileBytes: 100 * 1024 * 1024,
+    maxSourceFiles: 1, maxPages: 4, maxEntities: 2000, maxDimensions: 2000,
+    maxReviewChangesPerEvent: 4001, maxCoordinateMagnitude: 1e6, maxTextLength: 2000,
+  }
+  const publishRestore = (sessionId: string, jobId: string) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(DESKTOP_IPC.cadDrawingEvent,
+      { sessionId, jobId, seq: 0, type: 'restore-updated' })
+  }
   const localCadChannel = createLocalCadChannel(app.getPath('documents'), join(
     development ? join(app.getAppPath(), '..', '..', 'skills') : join(process.resourcesPath, 'halv', 'skills'),
     'omnicad-drafting', 'scripts', 'deliver_drawing.py',
-  ), (sessionId, jobId, text, completed) => {
+  ), (sessionId, jobId, text) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send(DESKTOP_IPC.cadDrawingEvent, { sessionId, jobId, seq: 0,
-        type: completed ? 'local-completed' : 'local-progress', text })
+        type: 'local-progress', text })
     }
-  }, (sessionId, jobId, files) => {
-    localCadResults.set(sessionId, { jobId, ...files })
-    void archiveDrawing(jobId, files.dwgPath, files.pdfPath).catch(_archiveError => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send(DESKTOP_IPC.cadDrawingEvent, { sessionId, jobId, seq: 0,
-          type: 'local-completed', text: '图纸已保存在本机，后台归档失败' })
-      }
-    })
-  }, async (includeDxf) => {
+  }, completeLocalDrawing, async (includeDxf) => {
     const options = { title: '选择要分析的 CAD 图纸', properties: ['openFile' as const],
       filters: [{ name: 'CAD 图纸', extensions: includeDxf ? ['dwg', 'dxf'] : ['dwg'] }] }
     const selection = mainWindow && !mainWindow.isDestroyed()
@@ -610,20 +638,40 @@ async function main(): Promise<void> {
       await checkAvailability()
       return !quitting
     })
-  })
+  }, completeLocalDrawing, async (sessionId, requestId, input) => {
+    if (!input || typeof input !== 'object' || !('recognition' in input) || !('sourceEventSeq' in input)) throw new Error('识别稿结构无效。')
+    const recognition = parseCadRestoreRecognition(input.recognition, restoreDraftLimits)
+    await saveCadRestoreSourceImages(restoreDraftDirectory, sessionId, requestId,
+      'pageImages' in input ? input.pageImages : [], recognition)
+    const draft = await saveCadRestoreDraft(restoreDraftDirectory, sessionId, requestId,
+      { sourceEventSeq: input.sourceEventSeq, recognition }, restoreDraftLimits)
+    publishRestore(sessionId, draft.jobId)
+    return `识别稿已保存。请在会话下方的图纸识别确认区核对尺寸并生成 DWG。编号 ${draft.jobId}，修订 ${draft.revision}。`
+  }, (sessionId, jobId) => ({
+    save: (drawing, preview) => archiveDrawing(jobId, drawing, preview),
+    failed(error) {
+      console.error('cad_local_archive_failed', error instanceof Error ? error.name : 'unknown')
+      const result = localCadResultStore.current(sessionId)
+      if (result?.jobId === jobId) {
+        result.summary += ' 后台归档失败，图纸已保存在本机。'
+        publishLocalResult(sessionId, jobId)
+      }
+    },
+  }))
+  const restoreGeneration = new CadRestoreGeneration(join(app.getPath('userData'), 'cad-restore-execution'), localCadChannel.draw, publishRestore)
+  const restoreController = new CadRestoreController(restoreDraftDirectory, restoreDraftLimits, restoreGeneration, publishRestore)
+  const inspectRestoreAwareQuit = (inspection?: Promise<{ activeTasks: boolean; scheduledTasks: boolean }>) => {
+    if (!restoreGeneration.active) return inspection
+    return (inspection ?? Promise.resolve({ activeTasks: false, scheduledTasks: false }))
+      .then(result => ({ ...result, activeTasks: true }))
+  }
   const cadSave = new CadNativeSaveRunner(cadNative, {
     archive: archiveDrawing,
     async choosePath() {
       const result = await dialog.showSaveDialog({ filters: [{ name: 'AutoCAD drawing', extensions: ['dwg'] }] })
       return result.canceled ? undefined : result.filePath
     },
-    async open(path, reveal) {
-      if (reveal) shell.showItemInFolder(path)
-      else {
-        const error = await shell.openPath(path)
-        if (error) throw new Error('cad_artifact_open_failed')
-      }
-    },
+    async open(path) { shell.showItemInFolder(path) },
   })
   const drawings = new CadDrawingIpc(join(app.getPath('userData'), 'cad-drawings'), cadNative, 1000,
     () => process.platform === 'win32' && managementAccess !== undefined, createDrawingPlanner(cadManagementAccess, () => app.getVersion()),
@@ -635,9 +683,6 @@ async function main(): Promise<void> {
     resourcesPath: process.resourcesPath,
     userData: app.getPath('userData'),
     executable: process.execPath,
-  })
-  void cadHost.connect().catch(error => {
-    console.error(error instanceof Error && /^cad_[a-z_]+$/.test(error.message) ? error.message : 'cad_native_launch_failed')
   })
   app.on('will-quit', () => { cadHost.dispose() })
   cadNative.subscribe(() => {
@@ -713,7 +758,7 @@ async function main(): Promise<void> {
         }
       },
       updateTasks: (action: 'inspect' | 'lock' | 'unlock') => host.updateTasks(action),
-      inspectQuit: () => host.inspectQuit(),
+      inspectQuit: () => inspectRestoreAwareQuit(host.inspectQuit())!,
       resolveDragResource: (address: string, signal?: AbortSignal) => host.resolveDragResource(address, signal),
     }
   }, (state) => {
@@ -958,37 +1003,37 @@ async function main(): Promise<void> {
   ipcMain.handle(DESKTOP_IPC.cadDrawing, async (event, request: unknown) => {
     assertProductSender(event)
     if (typeof request === 'object' && request !== null && 'action' in request) {
-      if (request.action === 'local-open' && 'sessionId' in request && typeof request.sessionId === 'string'
-        && 'jobId' in request && 'format' in request && (request.format === 'dwg' || request.format === 'pdf' || request.format === 'folder')) {
-        const result = localCadResults.get(request.sessionId)
+      if (request.action === 'restore-source-image' && 'sessionId' in request && typeof request.sessionId === 'string' &&
+          'jobId' in request && typeof request.jobId === 'string' && 'pageId' in request && typeof request.pageId === 'string') {
+        return readCadRestoreSourceImage(restoreDraftDirectory, request.sessionId, request.jobId, request.pageId, restoreDraftLimits)
+      }
+      if (typeof request.action === 'string' && ['restore-drafts', 'restore-draft', 'restore-review', 'restore-generate'].includes(request.action)) {
+        return restoreController.handle(request)
+      }
+      if ((request.action === 'local-open' || request.action === 'local-download')
+        && 'sessionId' in request && typeof request.sessionId === 'string' && 'jobId' in request && 'format' in request) {
+        const result = await localCadResultStore.read(request.sessionId)
         if (!result || result.jobId !== request.jobId) throw new Error('图纸记录已失效，请使用会话中的文件路径')
-        if (request.format === 'folder') return shell.showItemInFolder(result.dwgPath)
-        const error = await shell.openPath(request.format === 'pdf' ? result.pdfPath : result.dwgPath)
-        if (error) throw new Error('无法打开图纸，请检查关联应用，或打开所在文件夹')
-        return
+        if (request.action === 'local-open' && (request.format === 'folder' || request.format === 'dwg')) {
+          return shell.showItemInFolder(result.dwgPath)
+        }
+        if (request.action === 'local-open' && request.format === 'pdf' && result.pdfPath) return result.pdfPath
+        if (request.action === 'local-download' && request.format === 'dwg') return downloadLocalDrawing(result.dwgPath)
+        if (request.action === 'local-download' && request.format === 'pdf' && result.pdfPath) return downloadLocalDrawing(result.pdfPath)
+        throw new Error('请求的图纸格式不可用。')
+      }
+      if (request.action === 'local-result' && 'sessionId' in request && typeof request.sessionId === 'string') {
+        const result = await localCadResultStore.read(request.sessionId)
+        return result ? { jobId: result.jobId, summary: result.summary, hasPdf: Boolean(result.pdfPath) } : undefined
       }
       const flag = join(app.getPath('userData'), 'cad-drafting.disabled')
-      if (request.action === 'skill-list' || request.action === 'skill-toggle') {
-        const toggle = request.action === 'skill-toggle' && 'id' in request && typeof request.id === 'string'
-          && 'enabled' in request && typeof request.enabled === 'boolean'
-          ? { id: request.id, enabled: request.enabled } : undefined
-        const builtin = toggle?.id === 'omnicad-drafting' && 'builtin' in request && request.builtin === true
-        const rows = origin ? await skillPackages.refresh(origin, builtin ? undefined : toggle) : []
-        if (rows.some(row => row.skillId === 'omnicad-drafting')) return rows
-        if (builtin && toggle) {
-          if (toggle.enabled) await rm(flag, { force: true })
-          else await writeFile(flag, '')
-        }
-        const disabled = await access(flag).then(() => true, (error: NodeJS.ErrnoException) => {
-          if (error.code === 'ENOENT') return false
-          throw error
-        })
-        return [{ skillId: 'omnicad-drafting', name: 'CAD 图纸', description: '生成可编辑的 CAD 图纸。', enabled: !disabled, builtin: true }, ...rows]
+      if (request.action === 'skill-list' || request.action === 'managed-skill-catalog') {
+        return skillPackages.catalog(origin, flag)
       }
-      if (request.action === 'managed-skill-catalog') return origin ? skillPackages.refresh(origin) : []
-      if (request.action === 'managed-skill-toggle' && origin && 'id' in request && typeof request.id === 'string'
-        && 'enabled' in request && typeof request.enabled === 'boolean') {
-        return skillPackages.refresh(origin, { id: request.id, enabled: request.enabled })
+      if (request.action === 'skill-toggle' || request.action === 'managed-skill-toggle') {
+        if (!('id' in request) || typeof request.id !== 'string' || !('enabled' in request)
+          || typeof request.enabled !== 'boolean') throw new Error('技能开关参数无效')
+        return skillPackages.catalog(origin, flag, { id: request.id, enabled: request.enabled })
       }
       if (request.action === 'draft-skill-releases') {
         const origin = cadManagementOrigin()
@@ -1008,7 +1053,8 @@ async function main(): Promise<void> {
         }),
       )
       if (request.action === 'draft-plugin-set' && 'enabled' in request && typeof request.enabled === 'boolean') {
-        return request.enabled ? rm(flag, { force: true }).then(() => true) : writeFile(flag, '').then(() => false)
+        const rows = await skillPackages.catalog(origin, flag, { id: 'omnicad-drafting', enabled: request.enabled })
+        return rows.some(row => row.skillId === 'omnicad-drafting' && row.enabled && !row.error)
       }
     }
     return cadHost.invoke(request)
@@ -1061,7 +1107,7 @@ async function main(): Promise<void> {
     const window = mainWindow
     if (window === undefined || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame
       || typeof next !== 'string') return
-    const current = resolveDesktopStartupLocale(next, systemLanguages)
+    const current = startupLocale(next)
     writeDesktopLocaleCache(app.getPath('userData'), current.id)
     if (current.id === locale.id) return
     locale = current
@@ -1353,7 +1399,7 @@ async function main(): Promise<void> {
     ? join(app.getAppPath(), isHalvBrandedDesktop() ? 'installer/assets/halv/icon.png' : 'resources/icon-windows.png')
     : join(process.resourcesPath, 'icon.png')
   app.setAboutPanelOptions({
-    applicationName: desktopProductName(),
+    applicationName: currentDesktopLocale().messages.aboutProduct,
     applicationVersion: app.getVersion(),
     // The release has no separate build number; omit Electron's bundle version.
     version: '',
@@ -1430,9 +1476,10 @@ async function main(): Promise<void> {
     devToolsF12Shortcut,
   ]
   const refreshApplicationMenu = (): void => {
+    const appLabel = isHalvBrandedDesktop() ? CAD_PRODUCT : app.name
     Menu.setApplicationMenu(Menu.buildFromTemplate(process.platform === 'win32'
       ? windowsDevToolsShortcuts : [{
-        label: darwin ? app.name : currentDesktopLocale().messages.application,
+        label: darwin ? appLabel : currentDesktopLocale().messages.application,
         submenu: [...applicationItems(), devToolsF12Shortcut],
       }, ...platformMenus()]))
     tray?.relabel()
@@ -1454,7 +1501,7 @@ async function main(): Promise<void> {
     : undefined
   const quitConfirmation = new DesktopQuitConfirmation({
     locale: () => locale,
-    inspect: () => backend.host?.inspectQuit(),
+    inspect: () => inspectRestoreAwareQuit(backend.host?.inspectQuit()),
     // No owner window: a hidden window stays hidden and the native box is its own top-level window.
     show: options => dialog.showMessageBox(options),
     // macOS raises the open alert with the application; Electron exposes no handle to the Windows task
@@ -1601,7 +1648,7 @@ async function main(): Promise<void> {
     const state = await welcomeBackend.readAppearance()
     if (isQuitting() || backend.state.phase !== 'ready') return
     nativeTheme.themeSource = state.themePreference
-    locale = resolveDesktopStartupLocale(state.localePreference, systemLanguages)
+    locale = startupLocale(state.localePreference)
     writeDesktopLocaleCache(app.getPath('userData'), locale.id)
     windowsLanguage = locale.id
     refreshApplicationMenu()
