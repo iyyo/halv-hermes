@@ -175,7 +175,7 @@ if (desktop?.cadDrawing) {
       const root = createRoot(node)
       mounted.set(host, { root, id, node })
       root.render(<>
-        <LocalCadProgress sessionId={id} />
+        <LocalCadProgress sessionId={id} conversation={host} />
         <CadRestoreReview sessionId={id} />
         <FlangeHistory sessionId={id} />
       </>)

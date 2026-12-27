@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "skillId": "maiyulao-cad",
-  "version": "1.0.2",
-  "name": "图纸识读",
-  "description": "在本机读取 DWG/DXF，查看图层、图块和算量数据。",
-  "minClientVersion": "0.0.1",
+  "version": "2.0.0",
+  "name": "图纸识读与编辑",
+  "description": "本机 CAD 绘图、编辑、识读、查询、算量、审图、版本对比、批注和批量导出。",
+  "minClientVersion": "0.2.3-alpha.4",
   "entry": "SKILL.md",
   "runtime": { "kind": "host-tool", "tools": ["halv_maiyulao_cad"] }
 }

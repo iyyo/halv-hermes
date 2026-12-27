@@ -43,13 +43,25 @@ function preview(parts: Iterable<string>, limit: number): string {
 
 function promptText(node: ChatNode): string {
   if (node.kind !== 'user') return ''
-  return preview(node.data.content.flatMap(block => block.type === 'text' ? [block.text] : []), PROMPT_PREVIEW_LIMIT)
+  const parts = node.data.content.flatMap(block => block.type === 'text' ? [block.text] : [])
+  if ('__HALV_CAD_DESKTOP__' in globalThis) {
+    const file = node.data.content.find(block => block.type === 'file' || block.type === 'image')
+    if (file?.attachment.name) parts.unshift(file.attachment.name + (parts.length ? ' ·' : ''))
+  }
+  return preview(parts, PROMPT_PREVIEW_LIMIT)
+}
+
+function answerPreview(text: string) {
+  if (!('__HALV_CAD_DESKTOP__' in globalThis)) return text
+  // Generated drawing links can exceed the entire preview budget.
+  return text.slice(0, 2048).replace(/\[(?:DWG 源文件|生成的 PDF)\]\(<[^>\n]*>\)\s*·?\s*/gu, '')
+    .replace(/\*\*|[^\S\n]*#{1,6} /gu, '')
 }
 
 function responseText(node: ChatNode): string {
   if (node.kind !== 'assistant-step') return ''
   return preview(
-    node.data.blocks.flatMap(block => block.kind === 'text' ? [block.text] : []),
+    node.data.blocks.flatMap(block => block.kind === 'text' ? [answerPreview(block.text)] : []),
     RESPONSE_PREVIEW_LIMIT,
   )
 }

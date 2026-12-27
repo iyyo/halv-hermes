@@ -1,10 +1,7 @@
 /**
  * ModelSelect: the composer's named model seat (`conversation.input.model`).
- * Two-level selection per figma 496:26454's MenuDropdown: the root menu is
- * the Model / Effort row pair (label + current value + a right chevron),
- * each drilling into its own list — the provider-grouped model list over
- * the shared directory, and the effort levels. The trigger (313:14108's
- * ToggleButton) shows both: model name + effort in the caption tone.
+ * HALV CAD opens the model list directly. Other clients also offer a root
+ * menu with model, effort and plugin options when a model is selected.
  * Model catalogs above four entries show search, which retains focus while
  * ↑/↓ cycle the highlighted result; Enter and Tab accept it. Smaller model
  * catalogs, root panes, and effort panes move focus between rows. Escape and Shift+Tab leave a drilled pane first and otherwise close
@@ -14,22 +11,12 @@
  * Selecting restores trigger focus without a ring until the trigger loses focus
  * or the menu reopens. Mobile devices restore button focus when opening or
  * drilling; model search takes focus only after explicit user input.
- * Model names match a case-insensitive ordered subsequence
- * within each provider group, ranked by
- * prefix, alignment score, then catalog order. Returning to the root pane
- * hands focus back to the cell that opened it. Data and submission ride the
- * same per-session ModelDirectory as the /model popup; exact-model reasoning
- * metadata and the selected effort come from the Host rather than a
- * client-owned vocabulary. A rejected selection announces through the shared
- * transient Toast anchored to the composer card; the in-menu strip with
- * Retry remains the catalog-load surface. While the directory's pending
- * selection is unsettled, the trigger shows a spinner in place of its
- * chevron, and each row whose value that selection carries shows one in place
- * of its check mark.
+ * The /model popup shares the directory. Retry handles catalog failures,
+ * and a composer Toast reports rejected selections.
  */
 import { MenuGroup, MenuSurface, observeStickyMenuGroups } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
-  useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type ChangeEvent, type CSSProperties, type KeyboardEvent, type FocusEvent,
 } from 'react'
 import clsx from 'clsx'
@@ -76,7 +63,7 @@ interface EffortChoice {
  * Render the composer model seat.
  * @param props - owner share (locked) + injected face (shared directory
  * store/verbs) + the standard locale seat.
- * @returns the trigger and, while open, the two-level menu.
+ * @returns the trigger and, while open, the model menu.
  */
 export function ModelSelect(
   { locked, available, directory, load, select, resolveText, t, renderSlot, useMobile, useDocumentPortal }:
@@ -88,6 +75,7 @@ export function ModelSelect(
     () => directory.getSnapshot(),
   )
   const mobile = useMobile()
+  const modelOnly = '__HALV_CAD_DESKTOP__' in globalThis
   const Portal = useDocumentPortal()
   const [open, setOpen] = useState(false)
   const [pane, setPane] = useState<Pane>(ROOT_PANE)
@@ -149,9 +137,11 @@ export function ModelSelect(
     ? -1
     : choices.findIndex(c => c.selection.provider === state.current?.provider && c.selection.model === state.current.model)
   const currentChoice = choices[selectedIndex]
+  const hasRoot = !modelOnly && currentChoice !== undefined
+  const showProvider = modelOnly && groups.some(group => group.provider.name !== groups[0]?.provider.name)
   const reasoning = currentChoice?.model.reasoning
   const effectiveEffort = state.current?.reasoningEffort ?? reasoning?.defaultEffort
-  const effortLabel = currentChoice === undefined
+  const effortLabel = modelOnly || currentChoice === undefined
     ? undefined
     : reasoning === undefined
       ? state.retainedEffort
@@ -272,8 +262,8 @@ export function ModelSelect(
     triggerRef.current?.focus()
     setQuery('')
     setHighlightedIndex(null)
-    if (currentChoice === undefined) paneFocus.current = 'drill'
-    setPane(currentChoice === undefined ? MODEL_PANE : ROOT_PANE)
+    if (!hasRoot) paneFocus.current = 'drill'
+    setPane(hasRoot ? ROOT_PANE : MODEL_PANE)
     setOpen(true)
     reload()
   }
@@ -331,7 +321,7 @@ export function ModelSelect(
     if (event.key === 'Escape' && open) {
       event.preventDefault()
       // Escape backs out of a drilled pane first, then closes.
-      if (pane.kind === 'detail' || (pane.kind !== 'root' && currentChoice !== undefined)) back(pane)
+      if (pane.kind === 'detail' || (pane.kind !== 'root' && hasRoot)) back(pane)
       else close(true)
       return
     }
@@ -365,7 +355,7 @@ export function ModelSelect(
     if (event.key === 'Tab') {
       if (event.shiftKey) {
         event.preventDefault()
-        if (pane.kind !== 'root' && currentChoice !== undefined) back(pane)
+        if (pane.kind !== 'root' && hasRoot) back(pane)
         else close(true)
         return
       }
@@ -554,11 +544,11 @@ export function ModelSelect(
           data-model-menu=""
           tabIndex={pane.kind === 'detail' ? -1 : undefined}
           id={`${id}-menu`}
-          className={clsx(css.menu, (pane.kind === 'root' || pane.kind === 'detail') && css.settingsMenu)}
+          className={clsx(css.menu, modelOnly && css.modelOnly, (pane.kind === 'root' || pane.kind === 'detail') && css.settingsMenu)}
           style={anchorStyle}
           // A detail pane holds plugin controls and prose, not menu items.
           role={pane.kind === 'model' || pane.kind === 'detail' ? 'group' : 'menu'}
-          aria-label={pane.kind === 'detail' ? pane.pane.title : t('menu.aria')}
+          aria-label={pane.kind === 'detail' ? pane.pane.title : t(modelOnly ? 'menu.select' : 'menu.aria')}
           aria-busy={state.status === 'loading' || busy}
         >
           {pane.kind === 'root' && (
@@ -583,6 +573,7 @@ export function ModelSelect(
 
           {pane.kind === 'model' && (
             <>
+              {modelOnly && !showSearch && <div className={css.modelHeading}>{t('menu.select')}</div>}
               {showSearch && <div className={css.searchRow}>
                 <Input
                   ref={searchRef}
@@ -592,7 +583,7 @@ export function ModelSelect(
                   aria-label={t('search.placeholder')}
                   aria-controls={`${id}-models`}
                   aria-activedescendant={activeModelIndex < 0 ? undefined : `${id}-model-${activeModelIndex}`}
-                  placeholder={t('search.placeholder')}
+                  placeholder={t(modelOnly ? 'menu.select' : 'search.placeholder')}
                   value={query}
                   readOnly={busy}
                   onChange={updateQuery}
@@ -636,46 +627,47 @@ export function ModelSelect(
                 hidden={filteredGroups.length === 0}
               >
                 {filteredGroups.map((group) => {
-                  return (
-                    <MenuGroup key={group.id} label={group.provider.name}>
-                      {group.models.map((model) => {
-                        const index = modelIndex++
-                        const selected = state.current?.provider === group.id && state.current.model === model.id
-                        return (
-                          <button
-                            ref={itemRef()}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={selected}
-                            id={`${id}-model-${index}`}
-                            tabIndex={showSearch ? -1 : 0}
-                            onFocus={() => { setHighlightedIndex(index) }}
-                            data-highlighted={index === activeModelIndex ? '' : undefined}
-                            className={clsx(
-                              css.option, css.modelOption, selected && css.selected, index === activeModelIndex && css.optionActive,
-                            )}
-                            onMouseMove={busy || index === activeModelIndex ? undefined : () => {
-                              if (showSearch) setHighlightedIndex(index)
-                              else itemRefs.current[index]?.focus()
-                            }}
-                            key={model.id}
-                            title={model.name}
-                            disabled={busy}
-                            onClick={() => { choose({ provider: group.id, model: model.id }) }}
-                          >
-                            <span className={css.optionCopy}>
-                              <span className={css.modelName}>{renderModelLabel(group.provider, model, 'option', selected)}</span>
-                            </span>
-                            <span className={css.check}>
-                              {pending?.provider === group.id && pending.model === model.id
-                                ? <StateDot state="ongoing" />
-                                : selected ? <IconCheckOutlineRegular /> : null}
-                            </span>
-                          </button>
-                        )
-                      })}
-                    </MenuGroup>
-                  )
+                  const options = group.models.map((model) => {
+                    const index = modelIndex++
+                    const selected = state.current?.provider === group.id && state.current.model === model.id
+                    return (
+                      <button
+                        ref={itemRef()}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        id={`${id}-model-${index}`}
+                        tabIndex={showSearch ? -1 : 0}
+                        onFocus={() => { setHighlightedIndex(index) }}
+                        data-highlighted={index === activeModelIndex ? '' : undefined}
+                        className={clsx(
+                          css.option, css.modelOption, selected && css.selected, index === activeModelIndex && css.optionActive,
+                        )}
+                        onMouseMove={busy || index === activeModelIndex ? undefined : () => {
+                          if (showSearch) setHighlightedIndex(index)
+                          else itemRefs.current[index]?.focus()
+                        }}
+                        key={model.id}
+                        title={showProvider ? `${model.name} · ${group.provider.name}` : model.name}
+                        disabled={busy}
+                        onClick={() => { choose({ provider: group.id, model: model.id }) }}
+                      >
+                        <span className={css.optionCopy}>
+                          <span className={css.modelName}>
+                            {renderModelLabel(group.provider, model, 'option', selected)}
+                            {showProvider && ` · ${group.provider.name}`}
+                          </span>
+                        </span>
+                        <span className={css.check}>
+                          {pending?.provider === group.id && pending.model === model.id
+                            ? <StateDot state="ongoing" />
+                            : selected ? <IconCheckOutlineRegular /> : null}
+                        </span>
+                      </button>
+                    )
+                  })
+                  if (modelOnly) return <Fragment key={group.id}>{options}</Fragment>
+                  return <MenuGroup key={group.id} label={group.provider.name}>{options}</MenuGroup>
                 })}
               </div>
               {state.status === 'ready' && filteredGroups.length === 0 && (

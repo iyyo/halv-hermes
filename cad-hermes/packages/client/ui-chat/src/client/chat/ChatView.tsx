@@ -16,6 +16,7 @@ import type { ChatFlowHookContext, ChatViewSlotProps, OpenFileOptions } from '..
 import type { ChatSnapshot } from '../contract/snapshot.ts'
 import { markdownLabels } from '../markdown-labels.ts'
 import { TurnNavigator } from './TurnNavigator.tsx'
+import { useCadNavigation } from './use-cad-navigation.ts'
 import { ChatAside } from './ChatAside.tsx'
 import { mergeTurnRailItems } from './turn-rail-items.ts'
 import { useTextInteraction } from './text-interaction.ts'
@@ -235,18 +236,23 @@ export function ChatView({
     transcriptView,
   })
   const interactionSurfaceRef = useRef<HTMLDivElement>(null)
+  const cad = useCadNavigation(railItems, scroll.navigateToTurn)
   const interactionIds = useInteractionIds(ids => ids)
   const textInteraction = useTextInteraction(scroll.columnRef, interactionSurfaceRef, dispatchInteraction, interactionIds)
   const flowContext = useMemo<ChatFlowHookContext>(() => ({ motion: scroll.motion }), [scroll.motion])
 
   return (
-    <div className={css.frame}>
+    <div className={css.frame} ref={cad.frame}
+      data-cad-chat={cad.desktop ? sessionId : undefined}
+      data-cad-turn={cad.desktop ? scroll.activeTurn : undefined}
+      data-cad-latest={cad.desktop ? railItems.at(-1)?.turn : undefined}
+      data-cad-running={cad.desktop && running ? '' : undefined}>
       {scroll.initialized && (
         <TurnNavigator
           items={railItems}
           activeTurn={scroll.activeTurn}
           busyTurn={scroll.busyTurn}
-          onNavigate={scroll.navigateToTurn}
+          onNavigate={cad.select}
           t={t}
         />
       )}

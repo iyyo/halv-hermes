@@ -36,6 +36,35 @@
 .halv-cad-result [role="status"] { flex: 1 1 20rem; min-width: 0; }
 .halv-cad-result [role="alert"] { flex-basis: 100%; }
 .halv-cad-result-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.halv-cad-attachments {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.halv-cad-attachments > strong {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.halv-cad-attachments > button[aria-label] {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  border-radius: var(--dsw-radius-md);
+  cursor: pointer;
+}
+.halv-cad-attachments > button[aria-label]:hover { background: var(--dsw-alias-bg-module-platform); }
+.halv-cad-attachments > button:disabled { opacity: .35; cursor: default; }
 @container (min-width: 304px) and (max-width: 510px) {
   .halv-cad-result-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
 }

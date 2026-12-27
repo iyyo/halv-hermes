@@ -16,6 +16,15 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0')
 }
 
+/** Format elapsed milliseconds as mm:ss, adding hours for longer runs. */
+export function formatRunClock(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor(seconds / 60) % 60
+  const clock = `${pad2(minutes)}:${pad2(seconds % 60)}`
+  return hours > 0 ? `${pad2(hours)}:${clock}` : clock
+}
+
 /**
  * Local calendar-day epoch (ms at local midnight) for an instant.
  * @param ms - Unix epoch ms.

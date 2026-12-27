@@ -1,6 +1,7 @@
 import { open, realpath, stat } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, relative } from 'node:path'
 import { z } from 'zod'
+import type { DrawingRoot } from './cad-output-folder.ts'
 
 const resultInput = z.strictObject({
   dwgPath: z.string().min(1).max(4096),
@@ -21,10 +22,10 @@ async function header(path: string, length: number): Promise<string> {
 }
 
 /** Validate the canonical delivery location and bytes before exposing a saved drawing. */
-export async function validateLocalDwg(root: string, path: string): Promise<string> {
-  if (!isAbsolute(root)) throw new Error('本机图纸输出目录无效。')
+export async function validateLocalDwg(root: DrawingRoot, path: string): Promise<string> {
   if (!isAbsolute(path) || extname(path).toLowerCase() !== '.dwg') throw new Error('CAD 还原结果路径或格式无效。')
-  const canonicalRoot = await realpath(root)
+  if (typeof root === 'string' && !isAbsolute(root)) throw new Error('本机图纸输出目录无效。')
+  const canonicalRoot = typeof root === 'string' ? await realpath(root) : await root.rootForFile(path)
   const dwgPath = await realpath(path)
   const relativeFolder = relative(canonicalRoot, dirname(dwgPath))
   if (!/^HALV-CAD-[a-zA-Z0-9]+$/u.test(relativeFolder) || extname(dwgPath).toLowerCase() !== '.dwg') {
@@ -54,7 +55,7 @@ export async function validateLocalPdf(dwgPath: string, path: string): Promise<s
 }
 
 /** Vector restorations require both generated files in the same output directory. */
-export async function validateCadRestoreResult(root: string, input: unknown) {
+export async function validateCadRestoreResult(root: DrawingRoot, input: unknown) {
   const candidate = resultInput.parse(input)
   const dwgPath = await validateLocalDwg(root, candidate.dwgPath)
   const pdfPath = await validateLocalPdf(dwgPath, candidate.pdfPath)

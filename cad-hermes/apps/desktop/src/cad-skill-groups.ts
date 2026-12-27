@@ -4,7 +4,7 @@ export const cadSkillGroups = [
     description: '设计和检查零件、装配体、二维轮廓与隐式曲面。' },
   { ids: ['omnicad-drafting', 'engineering-drawing', 'maiyulao-cad'], name: '工程制图与识读',
     bundledFallback: 'omnicad-drafting',
-    description: '生成带标注的工程图，识读和还原 CAD 图纸。' },
+    description: '绘制、编辑和还原 CAD 图纸，查询算量、审图批注、版本比对与批量导出。' },
   { ids: ['fea', 'robot-simulation'], name: '分析与仿真',
     description: '分析零件应力和变形，编写与检查机器人仿真场景。' },
   { ids: ['pcb'], name: '电子设计', description: '' },

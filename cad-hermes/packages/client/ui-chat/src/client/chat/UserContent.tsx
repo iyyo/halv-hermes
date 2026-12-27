@@ -16,6 +16,7 @@ export function UserContent({ content, loadImage, facts, interactive = false, el
 FactoryComponentPropsOf<'conversation.chat.user.content'>) {
   const { text, attachments, extraBlocks, referenceLabels = EMPTY_LABELS } = content
   const compactImages = attachments.length > 1
+  const FileCard = '__HALV_CAD_DESKTOP__' in globalThis && interactive ? 'button' : 'span'
   const truncated = useCallback((total: number): string => t('json.truncated', { total }), [t])
   const showBubble = text !== '' || extraBlocks.length > 0
   return (
@@ -31,7 +32,9 @@ FactoryComponentPropsOf<'conversation.chat.user.content'>) {
               </Fragment>
             )
             : (
-              <span key={`file:${index}`} className={css.fileCard} title={attachment.file.name}>
+              <FileCard key={`file:${index}`} className={css.fileCard} title={attachment.file.name}
+                type={FileCard === 'button' ? 'button' : undefined}
+                data-cad-upload={FileCard === 'button' ? attachment.file.attachmentId : undefined}>
                 <FileTypeIcon path={attachment.file.name} className={css.fileIcon} />
                 <span className={css.fileContent}>
                   <span className={css.fileName}>{attachment.file.name}</span>
@@ -40,7 +43,7 @@ FactoryComponentPropsOf<'conversation.chat.user.content'>) {
                       .filter(Boolean).join(' ')}
                   </span>
                 </span>
-              </span>
+              </FileCard>
             ))}
         </div>
       )}

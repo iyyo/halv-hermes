@@ -80,7 +80,10 @@ export function registerCadVectorRestore(ctx: Context): void {
         if (!agent) throw new ToolContextUnavailableError('请在图纸所在会话中操作。')
         const reference = selectDrawingPdf(agent.session, name, digest)
         if (reference.bytes > 1024 * 1024) throw new ToolArgsError(['当前矢量还原支持 1 MiB 以内的 PDF，较大图纸可先使用 halv_read_cad_pdf 逐页识读。'])
-        const root = process.env.HALV_DESKTOP_DRAWINGS_ROOT
+        const root = await requestLocalCad('', signal, agent.session.id, 'output-root')
+          .catch((error: unknown) => {
+            throw new ToolContextUnavailableError(error instanceof Error ? error.message : '读取图纸保存位置失败。', { cause: error })
+          })
         const skills = process.env.HALV_DESKTOP_SKILL_DIR
         const converter = process.env.HALV_CAD_DXF2DWG
         const python = process.env.HALV_CAD_PYTHON ?? process.env.OMNICAD_PYTHON ??

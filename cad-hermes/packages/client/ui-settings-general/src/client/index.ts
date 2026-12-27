@@ -9,6 +9,7 @@
  * Export discipline: packages/client/AGENTS.md.
  */
 import { cadAccountBridge, CadUsageSection } from './CadUsageSection.tsx'
+import { CadOutputFolderRow, type CadOutputFolderInjected } from './CadOutputFolderRow.tsx'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 // Type-only: pulls the remoteAccess service merge (ctx.remoteAccess).
 import type {} from '@deepseek-ai/dsh-api-remote-access/client'
@@ -153,6 +154,13 @@ export function apply(ctx: ClientContext): void {
     label: () => t('general.group.general'),
     children: { 'settings.general.item': { kind: 'list', scope: 'root' } },
   }, GeneralGroup))
+  const requestFolder = (carrier as { cadDrawing?: CadOutputFolderInjected['requestFolder'] } | undefined)?.cadDrawing
+  if ('__HALV_CAD_DESKTOP__' in globalThis && requestFolder) {
+    ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+      name: 'settings.general.item', id: 'cad-output-folder', order: 40,
+      inject: (): CadOutputFolderInjected => ({ requestFolder }),
+    }, CadOutputFolderRow))
+  }
   ctx.slots.inject('settings.general.group', () => ctx.slots.register({
     name: 'settings.general.group', id: 'display', order: 20,
     label: () => t('general.group.display'),

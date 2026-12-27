@@ -19,6 +19,51 @@
   gap: 8px 16px;
 }
 
+.filters > [role='group'] {
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.filters > [role='group'] > button {
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 8px;
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+}
+
+.filters .filterCount {
+  box-sizing: border-box;
+  justify-content: center;
+  min-width: 18px;
+  padding: 0 5px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (hover: hover) {
+  .filters > [role='group'] > button[aria-pressed='false']:hover {
+    color: var(--dsw-alias-label-primary);
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.filters > [role='group'] > button[aria-pressed='true'] {
+  color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 76%, var(--dsw-alias-label-primary));
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 9%, transparent);
+  box-shadow: none;
+  font-weight: 500;
+}
+
+.filters [aria-pressed='true'] .filterCount { color: inherit; }
+
+@container (max-width: 340px) {
+  .filters > [role='group'] > button { padding-inline: 6px; gap: 4px; }
+}
+
 .summary {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -122,8 +167,24 @@
 }
 .recordTrigger[aria-expanded='true'] .recordTitle { font-weight: 500; }
 @media (hover: hover) {
-  .tab:hover, .recordTrigger:hover .chevron { color: var(--dsw-alias-label-primary); }
-  .recordTrigger:hover { background: var(--dsw-alias-interactive-bg-hover); }
+  .tab:hover { color: var(--dsw-alias-label-primary); }
+  .recordTrigger { position: relative; isolation: isolate; }
+  .recordTrigger::before {
+    content: '';
+    position: absolute;
+    inset: 4px -8px;
+    z-index: -1;
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 5%, transparent);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .recordTrigger:hover::before { opacity: 1; }
+  .recordTrigger:hover .chevron { color: var(--dsw-alias-state-business-primary); }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .recordTrigger::before { transition: opacity 160ms ease-out; }
+  .chevron { transition: color 160ms ease-out; }
 }
 .chevron { display: flex; color: var(--dsw-alias-label-secondary); }
 .recordTrigger[aria-expanded='true'] .chevron { rotate: 180deg; }

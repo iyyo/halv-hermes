@@ -1,6 +1,6 @@
 /** Launch the Desktop profile through the Web application and report its URL to Electron. */
 
-import { delimiter, dirname, isAbsolute, join, relative } from 'node:path'
+import { delimiter, isAbsolute, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import type { PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
@@ -11,9 +11,11 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { localDragResource } from './file-drag.ts'
 import { cadDraftToolName, drawingSkillEnabled, registerCadDraftTool } from './cad-draft-tool.ts'
+import { installDrawingRoute } from './cad-draft-routing.ts'
 import { maiyulaoCadToolName, registerMaiyulaoCadTool } from './maiyulao-cad-tool.ts'
 import { parametricModelingToolName, registerParametricModelingTool } from './parametric-modeling-tool.ts'
-import { registerLocalDrawingFiles } from './cad-local-files.ts'
+import { registerLocalDrawingFiles, watchDrawingPreviews } from './cad-local-files.ts'
+import { installCadHistory } from './cad-history.ts'
 import { registerAttachmentImport } from './import-attachment.ts'
 import { cadVectorRestoreToolName, registerCadVectorRestore } from './cad-vector-restore.ts'
 import { cadRestoreDraftToolName, registerCadRestoreDraftTool } from './cad-restore-draft-tool.ts'
@@ -185,23 +187,15 @@ async function main(): Promise<void> {
   if (drawingsRoot) {
     ctx.desktopFiles.restrictToReveal(['.dwg', '.dxf'])
     await registerLocalDrawingFiles(ctx, drawingsRoot)
-    ctx.effect(() => {
-      const registerPreview = (message: unknown) => {
-        if (message && typeof message === 'object' && 'type' in message && message.type === 'halv-cad-preview-file'
-          && 'path' in message && typeof message.path === 'string' && isAbsolute(message.path) && /\.pdf$/iu.test(message.path)
-          && /^HALV-CAD-[a-zA-Z0-9]+$/u.test(relative(drawingsRoot, dirname(message.path)))) {
-          ctx.workspaceFiles.hostFiles.register(message.path)
-        }
-      }
-      process.on('message', registerPreview)
-      return () => { process.off('message', registerPreview) }
-    }, 'desktop-host: register locally generated PDF previews')
+    ctx.effect(() => watchDrawingPreviews(ctx, drawingsRoot), 'desktop-host: register locally generated PDF previews')
+    ctx.effect(() => installCadHistory(ctx), 'desktop-host: conversation attachment history')
   }
   if (management !== undefined || cadDraftToken) registerCadDraftTool(ctx, management === undefined ? cadDraftToken : undefined)
   if (management !== undefined) registerMaiyulaoCadTool(ctx)
   if (management !== undefined) registerParametricModelingTool(ctx)
   registerAttachmentImport(ctx)
   if (management !== undefined) {
+    installDrawingRoute(ctx)
     registerCadVectorRestore(ctx)
     registerCadRestoreDraftTool(ctx)
     const drawingTools = new Set(['halv_read_cad_pdf', cadVectorRestoreToolName, cadRestoreDraftToolName])

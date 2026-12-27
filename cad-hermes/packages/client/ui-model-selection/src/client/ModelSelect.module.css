@@ -133,6 +133,23 @@
   width: min(240px, calc(100vw - 24px));
 }
 
+.menu.modelOnly {
+  width: min(288px, calc(100vw - 24px));
+  padding: 6px;
+}
+
+.modelHeading {
+  flex: none;
+  padding: 5px 8px;
+  color: var(--dsw-alias-label-caption);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.modelOnly .searchRow .search input {
+  font-size: 13px;
+}
+
 .status,
 .empty {
   padding: 8px;

@@ -13,7 +13,8 @@ export function registerCadPdfPreview(ctx: Context): void {
   const preview = (event: Event) => {
     if (!(event instanceof CustomEvent) || event.defaultPrevented) return
     const { sessionId, path } = event.detail ?? {}
-    if (typeof sessionId !== 'string' || typeof path !== 'string' || !/\.pdf$/iu.test(path)) return
+    if (typeof sessionId !== 'string' || typeof path !== 'string' || !path) return
+    if (event.type === 'halv-cad-preview-pdf' && !/\.pdf$/iu.test(path)) return
     const session = Object.values(ctx.sessions.list.getSnapshot().byId).find(row => row.id === sessionId)
     if (!session || !session.retainedBy.mainView) return
     ctx.sidebarRight.openResourceIn(session.id, sessionFileAddress(session.id, path), { destination: 'sidebar' })
@@ -21,7 +22,11 @@ export function registerCadPdfPreview(ctx: Context): void {
   }
   ctx.effect(() => {
     window.addEventListener('halv-cad-preview-pdf', preview)
-    return () => window.removeEventListener('halv-cad-preview-pdf', preview)
+    window.addEventListener('halv-cad-preview-upload', preview)
+    return () => {
+      window.removeEventListener('halv-cad-preview-pdf', preview)
+      window.removeEventListener('halv-cad-preview-upload', preview)
+    }
   }, 'open-in-app: desktop drawing preview')
 }
 

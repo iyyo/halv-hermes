@@ -317,6 +317,17 @@
   box-sizing: border-box;
 }
 
+.fileCard[data-cad-upload] {
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+
+.fileCard[data-cad-upload]:hover {
+  border-color: var(--dsw-alias-label-tertiary);
+}
+
 .fileIcon {
   flex: none;
   width: 28px;

@@ -67,10 +67,14 @@ export function CadActivity({ today, read, revision }: { today: string; read: Hi
   function selectDate(next: string) { setCursors([]); setExpanded([]); setSelectedDate(next === today ? undefined : next) }
   const totals = counts && { ...counts, all: counts.chat + counts.skill + counts.drawing }
   const choices = (Object.keys(labels) as ActivityFilter[]).map(value => ({
-    value, label: totals ? `${labels[value]} ${totals[value]}` : labels[value],
+    value,
+    label: <>
+      {labels[value]}{' '}
+      {totals && <Tag className={css.filterCount} tone={value === kind ? 'info' : 'neutral'}>{totals[value]}</Tag>}
+    </>,
   }))
   return <div className={css.group}>
-    <div className={css.row}>
+    <div className={`${css.row} ${css.filters}`}>
       <DesktopSettingsToggle label="用量类型" value={kind} choices={choices} onChange={next => {
         setKind(next); setCursors([]); setExpanded([])
       }} />

@@ -215,9 +215,29 @@
 }
 
 @container (max-width: 900px) {
-  .frame {
+  .frame:not(:global([data-cad-chat]) *) {
     display: none;
   }
+
+  .frame:is(:global([data-cad-chat]) *) {
+    left: 3px;
+    width: 22px;
+  }
+
+  .frame:is(:global([data-cad-chat]) *) .mark::before {
+    left: 2px;
+    width: 16px;
+  }
+}
+
+.frame:is(:global([data-cad-chat]) *) .preview {
+  top: calc(var(--turn-preview-center) - 42px);
+  width: min(340px, calc(100cqw - 30px));
+  border: 1px solid var(--dsw-alias-border-l2);
+}
+
+.frame:is(:global([data-cad-chat]) *) .mark:not(.markActive, .markPreview)::before {
+  background: var(--dsw-alias-label-tertiary);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -3,7 +3,10 @@
 import { installFileActions } from './file-actions.ts'
 import { configureCadRequestLog, logCadRequest } from './cad-request-log.ts'
 import { createLocalCadChannel } from './cad-local-drawing.ts'
+import { CadOutputFolder } from './cad-output-folder.ts'
+import { maiyulaoPicker } from './maiyulao-picker.ts'
 import { CadLocalResultStore } from './cad-local-result-store.ts'
+import { CadHistoryChannel } from './cad-history-channel.ts'
 import type { LocalDrawingFiles } from './cad-local-delivery.ts'
 import { downloadLocalDrawing } from './cad-file-open.ts'
 import { configureCadRuntimeEnvironment } from './cad-runtime-environment.ts'
@@ -573,8 +576,10 @@ async function main(): Promise<void> {
   }
   const textures = createDesktopSharedTextures(app.getAppPath(), () => mainWindow)
   const cadNative = new CadNativeReadiness()
+  const cadHistory = new CadHistoryChannel()
+  const outputFolder = await CadOutputFolder.load(app.getPath('userData'), app.getPath('documents'))
   const localCadResultStore = new CadLocalResultStore(
-    join(app.getPath('userData'), 'cad-local-results'), app.getPath('documents'))
+    join(app.getPath('userData'), 'cad-local-results'), outputFolder)
   const publishLocalResult = (sessionId: string, jobId: string) => {
     const result = localCadResultStore.current(sessionId)
     if (result?.jobId === jobId && mainWindow && !mainWindow.isDestroyed()) {
@@ -602,7 +607,7 @@ async function main(): Promise<void> {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(DESKTOP_IPC.cadDrawingEvent,
       { sessionId, jobId, seq: 0, type: 'restore-updated' })
   }
-  const localCadChannel = createLocalCadChannel(app.getPath('documents'), join(
+  const localCadChannel = createLocalCadChannel(outputFolder, join(
     development ? join(app.getAppPath(), '..', '..', 'skills') : join(process.resourcesPath, 'halv', 'skills'),
     'omnicad-drafting', 'scripts', 'deliver_drawing.py',
   ), (sessionId, jobId, text) => {
@@ -657,7 +662,7 @@ async function main(): Promise<void> {
         publishLocalResult(sessionId, jobId)
       }
     },
-  }))
+  }), maiyulaoPicker(() => mainWindow))
   const restoreGeneration = new CadRestoreGeneration(join(app.getPath('userData'), 'cad-restore-execution'), localCadChannel.draw, publishRestore)
   const restoreController = new CadRestoreController(restoreDraftDirectory, restoreDraftLimits, restoreGeneration, publishRestore)
   const inspectRestoreAwareQuit = (inspection?: Promise<{ activeTasks: boolean; scheduledTasks: boolean }>) => {
@@ -668,7 +673,7 @@ async function main(): Promise<void> {
   const cadSave = new CadNativeSaveRunner(cadNative, {
     archive: archiveDrawing,
     async choosePath() {
-      const result = await dialog.showSaveDialog({ filters: [{ name: 'AutoCAD drawing', extensions: ['dwg'] }] })
+      const result = await dialog.showSaveDialog({ defaultPath: outputFolder.path, filters: [{ name: 'AutoCAD drawing', extensions: ['dwg'] }] })
       return result.canceled ? undefined : result.filePath
     },
     async open(path) { shell.showItemInFolder(path) },
@@ -719,7 +724,7 @@ async function main(): Promise<void> {
       primaryRuntime,
       packageManager: resources,
       frameReceiverPath: resources.frameReceiverPath,
-      channels: [textures.channel, localCadChannel],
+      channels: [textures.channel, localCadChannel, cadHistory],
       onFailure(error) {
         void textures.dispose().catch((closeError: unknown) => { console.error('Shared texture cleanup failed', closeError) })
         onFailure(error)
@@ -1001,8 +1006,18 @@ async function main(): Promise<void> {
   })
   registerCadAccountUsage(ipcMain, assertProductSender)
   ipcMain.handle(DESKTOP_IPC.cadDrawing, async (event, request: unknown) => {
-    assertProductSender(event)
+    const owner = assertProductSender(event)
     if (typeof request === 'object' && request !== null && 'action' in request) {
+      if (request.action === 'output-folder-get') return outputFolder.status()
+      if (request.action === 'output-folder-reset') return outputFolder.change()
+      if (request.action === 'output-folder-pick') {
+        return outputFolder.change(async (defaultPath) => {
+          const result = await dialog.showOpenDialog(owner, {
+            title: '选择图纸保存位置', defaultPath, properties: ['openDirectory', 'createDirectory'],
+          })
+          return result.canceled ? undefined : result.filePaths[0]
+        })
+      }
       if (request.action === 'restore-source-image' && 'sessionId' in request && typeof request.sessionId === 'string' &&
           'jobId' in request && typeof request.jobId === 'string' && 'pageId' in request && typeof request.pageId === 'string') {
         return readCadRestoreSourceImage(restoreDraftDirectory, request.sessionId, request.jobId, request.pageId, restoreDraftLimits)
@@ -1010,9 +1025,14 @@ async function main(): Promise<void> {
       if (typeof request.action === 'string' && ['restore-drafts', 'restore-draft', 'restore-review', 'restore-generate'].includes(request.action)) {
         return restoreController.handle(request)
       }
+      if (request.action === 'local-history' && 'sessionId' in request && typeof request.sessionId === 'string') {
+        const { uploads, drawings } = await cadHistory.read(request.sessionId)
+        return { uploads, drawings: await localCadResultStore.list(request.sessionId, drawings) }
+      }
       if ((request.action === 'local-open' || request.action === 'local-download')
-        && 'sessionId' in request && typeof request.sessionId === 'string' && 'jobId' in request && 'format' in request) {
-        const result = await localCadResultStore.read(request.sessionId)
+        && 'sessionId' in request && typeof request.sessionId === 'string' && 'jobId' in request
+        && typeof request.jobId === 'string' && 'format' in request) {
+        const result = await localCadResultStore.read(request.sessionId, request.jobId)
         if (!result || result.jobId !== request.jobId) throw new Error('图纸记录已失效，请使用会话中的文件路径')
         if (request.action === 'local-open' && (request.format === 'folder' || request.format === 'dwg')) {
           return shell.showItemInFolder(result.dwgPath)
