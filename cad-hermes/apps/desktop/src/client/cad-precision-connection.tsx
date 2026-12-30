@@ -44,6 +44,13 @@ export function PrecisionConnectionGeometry({ evidence, zh, sessionId, jobId, re
     }
   }, [canCreateRestore, jobId, restoreState, revision, sessionId])
   const handleCreateRestore = useCallback(() => { void createRestore() }, [createRestore])
+  const actionLabel = restoreState === 'saving'
+    ? (zh ? '正在建立识别稿' : 'Creating recognition')
+    : restoreState === 'done'
+      ? (zh ? '识别稿已建立' : 'Recognition created')
+      : restoreState === 'error'
+        ? (zh ? '重试建立识别稿' : 'Retry recognition')
+        : (zh ? '建立连接端识别稿' : 'Create connection recognition')
   return <CadDisclosure title={zh ? '阀门连接端几何证据' : 'Valve connection geometry evidence'} bodyClassName="halv-restore-body">
     <div className={fields.head} role="status">
       <StateDot state={pending ? 'warning' : 'done'} />
@@ -57,11 +64,10 @@ export function PrecisionConnectionGeometry({ evidence, zh, sessionId, jobId, re
       <span className={fields.hint}>{zh ? '实体' : 'Entities'} {end.entityHandles.length}</span>
     </div>
     <div className="halv-restore-toolbar">
-      <Button size="sm" variant="primary" disabled={!canCreateRestore || restoreState === 'saving' || restoreState === 'done'}
-        onClick={handleCreateRestore}>
-        {restoreState === 'saving' ? (zh ? '正在建立识别稿' : 'Creating recognition')
-          : restoreState === 'done' ? (zh ? '识别稿已建立' : 'Recognition created')
-            : (zh ? '建立连接端识别稿' : 'Create connection recognition')}
+      <Button size="sm" variant="primary" aria-busy={restoreState === 'saving'}
+        disabled={!canCreateRestore || restoreState === 'saving' || restoreState === 'done'} onClick={handleCreateRestore}>
+        {restoreState === 'saving' && <StateDot state="ongoing" size={14} />}
+        {actionLabel}
       </Button>
       <span className={fields.hint}>
         {canCreateRestore ? (zh ? '将进入图纸识别确认区，投影关系仍需人工核对。' : 'Opens drawing review. Projection links still need confirmation.')
