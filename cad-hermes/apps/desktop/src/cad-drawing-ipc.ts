@@ -197,6 +197,12 @@ export class CadDrawingIpc {
       return jobId
     }
     if (!('jobId' in request) || typeof request.jobId !== 'string') throw new Error('invalid_cad_request')
+    if (request.action === 'verify-save') {
+      const { snapshot, phase } = session.read(request.jobId, Number.MAX_SAFE_INTEGER)
+      if (phase !== 'reconciling' || !snapshot.pendingSave || !('attemptId' in request) ||
+          request.attemptId !== snapshot.pendingSave.attemptId) throw new Error('invalid_cad_save')
+      return phase
+    }
     if (request.action === 'save' || request.action === 'open' || request.action === 'reveal') {
       const runner = this.saveRunner
       if (!runner) throw new Error('cad_save_unavailable')

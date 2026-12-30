@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
@@ -10,7 +10,8 @@ export const cadRestoreDraftToolName = 'halv_prepare_cad_restore'
 
 const formatByMediaType = { 'image/png': 'png', 'image/jpeg': 'jpeg', 'image/webp': 'webp', 'image/gif': 'gif' } as const
 type Source = { format: 'pdf'; ref: FileAttachmentRef } | {
-  format: typeof formatByMediaType[keyof typeof formatByMediaType]; ref: ImageAttachmentRef
+  format: typeof formatByMediaType[keyof typeof formatByMediaType]
+  ref: ImageAttachmentRef
 }
 
 const draftInput = z.strictObject({
@@ -31,10 +32,10 @@ const nestedPdfRead = z.object({ type: z.literal('tool/ptc-dispatch'), data: z.o
 }) })
 
 /** Select a unique drawing attachment owned by the current conversation. */
-export function selectRestoreDraftSource(session: Agent['session'], name?: string, digest?: string): Source {
+export function selectRestoreDraftSource(events: readonly SessionEvent[], name?: string, digest?: string): Source {
   if (digest && !/^[a-f0-9]{8}$/iu.test(digest)) throw new ToolArgsError(['附件摘要须为八位十六进制字符。'])
   const candidates = new Map<string, Source>()
-  for (const event of session.snapshotEvents()) {
+  for (const event of events) {
     if (event.type === 'turn/start' && !name && !digest) candidates.clear()
     if (event.type !== 'user/message' && event.type !== 'agent/inbox/spliced') continue
     const messages = event.type === 'user/message' ? [event.data] : event.data.inserted
@@ -58,17 +59,19 @@ export function selectRestoreDraftSource(session: Agent['session'], name?: strin
 }
 
 /** Read page sizes from successful PDF render results, bound to the original attachment. */
-export function restoreDraftPages(session: Agent['session'], source: Source) {
+export function restoreDraftPages(events: readonly SessionEvent[], source: Source) {
   if (source.format !== 'pdf') {
     return [{ page: 1, width: source.ref.width, height: source.ref.height, image: source.ref }]
   }
   const pages = new Map<number, z.infer<typeof pdfPageMetadata>['pages'][number]>()
   const reads = new Set<string>()
-  for (const event of session.snapshotEvents()) {
+  for (const event of events) {
     if (event.type === 'tool/call' && event.data.name === 'halv_read_cad_pdf') reads.add(event.data.callId)
     let content: unknown
     if (event.type === 'tool/result' && !event.data.error && reads.has(event.data.message.toolCallId)) content = event.data.meta
-    if (String(event.type) === 'tool/ptc-dispatch') content = nestedPdfRead.safeParse(event).data?.data.meta
+    // The optional PTC plugin adds event kinds beyond the core SessionEvent union.
+    const eventType: string = event.type
+    if (eventType === 'tool/ptc-dispatch') content = nestedPdfRead.safeParse(event).data?.data.meta
     if (content === undefined) continue
     const metadata = pdfPageMetadata.safeParse(content)
     if (!metadata.success || metadata.data.sourceAttachmentId !== source.ref.attachmentId) continue
@@ -89,17 +92,22 @@ export function registerCadRestoreDraftTool(ctx: Context): void {
       input: { type: 'string', description: [
         '提交符合 {pages:[1],units:"mm"|"cm"|"in"|"unknown",entities:[],dimensions:[]} 的 JSON 字符串。按原图像素坐标，左上为原点，向右和向下递增。pageId 是页号字符串，例如 "1"。',
         '每个实体填写 id,pageId,geometry,sourceRegion:{pageId,bounds:[left,top,right,bottom]},confidence(0到1)，layer 可选。geometry 为 {type:"line",start,end}、{type:"polyline",points,closed}、{type:"circle",center,radius}、{type:"arc",center,radius,startAngle,endAngle} 或 {type:"text",insert,value,height,rotation}。点用 [x,y]，角度用度。直线的位置框也须有宽高。',
+        '逐页检查标题栏和视图比例。NTS、NOT TO SCALE、不按比例等标记须原样作为 text 图元保留页号及位置。非比例图只录原图明确标注的尺寸，禁止按像素推算实物尺寸。',
         '每个尺寸填 id,pageId,kind("linear"|"diameter"|"radius"),value,unit("mm"|"cm"|"in"|"unknown"),source:"printed-dimension",sourceRegion,confidence。只提交能定位原图的候选；未核实项留待用户确认。',
         '可测尺寸补 measurement:{start:[x,y],end:[x,y],angle?:度}，两点为源图被标注几何的测量端点，不能使用文字框的两角代替。线性尺寸有标注方向时填写 angle，原图向右为0、向下为90。不填 angle 时使用两点直线长度。缺测量两点的尺寸只能保存待复核。',
         '曲线可用 geometry:{type:"spline",points:[[x,y],...]}，至少三个点。形位公差沿现有技能语义，geometry:{type:"feature_control_frame",insert:[x,y],height,cells:[{symbol:"symmetry",width},{value:"0.1",width},{datum:"A",width}]}，insert 为原图左上。',
+        '无基准平面度用 flatness 符号格与原公差值格。位置度用 position，按原图依次保留基准格。',
+        '每个实体和尺寸可选填 featureAssociation:{view:"front"|"end"|"top"|"side"|"section"|"detail"|"assembly"|"unknown",featureGroup,annotationTarget,projectionSource,evidenceType:"geometry"|"printed-dimension"|"leader"|"projection"|"table"|"user-confirmed",ambiguity,needsConfirmation}。复杂机械图必须把连接端、孔组、尺寸标注和投影视图关联起来。证据不足或存在多个候选时必须填写 ambiguity 并将 needsConfirmation 设为 true，禁止猜测关键尺寸归属。只有用户在审阅面板确认后才可设为 false。',
+        'Q944F 类法兰至少分别关联连接端、孔组、8-Ø18 孔数孔径标注、Ø160 分度圆标注、端视/主视和剖视来源。annotationTarget 指向被标注的图元或孔组，projectionSource 指向投影来源视图。',
       ].join('\n') },
     },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
     async execute({ name, digest, input }, { agent, signal }) {
       if (!agent) throw new ToolContextUnavailableError('请在图纸所在会话中操作。')
       const { session } = agent
-      const source = selectRestoreDraftSource(session, name, digest)
-      const pages = restoreDraftPages(session, source)
+      const events = await session.readEvents()
+      const source = selectRestoreDraftSource(events, name, digest)
+      const pages = restoreDraftPages(events, source)
       if (!pages.length) throw new ToolArgsError(['请先用 halv_read_cad_pdf 读取这一附件的目标页面。'])
       if (input === undefined) {
         return `${source.ref.name ?? '会话图片'}\n${pages.map(page => `第 ${page.page} 页：${page.width} × ${page.height} 像素`).join('\n')}`
@@ -113,14 +121,14 @@ export function registerCadRestoreDraftTool(ctx: Context): void {
       if (!parsed.success) throw new ToolArgsError(['识别稿须包含有效的页码、单位、实体与尺寸数组。'])
       if (!parsed.data.entities.length && !parsed.data.dimensions.length) throw new ToolArgsError(['识别稿至少需要一条可定位的图元或尺寸记录。'])
       const { ref, format } = source
-      const selected = parsed.data.pages.map(number => {
+      const selected = parsed.data.pages.map((number) => {
         const page = pages.find(page => page.page === number)
         if (!page) throw new ToolArgsError([`请先读取此附件的第 ${number} 页。`])
         return { id: String(number), sourceAttachmentId: ref.attachmentId, pageNumber: number,
           kind: format === 'pdf' ? 'raster-pdf' : 'image', coordinateSpace: 'image-pixels', width: page.width, height: page.height }
       })
       let sourceEventSeq = 0
-      for (const event of session.snapshotEvents()) {
+      for (const event of events) {
         if (event.type !== 'user/message' && event.type !== 'agent/inbox/spliced') continue
         const messages = event.type === 'user/message' ? [event.data] : event.data.inserted
         if (messages.some(message => message.source.kind === 'user' && message.content.some(block =>
@@ -135,7 +143,8 @@ export function registerCadRestoreDraftTool(ctx: Context): void {
         const image = await attachments.readImage(rendered.image as ImageAttachmentRef, signal)
         pageImages.push({ pageId: page.id, ...image.ref, data: Buffer.from(image.data).toString('base64') })
       }
-      const payload = JSON.stringify({ sourceEventSeq, pageImages, recognition: { schemaVersion: 1, units: parsed.data.units, pages: selected,
+      const payload = JSON.stringify({ sourceEventSeq, pageImages, recognition: {
+        schemaVersion: 1, units: parsed.data.units, pages: selected,
         sourceFiles: [{ attachmentId: ref.attachmentId, sha256: ref.attachmentId.slice('sha256:'.length),
           name: ref.name ?? `图纸.${format}`, bytes: ref.bytes, format }],
         entities: parsed.data.entities, dimensions: parsed.data.dimensions,

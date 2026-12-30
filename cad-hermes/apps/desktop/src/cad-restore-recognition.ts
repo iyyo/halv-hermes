@@ -1,7 +1,8 @@
 import { z } from 'zod'
+import { frameCells } from './cad-frame-cells.ts'
 
 const id = z.string().min(1).max(128).regex(/^[^\u0000-\u001f]+$/u)
-const finite = z.number().finite()
+const finite = z.number()
 const positive = finite.positive()
 const unit = z.enum(['mm', 'cm', 'in', 'unknown'])
 const point = z.tuple([finite, finite])
@@ -24,6 +25,7 @@ const page = z.strictObject({
   coordinateSpace: z.enum(['pdf-points', 'image-pixels']),
   width: positive,
   height: positive,
+  modelAnchor: z.strictObject({ sourceCenter: point, modelCenter: point }).optional(),
 })
 
 const entityGeometry = z.discriminatedUnion('type', [
@@ -33,13 +35,18 @@ const entityGeometry = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('circle'), center: point, radius: positive }),
   z.strictObject({ type: z.literal('arc'), center: point, radius: positive, startAngle: finite, endAngle: finite }),
   z.strictObject({ type: z.literal('text'), insert: point, value: z.string().min(1), height: positive, rotation: finite }),
-  z.strictObject({ type: z.literal('feature_control_frame'), insert: point, height: positive, cells: z.tuple([
-    z.strictObject({ symbol: z.enum(['straightness', 'flatness', 'circularity', 'cylindricity', 'profile_line', 'profile_surface',
-      'parallelism', 'perpendicularity', 'angularity', 'position', 'concentricity', 'symmetry', 'circular_runout', 'total_runout']), width: positive }),
-    z.strictObject({ value: z.string().min(1).max(32), width: positive }),
-    z.strictObject({ datum: z.string().min(1).max(8), width: positive }),
-  ]).rest(z.strictObject({ datum: z.string().min(1).max(8), width: positive })).refine(cells => cells.length <= 5) }),
+  z.strictObject({ type: z.literal('feature_control_frame'), insert: point, height: positive, cells: frameCells(positive, true) }),
 ])
+
+export const cadRestoreFeatureAssociationSchema = z.strictObject({
+  view: z.enum(['front', 'end', 'top', 'side', 'section', 'detail', 'assembly', 'unknown']).optional(),
+  featureGroup: id.optional(),
+  annotationTarget: id.optional(),
+  projectionSource: id.optional(),
+  evidenceType: z.enum(['geometry', 'printed-dimension', 'leader', 'projection', 'table', 'user-confirmed']).optional(),
+  ambiguity: z.string().max(240).optional(),
+  needsConfirmation: z.boolean().optional(),
+})
 
 const entity = z.strictObject({
   id,
@@ -48,6 +55,7 @@ const entity = z.strictObject({
   layer: z.string().regex(/^[\p{L}\p{N}_ -]{1,64}$/u).optional(),
   sourceRegion,
   confidence: finite.min(0).max(1),
+  featureAssociation: cadRestoreFeatureAssociationSchema.optional(),
 })
 
 const dimension = z.strictObject({
@@ -60,6 +68,14 @@ const dimension = z.strictObject({
   sourceRegion,
   confidence: finite.min(0).max(1),
   measurement: z.strictObject({ start: point, end: point, angle: finite.optional() }).optional(),
+  featureAssociation: cadRestoreFeatureAssociationSchema.optional(),
+})
+
+const associationChange = z.strictObject({
+  type: z.literal('set-feature-association'),
+  itemType: z.enum(['entity', 'dimension']),
+  itemId: id,
+  association: cadRestoreFeatureAssociationSchema.nullable(),
 })
 
 export const cadRestoreRecognitionSchema = z.strictObject({
@@ -85,6 +101,7 @@ const reviewChange = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('confirm-dimension'), dimensionId: id, value: positive, unit }),
   z.strictObject({ type: z.literal('ignore-dimension'), dimensionId: id }),
   z.strictObject({ type: z.literal('add-user-baseline'), dimension }),
+  associationChange,
 ])
 
 const pageTransform = z.strictObject({
@@ -110,7 +127,8 @@ const calibration = z.strictObject({
 
 const eventData = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('recognition_ready'), requestId: id, sourceEventSeq: z.int().positive(), recognition: cadRestoreRecognitionSchema }),
-  z.strictObject({ type: z.literal('review_updated'), revision: z.int().positive(), changes: z.array(reviewChange).min(1), confirmation }),
+  z.strictObject({ type: z.literal('review_updated'), revision: z.int().positive(), changes: z.array(reviewChange).min(1),
+    notToScalePageIds: z.array(id).optional(), confirmation }),
   z.strictObject({ type: z.literal('review_submitted'), revision: z.int().positive(), calibration, confirmation }),
 ])
 
@@ -126,6 +144,7 @@ export const cadRestoreReviewJournalSchema = z.strictObject({ version: z.literal
 
 export type CadRestoreUnit = z.infer<typeof unit>
 export type CadRestoreRecognition = z.infer<typeof cadRestoreRecognitionSchema>
+export type CadRestoreFeatureAssociation = z.infer<typeof cadRestoreFeatureAssociationSchema>
 export type CadRestoreReviewChange = z.infer<typeof reviewChange>
 export type CadRestoreCalibration = z.infer<typeof calibration>
 export type CadRestoreReviewEventData = z.infer<typeof eventData>
@@ -207,6 +226,7 @@ export function parseCadRestoreRecognition(input: unknown, limits: CadRestoreRec
         region.bounds.some(value => Math.abs(value) > limits.maxCoordinateMagnitude)) {
       throw new Error('invalid_cad_restore_source_region')
     }
+    return pageValue
   }
   for (const item of recognition.entities) {
     if (ids.has(item.id) || item.geometry.type === 'text' && item.geometry.value.length > limits.maxTextLength) {
@@ -214,7 +234,8 @@ export function parseCadRestoreRecognition(input: unknown, limits: CadRestoreRec
     }
     ids.add(item.id)
     checkRegion(item.sourceRegion, item.pageId)
-    if (geometryPoints(item.geometry).some(([x, y]) => Math.abs(x) > limits.maxCoordinateMagnitude || Math.abs(y) > limits.maxCoordinateMagnitude)) {
+    const maximum = limits.maxCoordinateMagnitude
+    if (geometryPoints(item.geometry).some(([x, y]) => Math.abs(x) > maximum || Math.abs(y) > maximum)) {
       throw new Error('invalid_cad_restore_geometry')
     }
     if ((item.geometry.type === 'circle' || item.geometry.type === 'arc') && item.geometry.radius > limits.maxCoordinateMagnitude ||
@@ -224,9 +245,8 @@ export function parseCadRestoreRecognition(input: unknown, limits: CadRestoreRec
   for (const item of recognition.dimensions) {
     if (ids.has(item.id) || item.value > limits.maxCoordinateMagnitude) throw new Error('invalid_cad_restore_dimension')
     ids.add(item.id)
-    checkRegion(item.sourceRegion, item.pageId)
+    const sourcePage = checkRegion(item.sourceRegion, item.pageId)
     if (item.measurement) {
-      const sourcePage = pages.get(item.pageId)!
       for (const [x, y] of [item.measurement.start, item.measurement.end]) {
         if (x < 0 || y < 0 || x > sourcePage.width || y > sourcePage.height) throw new Error('尺寸测量点超出原图范围。')
       }

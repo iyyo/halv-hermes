@@ -18,7 +18,9 @@ export type * from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
-    /** @mode serial
+    /**
+     * The Host has stored a file or image locally. Listeners must finish successfully before the Host issues an upload receipt.
+     * @mode serial
      * @param attachment - Stored attachment awaiting a staged receipt.
      * @param signal - Upload cancellation, when supplied by the transport.
      */

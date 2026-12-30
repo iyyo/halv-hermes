@@ -11,6 +11,9 @@ export const requestSchema = z.discriminatedUnion('operation', [
 ])
 export type CadRequest = z.infer<typeof requestSchema>
 
+/** Fixed output for single-layout measurement workbooks. */
+export const measurementWorkbook = 'output.xlsx'
+
 // File arguments and destinations are owned by Main, never passed through from model text.
 const switches = new Set(('no-rotate grid full include-entities include-occluded include-hidden include-points ' +
   'regex instances include-blocks include-properties count-only allow-scale allow-mirror with-axes origin-index ' +
@@ -46,7 +49,11 @@ export function command(request: CadRequest, inputs: string[]) {
   }
   for (const [key, option] of Object.entries(opts)) {
     const destination = destinations.get(key)
-    if (key === 'preview' && op === 'inspect' && option === true) {
+    if (key === 'spec' && op === 'audit' && typeof option === 'boolean') {
+      if (option) args.push('--spec')
+    } else if (key === 'xlsx' && op === 'measure' && typeof option === 'boolean') {
+      if (option) args.push('--xlsx', measurementWorkbook)
+    } else if (key === 'preview' && op === 'inspect' && option === true) {
       args.push('--preview', 'preview.jpg')
     } else if (key === 'context' && typeof option === 'string' && option.trim().startsWith('{')) {
       args.push('--context=' + JSON.stringify(JSON.parse(option)))

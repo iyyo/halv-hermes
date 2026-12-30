@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { expect, it, vi } from 'vitest'
 
 const commands = vi.hoisted(() => ({ spawn: vi.fn(), deliver: vi.fn() }))
@@ -20,13 +21,13 @@ it('delivers both files through the chat entry without starting an editor', asyn
   commands.deliver.mockResolvedValue({ dwgPath, pdfPath })
   const channel = createLocalCadChannel('C:/Documents', 'deliver_drawing.py', progress, complete)
   const preview = vi.fn()
-  const response = await new Promise(resolve => {
+  const response = await new Promise((resolve) => {
     const receive = channel.attach({ connected: true, send(message) {
       if (message && typeof message === 'object' && 'type' in message && message.type === 'halv-cad-preview-file') preview(message)
       else resolve(message)
       return true
     }, kill: vi.fn() },
-      { fail: vi.fn(), stopping: () => false })
+    { fail: vi.fn(), stopping: () => false })
     receive({ type: 'halv-cad-local', requestId, sessionId: 'session',
       input: JSON.stringify({ title: '安装板', version: 1, units: 'mm',
         entities: [{ type: 'circle', center: [0, 0], radius: 10 }] }) })
@@ -34,6 +35,8 @@ it('delivers both files through the chat entry without starting an editor', asyn
   expect(commands.spawn).not.toHaveBeenCalled()
   expect(preview).toHaveBeenCalledExactlyOnceWith({ type: 'halv-cad-preview-file', path: pdfPath })
   expect(commands.deliver.mock.calls[0]![0]).not.toHaveProperty('draw')
-  expect(complete).toHaveBeenCalledWith('session', requestId, { dwgPath, pdfPath }, 'DWG 已生成并回读校验。')
+  const published = commands.deliver.mock.calls[0]![0] as { input: string }
+  const inputHash = createHash('sha256').update(JSON.stringify({ drawing: JSON.parse(published.input) as unknown })).digest('hex')
+  expect(complete).toHaveBeenCalledWith('session', requestId, { dwgPath, pdfPath, inputHash }, 'DWG 已生成并回读校验。')
   expect(response).toEqual({ type: 'halv-cad-local', requestId, value: `已回读校验图元坐标、图层和标注\nDWG: ${dwgPath}\nPDF: ${pdfPath}` })
 })

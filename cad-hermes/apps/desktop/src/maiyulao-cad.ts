@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join } from 'node:path'
 import { runKernel } from './maiyulao-kernel.ts'
 import { drawingPath, type DrawingRoot } from './cad-output-folder.ts'
-import { requestSchema, type CadRequest } from './maiyulao-commands.ts'
+import { measurementWorkbook, requestSchema, type CadRequest } from './maiyulao-commands.ts'
 
 const drawings = ['dwg', 'dxf']
 const supported = [...drawings, 'dst', 'dwt', 'dws', 'pdf', 'toml', 'shx', 'png', 'jpg', 'jpeg']
-const outputs = new Set([...drawings, 'svg', 'pdf', 'geojson', 'csv', 'json', 'png', 'jpg', 'jpeg', 'webp', 'txt', 'toml', 'glb'])
+const outputs = new Set([...drawings, 'svg', 'pdf', 'geojson', 'csv', 'xlsx', 'json', 'png', 'jpg', 'jpeg', 'webp', 'txt', 'toml', 'glb'])
 export type CadPicker = (title: string, multiple: boolean, extensions: string[]) => Promise<string[]>
 
 async function selectFiles(request: CadRequest, pick?: CadPicker) {
@@ -49,13 +49,16 @@ async function stageFiles(workspace: string, paths: string[]) {
   return inputs
 }
 
-async function publish(workspace: string, root: DrawingRoot, inputs: string[], signal: AbortSignal) {
+async function publish(workspace: string, root: DrawingRoot, inputs: string[], signal: AbortSignal, request: CadRequest) {
   const entries = await readdir(workspace, { recursive: true })
   const files = []
   for (const name of entries) {
     if (inputs.includes(name) || !outputs.has(extname(name).slice(1).toLowerCase())) continue
     const info = await lstat(join(workspace, name))
     if (info.isFile() && info.size > 0) files.push(name)
+  }
+  if (request.operation === 'measure' && request.optionsJson.xlsx && !files.includes(measurementWorkbook)) {
+    throw new Error('CAD 内核未生成请求的 Excel 量算表。')
   }
   if (!files.length) return []
   const directory = await mkdtemp(join(await drawingPath(root), 'HALV-CAD-'))
@@ -89,7 +92,7 @@ export async function runMaiyulao(input: unknown, root: DrawingRoot, pick?: CadP
     const reply = await runKernel(workspace, request, inputs, deadline)
     deadline.throwIfAborted()
     if (stopped()) throw new Error('CAD 请求已结束。')
-    const files = await publish(workspace, root, inputs, deadline)
+    const files = await publish(workspace, root, inputs, deadline, request)
     if (!files.length && ['render', 'annotate'].includes(request.operation)) throw new Error('CAD 内核未生成可交付文件。')
     return JSON.stringify({ ...reply, inputs, files }, (_key, value: unknown) => {
       if (typeof value !== 'string') return value

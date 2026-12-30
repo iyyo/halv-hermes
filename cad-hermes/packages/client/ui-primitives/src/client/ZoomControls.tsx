@@ -8,9 +8,9 @@ import { Tooltip } from './Tooltip.tsx'
 import { DOCUMENT_ZOOM, type DocumentZoomLabels } from './document-zoom.ts'
 import css from './ZoomControls.module.css'
 
-function steppedZoom(zoom: number, direction: -1 | 1): number {
+function steppedZoom(zoom: number, direction: -1 | 1, maximum: number): number {
   const step = direction === -1 ? Math.ceil(zoom / DOCUMENT_ZOOM.step) - 1 : Math.floor(zoom / DOCUMENT_ZOOM.step) + 1
-  return Math.min(DOCUMENT_ZOOM.maximum, Math.max(DOCUMENT_ZOOM.minimum, step * DOCUMENT_ZOOM.step))
+  return Math.min(maximum, Math.max(DOCUMENT_ZOOM.minimum, step * DOCUMENT_ZOOM.step))
 }
 
 /** Live percentage display updated independently from the document tree. */
@@ -22,12 +22,13 @@ export interface ZoomControlsHandle {
 /**
  * Present optional fitting, fixed presets, and incremental controls.
  * @param props - committed `zoom`, optional `fit` row (omitted: no fitting row), localized labels, `visible`, optional
- *   owner `className`, and zoom and activity callbacks.
+ *   owner `className`, an optional higher `maximum` for detail views, and zoom and activity callbacks.
  * @param ref - `showZoom` displays a transient scale until `zoom` changes.
  * @returns a localized zoom toolbar.
  */
 export const ZoomControls = forwardRef<ZoomControlsHandle, {
   readonly zoom: number
+  readonly maximum?: number | undefined
   readonly fit?: { readonly label: string; readonly selected: boolean; readonly onSelect: () => void } | undefined
   readonly className?: string | undefined
   readonly labels: DocumentZoomLabels
@@ -35,7 +36,7 @@ export const ZoomControls = forwardRef<ZoomControlsHandle, {
   readonly onZoom: (zoom: number) => void
   readonly onActiveChange: (active: boolean) => void
 }>(function ZoomControls({
-  zoom, fit, className, labels, visible, onZoom, onActiveChange,
+  zoom, maximum = DOCUMENT_ZOOM.maximum, fit, className, labels, visible, onZoom, onActiveChange,
 }, ref): ReactNode {
   const [committed, setCommitted] = useState(zoom)
   const [transient, setTransient] = useState<number>()
@@ -50,8 +51,8 @@ export const ZoomControls = forwardRef<ZoomControlsHandle, {
   useImperativeHandle(ref, () => ({ showZoom: setTransient }), [])
   useEffect(() => { onActiveChange(open || hovered || focused) }, [focused, hovered, onActiveChange, open])
   const preventDefault = useCallback((event: MouseEvent<HTMLButtonElement>) => { event.preventDefault() }, [])
-  const zoomOut = useCallback(() => { onZoom(steppedZoom(displayZoom, -1)) }, [displayZoom, onZoom])
-  const zoomIn = useCallback(() => { onZoom(steppedZoom(displayZoom, 1)) }, [displayZoom, onZoom])
+  const zoomOut = useCallback(() => { onZoom(steppedZoom(displayZoom, -1, maximum)) }, [displayZoom, maximum, onZoom])
+  const zoomIn = useCallback(() => { onZoom(steppedZoom(displayZoom, 1, maximum)) }, [displayZoom, maximum, onZoom])
   const toggleOpen = useCallback(() => { setOpen(value => !value) }, [])
   const closeMenu = useCallback(() => { setOpen(false) }, [])
   const selectEntry = useCallback((selected: string) => {
@@ -89,7 +90,7 @@ export const ZoomControls = forwardRef<ZoomControlsHandle, {
       items={items} selectedId={selectedId} onClose={closeMenu} onSelect={selectEntry} />
     <Tooltip label={labels.into} side="top">
       <span className={css.controlAnchor}><Button size="sm" className={css.zoomButton} aria-label={labels.into}
-        disabled={displayZoom >= DOCUMENT_ZOOM.maximum} onMouseDown={preventDefault}
+        disabled={displayZoom >= maximum} onMouseDown={preventDefault}
         onClick={zoomIn}>
         <IconPlusOutlineRegular size={14} />
       </Button></span>

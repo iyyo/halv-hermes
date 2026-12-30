@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import ezdxf
+from ezdxf.enums import TextEntityAlignment
 
 from deliver_drawing import main, read_drawing, sheet_bounds, verify_readback
 
@@ -46,6 +47,20 @@ class DrawingReadbackTests(unittest.TestCase):
         self.doc.modelspace().add_line((290, 40), (310, 40))
         with self.assertRaisesRegex(ValueError, 'exceeds the declared sheet bounds'):
             sheet_bounds(self.save_and_read(), self.root)
+
+    def test_centered_text_checks_anchor_and_alignment_after_baseline_recalculation(self):
+        text = self.doc.modelspace().add_text('A', dxfattribs={'height': 4})
+        text.set_placement((38, 14), align=TextEntityAlignment.MIDDLE_CENTER)
+        restored = self.save_and_read()
+        letter = restored.modelspace().query('TEXT')[-1]
+        letter.dxf.insert = (36.5, 12)
+        verify_readback(self.doc, restored)
+        letter.dxf.align_point = (39, 14)
+        with self.assertRaisesRegex(ValueError, 'placement: TEXT'):
+            verify_readback(self.doc, restored)
+        letter.set_placement((38, 14), align=TextEntityAlignment.LEFT)
+        with self.assertRaisesRegex(ValueError, 'placement: TEXT'):
+            verify_readback(self.doc, restored)
 
     def test_changed_text_remains_an_error(self):
         restored = self.save_and_read()

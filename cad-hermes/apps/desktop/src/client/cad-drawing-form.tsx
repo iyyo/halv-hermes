@@ -1,8 +1,10 @@
 /** Desktop flange dimensions. Remount for a new recipe revision. */
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 import { Input } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Input.tsx'
 import { DesktopSettingsSelect } from '@deepseek-ai/dsh-client-ui-primitives/src/client/DesktopSettingsControls.tsx'
+import fields from '@deepseek-ai/dsh-client-ui-primitives/src/client/settings-form/fields.module.css'
+import layout from '@deepseek-ai/dsh-client-ui-primitives/src/client/settings-form/SettingsForm.module.css'
 import type { CadDrawingCardCopy } from './CadDrawingCard.tsx'
 import type { DrawingSnapshot } from '../cad-drawing-events.ts'
 
@@ -15,9 +17,10 @@ export function DrawingForm({ zh, copy, editing, ready, starting, reset, submit 
   editing: DrawingSnapshot | undefined
   ready: boolean
   starting: boolean
-  reset(): void
-  submit(recipe: Record<string, number | string>): Promise<void>
+  reset: () => void
+  submit: (recipe: Record<string, number | string>) => Promise<void>
 }) {
+  const legendId = useId()
   const [direction, setDirection] = useState(editing?.recipe.direction ?? 'counterclockwise')
   const disabled = !ready || starting
   const submitText = zh ? '提交尺寸' : 'Submit dimensions'
@@ -28,7 +31,7 @@ export function DrawingForm({ zh, copy, editing, ready, starting, reset, submit 
   let legend = zh ? '法兰尺寸' : 'Flange dimensions'
   if (editing) legend = zh ? '补充或修改尺寸' : 'Edit dimensions'
   if (editing?.confirmed) legend = zh ? '改版尺寸' : 'Revised dimensions'
-  return <form onSubmit={event => {
+  return <form onSubmit={(event) => {
     event.preventDefault()
     if (disabled) return
     const form = new FormData(event.currentTarget)
@@ -39,29 +42,31 @@ export function DrawingForm({ zh, copy, editing, ready, starting, reset, submit 
     }
     void submit(recipe)
   }}>
-    <fieldset disabled={disabled} aria-busy={starting}>
-      <legend>{legend}</legend>
-      {dimensions.map(key => {
-        let unit = 'mm'
-        if (key === 'startAngleDegrees') unit = '°'
-        if (key === 'holeCount') unit = zh ? '个' : 'pcs'
-        return <label key={key}>
-          {copy[key === 'startAngleDegrees' ? 'startAngle' : key]}{' '}
-          <span className="halv-drawing-value">
-            <Input className="halv-drawing-input" name={key} type="number" defaultValue={editing?.recipe[key]}
+    <div className={fields.field} role="group" aria-labelledby={legendId} aria-disabled={disabled} aria-busy={starting}>
+      <span className={fields.label} id={legendId}>{legend}</span>
+      <div className="halv-drawing-grid">
+        {dimensions.map((key) => {
+          let unit = 'mm'
+          if (key === 'startAngleDegrees') unit = '°'
+          if (key === 'holeCount') unit = zh ? '个' : 'pcs'
+          return <label key={key} className={layout.form}>
+            <span className={fields.label}>
+              {copy[key === 'startAngleDegrees' ? 'startAngle' : key]}{' '}<span className={fields.hint}>{unit}</span>
+            </span>
+            <Input name={key} type="number" disabled={disabled} defaultValue={editing?.recipe[key]}
               step={key === 'holeCount' ? 1 : 'any'} />
-            <span className="halv-drawing-unit">{unit}</span>
-          </span>
-        </label>
-      })}
-      <div className="halv-drawing-direction">{copy.direction}
-        <DesktopSettingsSelect<typeof direction> label={copy.direction} choices={choices} value={direction}
-          disabled={disabled} onChange={setDirection} />
+          </label>
+        })}
+        <div className={layout.form}>
+          <span className={fields.label}>{copy.direction}</span>
+          <DesktopSettingsSelect<typeof direction> label={copy.direction} choices={choices} value={direction}
+            disabled={disabled} onChange={setDirection} />
+        </div>
+        <Button size="sm" variant="primary" type="submit" disabled={disabled}>
+          {starting ? (zh ? '正在提交…' : 'Submitting…') : submitText}
+        </Button>
       </div>
-      <Button className="halv-drawing-submit" variant="primary" type="submit" disabled={disabled}>
-        {starting ? (zh ? '正在提交…' : 'Submitting…') : submitText}
-      </Button>
-    </fieldset>
+    </div>
     {editing && <Button size="sm" disabled={starting} onClick={reset}>{zh ? '取消编辑' : 'Cancel editing'}</Button>}
   </form>
 }

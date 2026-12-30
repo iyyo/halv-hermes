@@ -192,7 +192,7 @@ export class CadDrawingSession {
     const snapshot = this.#snapshots.get(jobId)
     if (!snapshot) throw new Error('unknown_drawing_job')
     const active = this.#resumeUnwritten(jobId)?.isReady() === true
-    const phase = !active && !drawingIsTerminal(snapshot.phase) && snapshot.phase !== 'failed' &&
+    const phase = !active && !drawingIsTerminal(snapshot.phase) &&
       (snapshot.documentId || snapshot.batches.length || snapshot.pendingDraft) ? 'reconciling' : snapshot.phase
     const legacyDraft = phase === 'reconciling' && !snapshot.documentId && snapshot.batches.length > 0
     return { snapshot, phase, legacyDraft, cadReady: active && phase !== 'reconciling', events: (this.#events.get(jobId) ?? []).filter(event => event.seq > afterSeq) }

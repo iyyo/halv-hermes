@@ -3,15 +3,24 @@
 import { installFileActions } from './file-actions.ts'
 import { configureCadRequestLog, logCadRequest } from './cad-request-log.ts'
 import { createLocalCadChannel } from './cad-local-drawing.ts'
+import { requireDrawingSkill, reviseFlange, reviseStem } from './cad-flange-revision.ts'
+import { drawingFeedbackHistory, drawingRating, submitDrawingFeedback } from './cad-feedback.ts'
 import { CadOutputFolder } from './cad-output-folder.ts'
 import { maiyulaoPicker } from './maiyulao-picker.ts'
-import { CadLocalResultStore } from './cad-local-result-store.ts'
+import { CadLocalResultStore, localResultView } from './cad-local-result-store.ts'
+import { createPdfRetry } from './cad-local-pdf.ts'
+import { readInspection } from './cad-inspection-read.ts'
+import { readDrawingAudit } from './cad-audit-read.ts'
+import { CadMeasurementArchive } from './cad-measurement-archive.ts'
+import { drawingBalloons } from './cad-balloon.ts'
+import { drawingReport } from './cad-report.ts'
 import { CadHistoryChannel } from './cad-history-channel.ts'
 import type { LocalDrawingFiles } from './cad-local-delivery.ts'
-import { downloadLocalDrawing } from './cad-file-open.ts'
+import { openDrawingFile } from './cad-file-open.ts'
 import { configureCadRuntimeEnvironment } from './cad-runtime-environment.ts'
 import { saveCadRestoreDraft } from './cad-restore-recognition-journal.ts'
 import { CadRestoreController } from './cad-restore-controller.ts'
+import { PrecisionStore } from './cad-precision-store.ts'
 import { CadRestoreGeneration } from './cad-restore-generation.ts'
 import { saveCadRestoreSourceImages, readCadRestoreSourceImage } from './cad-restore-source-images.ts'
 import { parseCadRestoreRecognition } from './cad-restore-recognition.ts'
@@ -24,6 +33,7 @@ import { isDesktopUpdateChannel } from './settings-file.ts'
 import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/types'
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 import { access, readFile, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -58,7 +68,8 @@ import type { DesktopMessages } from './locale.ts'
 import { cadLocale, CAD_PRODUCT } from './cad-brand.ts'
 import { claimDesktopSingleInstance } from './single-instance.ts'
 import { DesktopUpdateCoordinator } from './update-coordinator.ts'
-import { authorizeCadDesktop, cadManagementAccess, cadManagementOrigin, requestCadManagement, type CadManagementAccess } from './cad-management.ts'
+import { authorizeCadDesktop, cadManagementAccess, cadManagementOrigin, feedbackDraftOwner,
+  requestCadManagement, type CadManagementAccess } from './cad-management.ts'
 import { CadSkillPackages } from './cad-skill-packages.ts'
 import { cadSkillGroups } from './cad-skill-groups.ts'
 import { CadDrawingIpc } from './cad-drawing-ipc.ts'
@@ -284,6 +295,11 @@ function developmentHostInspectPort(enabled: boolean): number | undefined {
  */
 function chromeFallbackFill(): string {
   return nativeTheme.shouldUseDarkColors ? '#1b1b1c' : '#f9fafb'
+}
+
+function connectionRestoreJobId(sessionId: string, jobId: string, revision: number) {
+  const hash = createHash('sha256').update(`${sessionId}:${jobId}:${revision}`).digest('hex')
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`
 }
 
 function createWindow(preload: string, show = false, primary = false): BrowserWindow {
@@ -580,15 +596,20 @@ async function main(): Promise<void> {
   const outputFolder = await CadOutputFolder.load(app.getPath('userData'), app.getPath('documents'))
   const localCadResultStore = new CadLocalResultStore(
     join(app.getPath('userData'), 'cad-local-results'), outputFolder)
+  const measurementArchive = new CadMeasurementArchive(localCadResultStore, origin)
   const publishLocalResult = (sessionId: string, jobId: string) => {
     const result = localCadResultStore.current(sessionId)
     if (result?.jobId === jobId && mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send(DESKTOP_IPC.cadDrawingEvent, { sessionId, jobId, seq: 0,
-        type: 'local-completed', text: result.summary, hasPdf: Boolean(result.pdfPath) })
+      mainWindow.webContents.send(DESKTOP_IPC.cadDrawingEvent, { sessionId, seq: 0,
+        type: 'local-completed', text: result.summary, ...localResultView(result), draftOwner: feedbackDraftOwner() })
     }
   }
   const completeLocalDrawing = async (sessionId: string, jobId: string, files: LocalDrawingFiles, summary: string) => {
-    const result = { jobId, dwgPath: files.dwgPath, pdfPath: files.pdfPath, summary }
+    const { dwgPath, pdfPath, flange, stem, inputHash, featureHash } = files
+    if (!pdfPath && (flange || stem)) measurementArchive.missingPreview(sessionId, jobId)
+    const pdfSource = files.pdfSource && { ...files.pdfSource, owner: feedbackDraftOwner() }
+    const result = { jobId, dwgPath, pdfPath, flange, stem, inputHash, featureHash, summary, pdfSource,
+      reviewOrigin: files.reviewOrigin, focusGroupId: files.focusGroupId, auditSummary: files.auditSummary }
     try {
       await localCadResultStore.save(sessionId, result)
     } catch (_error) {
@@ -607,13 +628,24 @@ async function main(): Promise<void> {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(DESKTOP_IPC.cadDrawingEvent,
       { sessionId, jobId, seq: 0, type: 'restore-updated' })
   }
-  const localCadChannel = createLocalCadChannel(outputFolder, join(
+  const drawingScript = join(
     development ? join(app.getAppPath(), '..', '..', 'skills') : join(process.resourcesPath, 'halv', 'skills'),
     'omnicad-drafting', 'scripts', 'deliver_drawing.py',
-  ), (sessionId, jobId, text) => {
+  )
+  const precisionStore = new PrecisionStore(join(app.getPath('userData'), 'cad-precision'), feedbackDraftOwner, (sessionId, jobId, opened) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(DESKTOP_IPC.cadDrawingEvent,
+      { sessionId, jobId, opened, seq: 0, type: 'precision-updated' })
+  }, drawingScript, async (format) => {
+    const result = await dialog.showSaveDialog({
+      defaultPath: join(outputFolder.path, format === 'xlsx' ? '外图检验表草稿.xlsx' : '外图检验气泡草稿.svg'),
+      filters: [{ name: format === 'xlsx' ? 'Excel' : 'SVG', extensions: [format] }],
+    })
+    return result.canceled ? undefined : result.filePath
+  }, skillPackages.active)
+  const localCadChannel = createLocalCadChannel(outputFolder, drawingScript, (sessionId, jobId, text, failed, retry) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send(DESKTOP_IPC.cadDrawingEvent, { sessionId, jobId, seq: 0,
-        type: 'local-progress', text })
+        type: failed ? 'local-failed' : 'local-progress', text, ...retry })
     }
   }, completeLocalDrawing, async (includeDxf) => {
     const options = { title: '选择要分析的 CAD 图纸', properties: ['openFile' as const],
@@ -652,8 +684,8 @@ async function main(): Promise<void> {
       { sourceEventSeq: input.sourceEventSeq, recognition }, restoreDraftLimits)
     publishRestore(sessionId, draft.jobId)
     return `识别稿已保存。请在会话下方的图纸识别确认区核对尺寸并生成 DWG。编号 ${draft.jobId}，修订 ${draft.revision}。`
-  }, (sessionId, jobId) => ({
-    save: (drawing, preview) => archiveDrawing(jobId, drawing, preview),
+  }, (sessionId, jobId, stem) => ({
+    save: (drawing, preview, files) => measurementArchive.upload(sessionId, jobId, drawing, preview, stem, files),
     failed(error) {
       console.error('cad_local_archive_failed', error instanceof Error ? error.name : 'unknown')
       const result = localCadResultStore.current(sessionId)
@@ -662,7 +694,21 @@ async function main(): Promise<void> {
         publishLocalResult(sessionId, jobId)
       }
     },
-  }), maiyulaoPicker(() => mainWindow))
+  }), maiyulaoPicker(() => mainWindow), (sessionId, jobId) => localCadResultStore.read(sessionId, jobId), feedbackDraftOwner,
+  precisionStore, (sessionId, digest) => localCadResultStore.matchFlange(sessionId, digest), {
+    history: cadHistory,
+    parent: (session, digest, turn) => localCadResultStore.reviewParent(session, precisionStore.uploadOrigin(session, digest, turn)),
+    progress(sessionId, jobId, opened) {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(DESKTOP_IPC.cadDrawingEvent,
+        { sessionId, jobId, opened, seq: 0, type: 'precision-reading' })
+    },
+  }, skillPackages.active)
+  const retryPdf = createPdfRetry({
+    script: drawingScript, store: localCadResultStore, owner: feedbackDraftOwner,
+    register: (path) => { localCadChannel.registerPreview?.(path) },
+    archive: (sessionId, jobId, drawing, preview, files) =>
+      measurementArchive.upload(sessionId, jobId, drawing, preview, files.stem, files),
+  })
   const restoreGeneration = new CadRestoreGeneration(join(app.getPath('userData'), 'cad-restore-execution'), localCadChannel.draw, publishRestore)
   const restoreController = new CadRestoreController(restoreDraftDirectory, restoreDraftLimits, restoreGeneration, publishRestore)
   const inspectRestoreAwareQuit = (inspection?: Promise<{ activeTasks: boolean; scheduledTasks: boolean }>) => {
@@ -1018,6 +1064,23 @@ async function main(): Promise<void> {
           return result.canceled ? undefined : result.filePaths[0]
         })
       }
+      if (request.action === 'precision-restore-draft') {
+        const source = await precisionStore.createConnectionRestore(request)
+        const restoreJobId = connectionRestoreJobId(source.sessionId, source.jobId, source.revision)
+        await saveCadRestoreSourceImages(restoreDraftDirectory, source.sessionId, restoreJobId,
+          [source.pageImage], source.recognition)
+        const draft = await saveCadRestoreDraft(restoreDraftDirectory, source.sessionId, restoreJobId,
+          { sourceEventSeq: source.revision, recognition: source.recognition }, restoreDraftLimits)
+        publishRestore(source.sessionId, draft.jobId)
+        return draft
+      }
+      if (request.action === 'precision-flange-draw') {
+        requireDrawingSkill(await skillPackages.catalog(origin, join(app.getPath('userData'), 'cad-drafting.disabled')))
+        return precisionStore.drawFlange(request, localCadChannel)
+      }
+      if (typeof request.action === 'string' && request.action.startsWith('precision-')) {
+        return precisionStore.handle(request)
+      }
       if (request.action === 'restore-source-image' && 'sessionId' in request && typeof request.sessionId === 'string' &&
           'jobId' in request && typeof request.jobId === 'string' && 'pageId' in request && typeof request.pageId === 'string') {
         return readCadRestoreSourceImage(restoreDraftDirectory, request.sessionId, request.jobId, request.pageId, restoreDraftLimits)
@@ -1025,28 +1088,51 @@ async function main(): Promise<void> {
       if (typeof request.action === 'string' && ['restore-drafts', 'restore-draft', 'restore-review', 'restore-generate'].includes(request.action)) {
         return restoreController.handle(request)
       }
+      if (request.action === 'local-retry-pdf') return retryPdf(request)
+      if (request.action === 'inspection-read') return readInspection(request, localCadResultStore)
+      if (request.action === 'audit-read' || request.action === 'audit-recheck') {
+        return readDrawingAudit(request, localCadResultStore, skillPackages.active)
+      }
+      if (request.action === 'balloon-source' || request.action === 'balloon-read' || request.action === 'balloon-save') {
+        return drawingBalloons(request, localCadResultStore, measurementArchive, origin)
+      }
+      if (request.action === 'report-create' || request.action === 'report-download' || request.action === 'report-history') {
+        return drawingReport(request, localCadResultStore, measurementArchive, origin)
+      }
+      if (request.action === 'measurement-history' || request.action === 'measurement-save') {
+        return measurementArchive.measure(request)
+      }
       if (request.action === 'local-history' && 'sessionId' in request && typeof request.sessionId === 'string') {
         const { uploads, drawings } = await cadHistory.read(request.sessionId)
-        return { uploads, drawings: await localCadResultStore.list(request.sessionId, drawings) }
+        const records = await localCadResultStore.list(request.sessionId, drawings)
+        const draftOwner = feedbackDraftOwner()
+        return { uploads, drawings: records.map(row => row.flange ? { ...row, draftOwner } : row) }
       }
       if ((request.action === 'local-open' || request.action === 'local-download')
         && 'sessionId' in request && typeof request.sessionId === 'string' && 'jobId' in request
         && typeof request.jobId === 'string' && 'format' in request) {
-        const result = await localCadResultStore.read(request.sessionId, request.jobId)
-        if (!result || result.jobId !== request.jobId) throw new Error('图纸记录已失效，请使用会话中的文件路径')
-        if (request.action === 'local-open' && (request.format === 'folder' || request.format === 'dwg')) {
-          return shell.showItemInFolder(result.dwgPath)
-        }
-        if (request.action === 'local-open' && request.format === 'pdf' && result.pdfPath) return result.pdfPath
-        if (request.action === 'local-download' && request.format === 'dwg') return downloadLocalDrawing(result.dwgPath)
-        if (request.action === 'local-download' && request.format === 'pdf' && result.pdfPath) return downloadLocalDrawing(result.pdfPath)
-        throw new Error('请求的图纸格式不可用。')
+        return openDrawingFile(localCadResultStore, request.sessionId, request.jobId, request.action, request.format)
       }
       if (request.action === 'local-result' && 'sessionId' in request && typeof request.sessionId === 'string') {
         const result = await localCadResultStore.read(request.sessionId)
-        return result ? { jobId: result.jobId, summary: result.summary, hasPdf: Boolean(result.pdfPath) } : undefined
+        return result ? { ...localResultView(result), draftOwner: feedbackDraftOwner() } : undefined
       }
       const flag = join(app.getPath('userData'), 'cad-drafting.disabled')
+      if (request.action === 'drawing-feedback') return submitDrawingFeedback(request, localCadResultStore, origin)
+      if (request.action === 'rating-read' || request.action === 'rating-change') {
+        return drawingRating(request, localCadResultStore, origin)
+      }
+      if (request.action === 'feedback-list' || request.action === 'feedback-detail' || request.action === 'feedback-reply') {
+        return drawingFeedbackHistory(request, localCadResultStore, origin)
+      }
+      if (request.action === 'local-redraw') {
+        requireDrawingSkill(await skillPackages.catalog(origin, flag))
+        return localCadChannel.redraw(request)
+      }
+      if (request.action === 'flange-revise') return reviseFlange(request, localCadChannel, await skillPackages.catalog(origin, flag))
+      if (request.action === 'stem-revise') {
+        return reviseStem(request, localCadChannel, await skillPackages.catalog(origin, flag), localCadResultStore)
+      }
       if (request.action === 'skill-list' || request.action === 'managed-skill-catalog') {
         return skillPackages.catalog(origin, flag)
       }

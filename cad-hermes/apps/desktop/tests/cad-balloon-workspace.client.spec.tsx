@@ -1,0 +1,215 @@
+// @vitest-environment jsdom
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { reportRequest } from '../src/cad-report-contract.ts'
+import { cadDrawing, current, open, operation, saveReceipt, sessionId, submission, target } from './cad-balloon-workspace.fixture.tsx'
+import { button, click } from './cad-flange-workspace.fixture.ts'
+import './cad-flange-group-controls.fixture.ts'
+
+function dragFirst(canvas: HTMLElement, clientX: number, clientY: number) {
+  // jsdom 缺少 SVG 屏幕矩阵和指针捕获。按每毫米两个像素验证拖动和 Y 轴翻转。
+  Object.assign(canvas, { getScreenCTM: () => ({ a: 2 }), setPointerCapture: vi.fn() })
+  fireEvent.pointerDown(button('气泡 01'), { pointerId: 1, isPrimary: true, button: 0, clientX: 100, clientY: 100 })
+  fireEvent.pointerMove(canvas, { pointerId: 1, clientX, clientY })
+  fireEvent.pointerUp(canvas, { pointerId: 1, clientX, clientY })
+}
+
+it('切换工序失败可撤销，撤销后清除过期提示并保留原工序', async () => {
+  await open()
+  cadDrawing.mockRejectedValueOnce(new Error('工序读取失败'))
+  operation('磨削')
+  await screen.findByText('工序读取失败')
+  click('取消切换工序')
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByLabelText('工序')).toHaveProperty('value', '精车')
+  expect(button('锁定位置')).toHaveProperty('disabled', false)
+})
+
+it('切换逐孔读取失败后，仍按逐孔重试', async () => {
+  await open()
+  cadDrawing.mockRejectedValueOnce(new Error('逐孔读取失败'))
+  fireEvent.click(screen.getByRole('combobox', { name: '编号方式' }))
+  const option = await screen.findByRole('option', { name: '逐孔' })
+  fireEvent.pointerEnter(option, { pointerType: 'mouse' })
+  fireEvent.pointerDown(option, { pointerType: 'mouse', button: 0 })
+  fireEvent.click(option, { detail: 1 })
+  await screen.findByText('逐孔读取失败')
+  const next = { ...target, mode: 'hole' }
+  cadDrawing.mockResolvedValueOnce({ current: { ...next, rows: [], revision: 0 }, parent: null })
+  click('重新读取草稿')
+  await screen.findByText('精车 · 新草稿')
+  expect(cadDrawing).toHaveBeenLastCalledWith({ sessionId, action: 'balloon-read', ...next })
+})
+
+it('修订冲突时重新读取须先确认，继续编辑保留锁定', async () => {
+  await open()
+  click('锁定位置')
+  cadDrawing.mockRejectedValueOnce(new Error('气泡编号或版本已变化，请重新读取后核对。'))
+  click('保存草稿')
+  await screen.findByText('重新读取草稿')
+  click('重新读取草稿')
+  click('继续编辑')
+  expect(button('气泡 01').getAttribute('data-locked')).toBe('true')
+  expect(cadDrawing).toHaveBeenCalledTimes(3)
+})
+
+it('重读旧草稿自动补位后，保存新坐标才能按新修订生成作业表', async () => {
+  await open()
+  const rows = current.rows.map(row => row.number === 1 ? { ...row, center: null } : row).reverse()
+  cadDrawing.mockResolvedValueOnce({ current: { ...current, rows }, parent: null })
+  click('重新读取')
+  await screen.findByText('未保存')
+  expect(button('保存草稿')).toHaveProperty('disabled', false)
+  click('导出检验表')
+  await screen.findByText('请先保存当前气泡草稿。')
+  expect(screen.queryByText('生成作业表')).toBeNull()
+  click('关闭')
+  await waitFor(() => { expect(screen.queryByText('请先保存当前气泡草稿。')).toBeNull() })
+  cadDrawing.mockImplementationOnce(saveReceipt)
+  click('保存草稿')
+  await screen.findByText('草稿已保存')
+  expect(submission(cadDrawing.mock.lastCall?.[0]).rows[0]?.center).toBeTruthy()
+  click('导出检验表')
+  await screen.findByText('精车 · 按组 · 修订 3 · 草稿')
+  expect(button('生成作业表')).toBeDefined()
+})
+
+it.each([-1, 1])('向对角方向 %i 拖出图框后，锁定的气泡圆边严格留在框内', async (sign) => {
+  await open()
+  dragFirst(screen.getByRole('group', { name: '检验气泡图' }), sign * 600, sign * 600)
+  expect(screen.queryByText('气泡碰到或超出图框')).toBeNull()
+  cadDrawing.mockImplementationOnce(saveReceipt)
+  click('保存草稿')
+  await screen.findByText('草稿已保存')
+  const row = submission(cadDrawing.mock.lastCall?.[0]).rows[0]
+  expect(row).toMatchObject({ locked: true, center: [expect.closeTo(sign * 125), expect.closeTo(-sign * 125)] })
+  expect(row?.center?.every(value => Math.abs(value) < 125)).toBe(true)
+})
+
+it('当前问题清除后恢复全部特性，再次出现冲突时等用户主动筛选', async () => {
+  await open()
+  const canvas = screen.getByRole('group', { name: '检验气泡图' })
+  dragFirst(canvas, 50, 100)
+  click('待调整 1')
+  expect(screen.getByRole('alert').textContent).toBe('气泡遮挡引线锚点')
+  expect(screen.queryByRole('button', { name: /02\s+内孔直径/u })).toBeNull()
+  dragFirst(canvas, 120, 100)
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByRole('button', { name: /02\s+内孔直径/u })).toBeDefined()
+  dragFirst(canvas, 80, 100)
+  expect(button('待调整 1').getAttribute('aria-pressed')).toBe('false')
+  expect(screen.getByRole('button', { name: /02\s+内孔直径/u })).toBeDefined()
+})
+
+it('放大后解锁保留视野，重排改变圆心时重新定位当前编号', async () => {
+  await open()
+  const canvas = screen.getByRole('group', { name: '检验气泡图' })
+  click('查看全图')
+  dragFirst(canvas, 100, 380)
+  click('放大选中')
+  const viewport = canvas.parentElement
+  if (!viewport) throw new Error('缺少图纸滚动区')
+  Object.defineProperty(viewport, 'clientHeight', { value: 100 })
+  vi.spyOn(button('气泡 01'), 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 100 - viewport.scrollTop, 20, 20))
+  click('解除锁定')
+  expect(viewport.scrollTop).toBe(0)
+  click('重排未锁定项')
+  expect(viewport.scrollTop).toBe(60)
+  expect(button('气泡 01').getAttribute('aria-pressed')).toBe('true')
+  viewport.scrollTop = 0
+  fireEvent.click(screen.getByRole('button', { name: /01\s+外径/u, pressed: true }))
+  expect(viewport.scrollTop).toBe(60)
+})
+
+it('气泡与清单双向联动，拖动锁定后仅重排其他项，失败重试沿用相同请求', async () => {
+  await open()
+  click('气泡 02')
+  expect(screen.getByRole('button', { name: /02\s+内孔直径/u, pressed: true })).toBeDefined()
+  const canvas = screen.getByRole('group', { name: '检验气泡图' })
+  // The shared desktop fixture matches the compact-window media query.
+  expect(canvas.getAttribute('width')).toBe('200%')
+  click('查看全图')
+  click('放大选中')
+  expect(canvas.getAttribute('width')).toBe('300%')
+  expect(button('气泡 02').getAttribute('aria-pressed')).toBe('true')
+  click('查看全图')
+  expect(canvas.getAttribute('width')).toBe('100%')
+  fireEvent.click(screen.getByRole('button', { name: /01\s+外径/u }))
+  expect(button('气泡 01').getAttribute('aria-pressed')).toBe('true')
+  expect(button('气泡 02').getAttribute('aria-pressed')).toBe('false')
+
+  dragFirst(canvas, 120, 110)
+  expect(button('气泡 01').getAttribute('data-locked')).toBe('true')
+  expect(button('解除锁定')).toBeDefined()
+  click('重排未锁定项')
+  cadDrawing.mockRejectedValueOnce(new Error('气泡保存失败，请重试。')).mockImplementationOnce(saveReceipt)
+  click('保存草稿')
+  await screen.findByText('气泡保存失败，请重试。')
+  const failed = submission(cadDrawing.mock.calls[2]?.[0])
+  expect(failed).toMatchObject({ sessionId, ...target, revision: 2 })
+  expect(failed.rows[0]).toEqual({ ...current.rows[0], locked: true, center: [35, 65] })
+  expect(failed.rows[1]?.locked).toBe(false)
+  expect(failed.rows[1]?.center).toBeTruthy()
+  expect(failed.rows[1]?.center).not.toEqual(current.rows[1]?.center)
+  click('重试保存')
+  await screen.findByText('精车 · 修订 3')
+  expect(submission(cadDrawing.mock.calls[3]?.[0])).toEqual(failed)
+  expect(screen.getByText('草稿已保存')).toBeDefined()
+  expect(button('保存草稿')).toHaveProperty('disabled', true)
+})
+
+it('有改动时继续编辑保留锁定，放弃后才切工序或返回图纸', async () => {
+  const control = await open('drawing')
+  fireEvent.click(control('锁定位置'))
+  fireEvent.click(control('返回图纸'))
+  expect(screen.getByRole('alert').textContent).toContain('未保存')
+  fireEvent.click(control('继续编辑'))
+  expect(control('气泡 01').getAttribute('data-locked')).toBe('true')
+  operation('磨削')
+  expect(cadDrawing).toHaveBeenCalledTimes(2)
+  const next = { ...target, operation: '磨削' }
+  cadDrawing.mockResolvedValueOnce({ current: { ...next, rows: [], revision: 0 }, parent: null })
+  fireEvent.click(control('放弃并切换'))
+  await screen.findByText('磨削 · 新草稿')
+  expect(cadDrawing).toHaveBeenLastCalledWith({ sessionId, action: 'balloon-read', ...next })
+  expect(control('气泡 01').getAttribute('data-locked')).toBe('false')
+  fireEvent.click(control('锁定位置'))
+  fireEvent.click(control('返回图纸'))
+  fireEvent.click(control('放弃并关闭'))
+  await screen.findByRole('button', { name: '检验气泡图' })
+  await waitFor(() => { expect(screen.queryByLabelText('工序')).toBeNull() })
+  expect(cadDrawing).toHaveBeenCalledTimes(3)
+})
+
+it('丢失回执后重试同一请求，未保存的排布只能下载历史版', async () => {
+  await open()
+  click('导出检验表')
+  fireEvent.change(await screen.findByLabelText('批次'), { target: { value: ' B1 ' } })
+  fireEvent.change(screen.getByLabelText('件号'), { target: { value: '01' } })
+  cadDrawing.mockRejectedValueOnce(new Error('回执丢失'))
+  click('生成作业表')
+  await screen.findByText('回执丢失')
+  const attempt = reportRequest.parse(cadDrawing.mock.calls[2]?.[0])
+  if (attempt.action !== 'report-create') throw new Error('应提交作业表')
+  const meta = {
+    ...target, batch: 'B1', piece: '01', revision: 2, requestId: attempt.requestId,
+    id: '58325ddd-48b2-4c9a-a905-f326dc281166', createdAt: '2026-12-27T09:04:00Z', pointCount: 2, measuredCount: 1,
+  }
+  cadDrawing.mockResolvedValueOnce(meta)
+  click('生成作业表')
+  await screen.findByText(/已测 1 \/ 2/u)
+  expect(cadDrawing).toHaveBeenLastCalledWith(attempt)
+  click('关闭')
+  await waitFor(() => { expect(screen.queryByText('下载 Excel 检验表')).toBeNull() })
+  click('锁定位置')
+  click('导出检验表')
+  await screen.findByText('请先保存当前气泡草稿。')
+  expect(screen.queryByText('生成作业表')).toBeNull()
+  cadDrawing.mockResolvedValueOnce({ rows: [meta], total: 1 })
+  click('历史作业表')
+  await screen.findByText('下载 Excel 检验表')
+  cadDrawing.mockResolvedValueOnce({ status: 'saved' })
+  click('下载 Excel 检验表')
+  await screen.findByText('Excel 检验表已保存至下载目录')
+  expect(cadDrawing).toHaveBeenLastCalledWith({ action: 'report-download', sessionId, ...target, id: meta.id, format: 'xlsx' })
+})

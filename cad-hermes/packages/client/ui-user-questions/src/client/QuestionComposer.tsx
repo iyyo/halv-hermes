@@ -13,6 +13,7 @@ import type { PendingQuestion } from './contract/slots.ts'
 import type { AskUserQuestionAnswerItem } from '@deepseek-ai/dsh-user-questions/types'
 import type { QuestionDraftAnswer, QuestionDraftProgress } from './draft-store.ts'
 import { PlanReviewPanel } from './PlanReviewPanel.tsx'
+import { CadThickness, isThicknessQuestion } from './CadThickness.tsx'
 import css from './QuestionComposer.module.css'
 
 /**
@@ -350,6 +351,7 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
   // oxlint-disable-next-line typescript/no-non-null-assertion
   const draft = drafts[index]!
   const hasOptions = (question.options?.length ?? 0) > 0
+  const thickness = review === undefined && isThicknessQuestion(questions)
   // CSS decides which copy is clipped; only the user's expansions are state,
   // and they apply only while their question is the one shown.
   const [expandedCopy, setExpandedCopy] = useState<ExpandedCopy>({ index, copies: NOTHING_EXPANDED })
@@ -514,6 +516,11 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
       })
   }, [canSubmit, completed, pending, questions, replaceProgress])
 
+  const changeThickness = useCallback((custom: string) => {
+    updateDraft(() => ({ selected: [], custom, skipped: false }))
+  }, [updateDraft])
+  const submitThickness = useCallback((answer: QuestionDraftAnswer) => { submitDrafts([answer]) }, [submitDrafts])
+
   const continueFlow = useCallback((): void => {
     if (!answered(draft)) {
       setError({ key: 'error.unanswered' })
@@ -566,12 +573,12 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
         aria-labelledby={`question-${pending.key}-${String(index)}`}
       >
         <header className={css.header}>
-          {(question.header !== undefined || minimized) && (
+          {(question.header !== undefined || minimized || thickness) && (
             <div className={css.headingBlock}>
               {question.header !== undefined && <div className={css.eyebrow}>{question.header}</div>}
-              {minimized && (
+              {(minimized || thickness) && (
                 <h2 className={css.title} id={`question-${pending.key}-${String(index)}`}>
-                  {question.question}
+                  {thickness ? '确认法兰厚度' : question.question}
                 </h2>
               )}
             </div>
@@ -626,7 +633,7 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
               onFocusCapture={focusAnswerSurface}
               onBlurCapture={blurAnswerSurface}
             >
-              <div className={css.questionTitle} data-expanded={expanded.has('question') || undefined}>
+              {!thickness && <div className={css.questionTitle} data-expanded={expanded.has('question') || undefined}>
                 <h2
                   className={clsx(css.title, css.titlePreview)}
                   id={`question-${pending.key}-${String(index)}`}
@@ -646,11 +653,14 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
                     {expanded.has('question') ? <IconChevronUpOutlineRegular /> : <IconChevronDownOutlineRegular />}
                   </button>
                 </Tooltip>
-              </div>
-              {question.detail !== undefined && (
+              </div>}
+              {!thickness && question.detail !== undefined && (
                 <div className={css.detail}><MarkdownText text={question.detail} labels={markdownLabels} /></div>
               )}
-              <div className={css.options} role={question.multiSelect === true ? 'group' : 'radiogroup'}>
+              {thickness && <CadThickness value={draft.custom} detail={question.detail} locked={locked} busy={busy === 'answer'}
+                canSubmit={canSubmit} onChange={changeThickness} onAnswer={submitThickness} onSkip={skipQuestion}
+                skipLabel={t('action.skip')} feedback={error === null ? '' : 'key' in error ? t(error.key) : error.text} />}
+              {!thickness && <div className={css.options} role={question.multiSelect === true ? 'group' : 'radiogroup'}>
                 {(question.options ?? []).map((option, optionIndex) => {
                   const selected = draft.selected.includes(option.label)
                   const display = parseRecommendedLabel(option.label)
@@ -750,10 +760,10 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
                       onKeyDown={continueFromCustom}
                     />
                   ))}
-              </div>
+              </div>}
             </div>
 
-            <footer className={css.footer}>
+            {!thickness && <footer className={css.footer}>
               <div className={css.pager}>
                 <button
                   type="button" className={css.iconButton} aria-label={t('nav.prev')}
@@ -791,7 +801,7 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
                   </Button>
                 </div>
               )}
-            </footer>
+            </footer>}
           </>
         )}
       </section>

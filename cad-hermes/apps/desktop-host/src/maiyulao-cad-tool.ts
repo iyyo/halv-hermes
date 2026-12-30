@@ -31,13 +31,13 @@ export function registerMaiyulaoCadTool(ctx: Context): void {
   const reports = new WeakMap<object, CadReport>()
   ctx.tools.register(defineTool({
     name: maiyulaoCadToolName,
-    description: 'Maiyulao CAD 13.1 本机绘图、改图、图纸集识读、查询、量算、审图、比对、批注及批量导出。cad_eval 使用隔离 CAD 内核，输出另存。可用 dts 查看完整 API。',
+    description: 'Maiyulao CAD 13.4 本机绘图、局部改图、图纸集识读、查询、量算、审图、比对、批注及批量导出。cad_eval 可分析视口、剖面填充和线段关系，使用隔离 CAD 内核，输出另存。可用 dts 查看完整 API。',
     environment: 'bound',
     parameters: {
       operation: { type: 'string', required: true,
         enum: ['inspect', 'stats', 'query', 'measure', 'render', 'audit', 'diff', 'annotate', 'cad_eval', 'dts', 'doctor', 'result_page'],
         description: 'inspect/stats 概况或统计，query 查询，measure 算量，render 导出，audit 审图，diff 版本比对，annotate 批注。绘图、改图和批处理用 cad_eval。大结果用 result_page 读取。' },
-      optionsJson: { type: 'string', description: '直接操作的 JSON 对象，使用上游长选项名（省略 --）。如 {"format":"pdf","split-frames":true}、{"auto-align":true,"pdf":true}、{"csv-dir":true}。输出路径由桌面端分配。' },
+      optionsJson: { type: 'string', description: '直接操作的 JSON 对象，使用上游长选项名（省略 --）。audit 用 {"domain":"mcad","spec":true} 检查机械图和文件规范，按 spec_audit 的错误与警告数判断。measure 用 {"xlsx":true} 导出单布局 Excel 量算表，或 {"csv-dir":true}。render 可用 {"format":"pdf","split-frames":true}。输出路径由桌面端分配。' },
       files: { type: 'string', enum: ['none', 'single', 'pair', 'multiple'],
         description: 'cad_eval 选图模式。默认 single，比对用 pair 依次选择旧版和新版，批量用 multiple，新建图纸用 none。' },
       code: { type: 'string', description: 'cad_eval 的 JS/TS 函数体。inputs 为已选文件的相对路径数组。只用相对路径另存，显式 return 摘要，如 return cad.audit(inputs[0]);' },
@@ -62,10 +62,17 @@ export function registerMaiyulaoCadTool(ctx: Context): void {
       }
       const raw = await requestLocalCad(JSON.stringify(input), exec.signal, agent?.session.id ?? '', 'maiyulao')
       if (!agent || raw.length <= pageSize) return raw
-      const data = z.object({ files: z.array(z.string()) }).parse(JSON.parse(raw))
+      const data = z.object({
+        files: z.array(z.string()),
+        spec_audit: z.object({
+          error_count: z.number().int().nonnegative(),
+          warning_count: z.number().int().nonnegative(),
+          truncated: z.boolean(),
+        }).optional(),
+      }).parse(JSON.parse(raw))
       const report = { id: randomUUID(), text: raw }
       reports.set(agent, report)
-      return JSON.stringify({ ok: true, fileCount: data.files.length, files: data.files.slice(0, 12),
+      return JSON.stringify({ ok: true, fileCount: data.files.length, files: data.files.slice(0, 12), spec_audit: data.spec_audit,
         hint: '仅首段。需要更多内容时调用 result_page，optionsJson 填 id 和 offset=next 或 find 关键词。只保留当前会话最近一份大结果。',
         page: page(report, 0) })
     },

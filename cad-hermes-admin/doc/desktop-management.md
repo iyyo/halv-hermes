@@ -33,6 +33,8 @@
 
 首次创建空库时，先导入 `sql/ry_20261117.sql`，再按依赖顺序执行 CAD 业务表和菜单脚本。已有后台数据库只执行所需增量 SQL。无启动脚本的环境可通过 Spring Boot 外部配置传入 MySQL、Redis 和登录令牌配置，再用 Maven 打包并启动 JAR。
 
+按需参阅[实测与复测部署](#实测与复测部署)、[检验气泡草稿部署](#检验气泡草稿部署)和[检验报告草稿部署](#检验报告草稿部署)，补齐所需 SQL 并配置企业成员，再重新打包后端。
+
 ### 2. 启动 HALV CAD 桌面端
 
 保持管理后端运行，另开一个 PowerShell，在仓库根目录执行。也可双击 `cad-hermes/start-halv-cad.cmd`。
@@ -127,3 +129,104 @@ $env:HALV_PARAMETRIC_MODELING_HOME = (Get-Location).Path
 对话日志按模型请求记录最近的用户文本、模型可见回复、模型、耗时和结果。图纸按授权用户归档，DWG 可下载，预览使用现场生成的 PDF 或原生 CAD 已确认的图元。单个文件上限 8 MiB，数据库 `max_allowed_packet` 应大于 16 MiB，并保留协议开销。
 
 归档从部署后的新请求和新保存开始。归档失败时桌面保留本机图纸，日志记录归档失败。
+
+## 实测与复测部署
+
+1. **按顺序补齐 SQL。** 在已有 RuoYi 库上依次核对 `sql/cad_hermes_desktop.sql`（桌面授权）→ `sql/cad_hermes_desktop_activity.sql`（图版归档）→ `sql/cad_hermes_drawing_feedback.sql`（企业成员）→ `sql/cad_hermes_drawing_measurement.sql`（实测表 `cad_drawing_measurement`）。已有环境只执行缺少的增量，前三项已齐备时只需执行最后一项。
+2. **先确认成员生效。** 建表后须单独配置成员。管理员核实企业归属后，在 `cad_feedback_member` 中为授权码绑定的 `user_id` 配置一个正数 `tenant_id`。账号须满足 `sys_user.status='0'`、`del_flag='0'`，生效时间须满足 `valid_from <= CURRENT_TIMESTAMP(3)`。普通实测成员可保留 `can_manage=false`。转企业时重设 `valid_from`，历史图版须单独核实归属，禁止倒签生效时间。
+3. **重新打包并重启后端。** 部署新生成的 `ruoyi-admin/target/ruoyi-admin.jar`。本机已有 JAR 时启动脚本默认复用旧包，停止旧服务后从工作区根目录运行 `.\cad-hermes-admin\start-local.cmd -Build`。桌面端使用包含实测入口的配套版本。
+4. **核对当前图版归档。** 成员生效后用已激活的设备出图，确认 `POST /cad/desktop/drawing-archive/{id}` 成功。`cad_desktop_drawing_archive.id` 须等于当前图版的 `jobId`，`user_id` 和 `device_fingerprint` 须与当前授权一致，且 `created_at >= valid_from`。同一图版重复上传会保留原归档时间。若旧图归档早于成员生效时间，联调时请生成新图版验证。
+
+`POST /cad/desktop/measurements/history` 查询历史，`POST /cad/desktop/measurements` 保存首测或复测。两个接口的 HTTP 状态码与响应体 `code` 一致。
+
+| HTTP 状态 | 核对步骤 |
+| --- | --- |
+| 200 | 选择已归档图版，在尚无实测记录的工序、批次、件号和测点下查询历史，应返回 `data.total=0`、`data.rows=[]`。保存后可查原始记录，企业规则签核前全部待复核。 |
+| 401 | 收到「桌面授权无效」时，核对授权码绑定的用户、设备、有效期和撤销状态。 |
+| 403 | 收到「请核对企业反馈权限」时，核对账号状态、企业成员映射和生效时间。 |
+| 404 | 收到「图纸或反馈记录不可用」时，按 `jobId` 查归档结果、用户、设备和归档时间。若接口路径本身返回 404，先核对运行中的 JAR 是否已更新。 |
+
+## 检验气泡草稿部署
+
+1. **补齐增量 SQL。** 在已有 RuoYi 库上依次核对 `sql/cad_hermes_desktop.sql` → `sql/cad_hermes_desktop_activity.sql` → `sql/cad_hermes_drawing_feedback.sql` → `sql/cad_hermes_drawing_balloon.sql`。已启用实测的环境只需执行最后一项，创建 `cad_drawing_balloon` 表。每次保存追加一条修订，保留旧版布局。
+2. **重新打包并重启后端。** 更新 `ruoyi-admin/target/ruoyi-admin.jar`，本机按上节使用 `-Build`。桌面端使用包含气泡入口的配套版本。企业规则签核前仅保存检验草稿。
+3. **核对读写权限。** 读取、保存和重试都须携带 `X-Cad-Desktop-Key` 和 `X-Cad-Desktop-Device`。有效授权绑定的账号须为已生效的 `cad_feedback_member` 成员，普通成员可用 `can_manage=false`。按当前租户、用户和设备隔离草稿。`cad_desktop_drawing_archive.id` 须匹配当前图版 `jobId`，归档用户和设备须与授权一致，且 `created_at >= valid_from`。
+
+| 接口 | 请求与回执 |
+| --- | --- |
+| `POST /cad/desktop/balloons/read` | 提交 `jobId`、`operation`（工序）和 `mode`（按组 `group` 或逐孔 `hole`）。各工序和模式独立修订。首次读取返回 `data.revision=0`、`data.rows=[]`，后续读取返回最新草稿。 |
+| `POST /cad/desktop/balloons` | 增加当前 `revision`、`rows` 和本次提交的 `requestId`（UUID）。选取部分特性时附带 `itemIds`。成功后 `data` 返回完整草稿，修订号加一。回执丢失时原样重试，服务端返回该请求的原修订，保留后续修订。 |
+
+**分次装夹。** 桌面端将装夹次序附在工序名末尾，如「20 铣削（第2次装夹）」。完整名称最多 64 个字符，气泡、实测、反馈与作业表使用同一名称。不分装夹时沿用原工序名。
+
+**检验范围。** 使用部分特性前，先完成下节检验清单归档部署并更新后端与桌面端。`itemIds` 取图版清单里的 1～2048 个唯一特性 ID，每个最长 512 个字符。勾选特性后包含该特性的全部测点。省略字段表示全图。旧草稿的 `rows_json` 数组继续按全图读取，部分特性以 `{rows,itemIds}` 一并保存。历史无检验清单的图版只支持全图。服务端按已存修订核对出表范围，历史下载使用出表时的排布和范围。
+
+两个接口的 HTTP 状态码与响应体 `code` 一致。401 核对授权码和设备绑定，403 核对账号及企业成员生效时间，404 核对图版归档及归属。
+
+- **400** 核对图版 UUID、工序和模式。保存时提交 1～2048 行，每行包含 `key`、`number`、`signature`、`center`、`locked`、`retired`。标识和编号各自唯一，锁定项须有中心坐标。
+- **409** 重新读取最新草稿并核对修订号。已有气泡须保留原编号，移除时保留该行并设置 `retired=true`。修改请求内容后使用新的 `requestId`。
+
+## 检验报告草稿部署
+
+1. **先执行增量 SQL。** 桌面授权、图版归档和企业成员就绪后，依次核对 `sql/cad_hermes_drawing_measurement.sql` → `sql/cad_hermes_drawing_balloon.sql` → `sql/cad_hermes_drawing_report.sql`。已部署报告的环境也须重跑最后一项。该脚本按需创建 `cad_drawing_inspection_archive`、`cad_drawing_revision` 和 `cad_drawing_report`。备份时一并保留图版主记录、父子版关系、检验清单、气泡排布和 Excel 二进制文件。
+2. **先更新后端，再更新桌面端。** 重新打包并重启 `ruoyi-admin/target/ruoyi-admin.jar`，本机使用 `-Build`。新版桌面端会核对清单回执。企业规则和模板签核前仅生成检验草稿，未测、待复核及复验状态按原记录保留。
+3. **核对权限。** 三个接口均使用 `X-Cad-Desktop-Key` 和 `X-Cad-Desktop-Device`，复用气泡的成员生效及图版归档校验。普通成员可在本人当前租户、设备和图版范围内操作。回看旧报告和重试创建时同样校验权限。
+
+**出图归档。** 新版阀杆、法兰向 `POST /cad/desktop/drawing-archive/{id}` 发送 DWG、PDF 和 multipart 文件字段 `inspection`。附件 `inspection.json` 采用 UTF-8、`application/json`，最大 8 MiB。根字段为 `schemaVersion=1`、`jobId` 和 `items`。改版额外传 `parentId`，取自同版检验快照的直接父版标识，重试须保持一致。每项包含 `itemId`、共用的 `design` 和测点 `positions[{id,label}]`。全版保留 1～8192 个非参考测点。`design` 与实测设计字段一致，`positionLabel` 取各自的 `label`。
+
+图纸、企标引用和清单在同一事务内保存。带附件时，成功回执须为 HTTP 200、`code=200` 且 `data.inspectionArchived=true`。原样重试按标注和测点核对，允许换序。同版更换文件、增删清单或改动测点会返回 409。历史无清单图版继续按既有气泡和实测规则校验。若需要独立核对，请按新版本出图。
+
+三个接口均提交 `jobId`（当前图版）、`operation` 和 `mode`。成功时返回 HTTP 200、`code=200` 和 `data`。
+
+| 接口 | 附加参数与结果 |
+| --- | --- |
+| `POST /cad/desktop/reports` | 提交已保存的 `revision`、`batch`、`piece`、`requestId`（UUID）和 1～8192 个 `points`。每点包含 `key`、`number`、`signature`、`itemId`、`positionId`、`change` 和 `design`。服务端锁定归档，核对当前布局并读取同工序、批次、件号下各测点的最新实测。回执含报告 `id`、范围、请求号、UTC 创建时间 `createdAt`、总点数 `pointCount` 和已测数 `measuredCount`。 |
+| `POST /cad/desktop/reports/history` | 提交从 1 起的 `page`。返回 `rows` 和 `total`，包含该范围所有修订、批次和件号，最新在前，每页 10 份。 |
+| `POST /cad/desktop/reports/read` | 提交报告 `id`。返回 `meta`、创建时冻结的 `plan` 和 Base64 编码的 `xlsx`。桌面端使用同版本地图纸和历史布局还原矢量气泡图。 |
+
+首次联调可在保存排布后创建草稿，复测或重排后按原报告 ID 回看，核对 Excel 与布局仍为创建时的版本。回执丢失时原样重试可取回原回执。需要反映新实测或新排布时，以新请求号另建草稿。
+
+Excel 有新增、待复验或停用号时附「改版清单」，按显示号排序。同一气泡的多个测点共用一条变更记录，测量状态逐点保留在「检验作业表」。停用号取自出表时的排布快照，旧键缺少特性依据时对应字段留空。报告按 ID 下载归档文件。联调时可在重排后另建报告，再按原 ID 下载核对旧版内容。
+
+400 核对字段及重复测点，401 核对桌面授权，403 核对企业成员，404 核对图版归档和报告所属范围。生成报告返回 409 且顶层 `reason=INSPECTION_MISMATCH` 时，核对同版清单的测点、标注句柄、设计值和 CAD 回读。其余 409 核对修订、气泡覆盖、编号、签名、最新实测及请求号复用情况。413 核对单个归档文件 8 MiB 或 Excel 64 MiB 的大小限制。
+
+## 图纸反馈修复版
+
+1. 在已有图版归档和企业成员配置的库上重跑 `sql/cad_hermes_drawing_feedback.sql` 和 `sql/cad_hermes_drawing_report.sql`。前者按需创建工单修复快照表 `cad_feedback_repair`，后者按需创建父子版索引表 `cad_drawing_revision`。先升级后台，再更新管理端和桌面端。备份时连同反馈事件和检验清单一起保留。
+2. 管理员需具备 `cad:feedback:manage` 和本企业有效的 `can_manage` 身份。打开原工单，认领后选择“提交验证 → 已修图”。系统从 `GET /cad/manage/drawing-feedback/{id}/repairs` 读取候选。两版须来自同一成员有效期内的同一账号和设备，均有检验清单，图纸族和零件类型一致，改版直接引用工单原版。两版可以乱序归档。历史记录缺父版或清单时，可从原图重新改版。对仅需说明的工单选择“未修图”。
+3. 核对原图和修复版的孔数、尺寸、极限及注法变化，填写回归结果和处理说明。`POST /cad/manage/drawing-feedback/{id}/transitions` 的 `SUBMIT` 动作成对接收 `repairJobId`、`regression`（1～1000 字符）。后台重新核对候选并计算差异，将快照和事件写入同一事务。重试沿用原请求号和全部原字段。
+4. 另一位处理人复核通过或退回。两端工单详情的 `events[].repair` 保存该次的 `jobId`、归档时间 `createdAt`、差异 `changes[{name,before,after}]` 和回归结果 `regression`。差异覆盖归档检验项，图层和图形排布需打开图纸复核。法兰原图及修复版均在本机会话中时，用户可从原工单打开联动对比。退回、重提或重开后可追溯每次记录。
+
+## C05 孔数缺陷回归与绘图质量
+
+1. 部署时依次执行 `sql/cad_hermes_drawing_feedback.sql`、`sql/cad_hermes_drawing_report.sql`、`sql/cad_hermes_drawing_regression.sql`。已完成上节升级的库只需执行最后一个脚本，创建回归样本表 `cad_feedback_regression`。先升级后台，再更新管理端。沿用「图纸反馈中心」权限 `cad:feedback:manage`，操作人须为本企业有效成员且 `cad_feedback_member.can_manage=true`。
+2. 在「图纸反馈中心」查看已解决的「孔位」工单，进入「孔数缺陷回归审核」。修复版须经另一位处理人验证通过，原图与修复版须为同一用户、设备和图纸族的直接父子版，均有归档检验清单和完整回读。只核单组普通通孔法兰端视图。核对两版孔数、外径、中心孔径、分度圆直径、通孔直径、孔径回读及相对测点。工程师须另行打开两版图纸，确认缺陷确为孔数错误、仅改孔数、首孔角和旋向均未变，再勾选授权本企业使用脱敏样本，点「确认入集」。
+3. 在「回归集」对「可用」样本点「下载 JSON」。每次验证通过的工单修订只能入集一次。重开工单后，旧样本保留为「已暂停」，停用下载。再次验证通过后，按新修订重新审核入集。
+4. 旧清单未记录首孔角和旋向，脚本固定从 0° 起逆时针等分，独立重放两版，核对孔数、上述四项直径、孔径回读及相对孔位。实际首孔角和旋向以工程师核图为准。在 `cad-hermes` 目录用 Node.js 24.22.3 执行以下命令，将 `<样本.json>` 替换为下载文件路径。
+
+   ```text
+   node --import tsx/esm apps/desktop/scripts/cad-regression.ts <样本.json>
+   ```
+
+5. 在「图纸反馈中心」打开「绘图质量」，按本企业图版归档日期（含起止日，默认不限）和归档检验清单的 `design.ruleVersion`（精确匹配）筛选。点击分子或分母查看明细，分母为零时显示「暂无数据」。
+   - 首版为 `jobId = drawingId` 且无父版的图版。取截至当前的最新评价，撤回计为未评价。首版评价覆盖率 = 已评价首版数 / 全部首版数，首次通过率 = 通过首版数 / 已评价首版数。
+   - 反馈解决率 = 当前已验证解决的工单数 / 同批归档图版的有效工单数。按工单计数，重开后从已解决数中扣除。
+
+## 企业知识与方头对边规则
+
+1. 在已启用桌面归档和图纸反馈的库中，依次执行 `sql/cad_hermes_rule_source.sql`、`sql/cad_hermes_drawing_rule.sql`、`sql/cad_hermes_rule_usage.sql` 和 `sql/cad_hermes_rule_menu.sql`。同步部署管理端、后端和桌面端。备份包括资料原件、请求记录、候选、发布历史及图版引用。
+2. 为本企业生效的 `cad_feedback_member.can_manage=true` 成员分配企业知识菜单 `cad:rule:list`，按岗位添加 `cad:rule:edit`（资料和候选）、`cad:rule:review`（审核）、`cad:rule:publish`（发布与回滚）。从图纸反馈中心转入还需 `cad:feedback:manage`。菜单脚本仅建权限项，角色由管理员配置。
+3. 在「企业资料」导入单份不超过 8 MiB 的图框、企标或图纸。填写系列、版次、资料状态及原文位置。同企业按原件摘要去重。提取不到正文时可下载原件核对和重试解析。作废资料仅供查阅。
+4. 在资料详情或已解决、已关闭的工单中提候选，填写工序、加工端、对边尺寸（mm）、原文、日期、例外、样图和回归结果。审核前核对当前值、重叠冲突和影响范围。驳回或编辑后另建候选重审。发布前再核对提交时的范围版本。回归依据及结论由经办人录入。
+5. 桌面新绘示例为「画阶梯阀杆，单位mm，从左到右Ø30长50、Ø40长90、Ø24长40，系列V1，工序精铣，左端方头按企标长18转角0°」。使用激活账号的企业，按系列、工序和端侧精确匹配。规则有效期按北京时间自然日计算，含首末日。仅该范围最新发布版参与匹配。尺寸冲突需核对后重提，未命中时需提供对边值。
+6. 「发布历史」按版本查看审核快照和使用记录。回滚选择历史有效尺寸或取消规则，提交生成新版本。旧图改版沿用原快照。若回退应用，先暂停新规则发布并保留各表和本机图版数据，避免旧客户端丢失企标来源。
+
+| 接口 | 契约 |
+| --- | --- |
+| `/cad/manage/rule-sources` | GET 分页检索，POST multipart 导入。GET `/{id}` 查预览，GET `/{id}/file` 取原件，POST `/{id}/retry` 重试提取。 |
+| `/cad/manage/rule-candidates` | GET 按状态分页，POST 提交。GET `/{id}` 返回候选、当前版本、冲突和同范围图版。POST `/{id}/reviews` 审核。 |
+| `/cad/manage/rule-releases` | GET 发布历史，GET `/current` 查指定范围最新版。POST 提交候选 ID、基准版号和说明，`rollbackTo` 为空时发布，0 取消，正数恢复对应历史版。GET `/cad/manage/rule-usage?releaseId=…` 分页查看该版本命中图版。 |
+| `POST /cad/desktop/rules/resolve` | 桌面授权和设备校验后按 `series`、`operation`、`end` 查询，返回 `data.rule`，无匹配时为 null。 |
+| `POST /cad/desktop/drawing-archive/{id}` | multipart 可附 `ruleUsage` JSON，含范围、`releaseId`、`version`、`side`。命中时核对租户、版号和原尺寸，未命中时发布 ID 为空、版号为 0。图版和引用在同一事务归档。 |
+
+管理端分页使用 `pageNum`、`pageSize`（1～50）。写操作携带 UUID 格式的 `requestId`。网络中断原样重试，收到 409 先刷新核对原件、冲突或基准版本。

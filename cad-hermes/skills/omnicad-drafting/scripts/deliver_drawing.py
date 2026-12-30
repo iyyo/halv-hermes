@@ -2,24 +2,34 @@
 
 import argparse
 from collections import Counter
-import json
 import math
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 import ezdxf
+from ezdxf import bbox
 from ezdxf.lldxf.encoding import decode_dxf_unicode
+from ezdxf.math import arc_angle_span_deg
+import cad_angular
+import cad_diameter
+from cad_blind_hole import check_blind_holes
+from cad_center_hole import check_center_holes
+import cad_datum
+import cad_radius
+import cad_section
+import cad_surface
+from cad_countersink import check_countersinks
+from cad_flange_groups import check_flange_groups
 from cad_native_conversion import autocad_2019_console, convert_native
-
-FEATURE_CONTROL_SYMBOLS = {
-    'straightness': '—', 'flatness': '▱', 'circularity': '○', 'cylindricity': '⌭',
-    'profile_line': '⌒', 'profile_surface': '⌓', 'parallelism': '∥',
-    'perpendicularity': '⟂', 'angularity': '∠', 'position': '⌖',
-    'concentricity': '◎', 'symmetry': '≡', 'circular_runout': '↗', 'total_runout': '↗',
-}
+from cad_pdf import render_pdf
+from cad_readback import prepare_readback, read_drawing, read_request, write_readback
+from cad_readback_diff import write_failure_diff
+from cad_stem import StemDimensions
+from cad_taper_pin import check_taper_pins
 
 
 def chinese_font_path() -> Path:
@@ -38,75 +48,106 @@ def cad_symbol_font_path() -> Path:
     return font_path
 
 
+def check_features(request: dict, drawing: ezdxf.document.Drawing) -> None:
+    check_flange_groups(request, drawing)
+    check_taper_pins(request, drawing)
+    check_countersinks(request, drawing)
+    check_blind_holes(request, drawing)
+    check_center_holes(request, drawing)
+    cad_datum.check_datums(request, drawing)
+
+
 def build_dxf(folder: Path, dxf: Path, font_path: Path) -> ezdxf.document.Drawing:
     drawing = ezdxf.new('R2000', units=4)
+    # The empty R2000 template refers to ISO-25 but defines only Standard.
+    drawing.header['$DIMSTYLE'] = 'Standard'
     drawing.styles.get('Standard').dxf.font = font_path.name
     drawing.styles.new('CADSymbols').dxf.font = cad_symbol_font_path().name
     space = drawing.modelspace()
-    request = json.loads((folder / 'input.json').read_text(encoding='utf-8'))
+    request = read_request(folder)
+    cad_radius.validate_targets(request)
+    cad_diameter.validate_targets(request)
+    callouts = cad_surface.callout_ends(request)
+    stem = StemDimensions(request['stem']['recipe']['segments']) if 'stem' in request else None
+    drawing_scale = stem.scale if stem else 1
+    if 'flange' in request:
+        recipe = request['flange']['recipe']
+        cad_section.check_flange_bore(recipe, request['entities'])
+        drawing_scale = recipe['outerDiameter'] / 200
+    if 'flange' in request or stem:
+        drawing.dimstyles.get('Standard').dxf.dimtxsty = 'CADSymbols'
+    for name, style in request.get('layers', {}).items():
+        layer = drawing.layers.get(name) if name in drawing.layers else drawing.layers.new(name)
+        if 'color' in style:
+            layer.color = style['color']
+        if 'weight' in style:
+            layer.dxf.lineweight = style['weight']
+            if layer.dxf.lineweight != style['weight']:
+                raise ValueError(f'Unsupported lineweight on layer {name}')
+        if 'linetype' in style:
+            pattern = style['linetype']
+            if pattern not in drawing.linetypes:
+                segments = {'CENTER': [20, 12, -3, 2, -3], 'DASHED': [9, 6, -3]}
+                drawing.linetypes.add(pattern, pattern=segments[pattern])
+            layer.dxf.linetype = pattern
     for item in request['entities']:
         layer = item.get('layer', '0')
         if layer not in drawing.layers:
             drawing.layers.new(layer)
-        attrs = {'layer': layer}
-        kind = item['type']
+        attrs, kind = {'layer': layer}, item['type']
         if kind == 'line':
             space.add_line(item['start'], item['end'], dxfattribs=attrs)
         elif kind == 'circle':
             space.add_circle(item['center'], item['radius'], dxfattribs=attrs)
         elif kind == 'arc':
-            space.add_arc(item['center'], item['radius'], item['start_angle'],
-                          item['end_angle'], dxfattribs=attrs)
+            space.add_arc(item['center'], item['radius'], item['start_angle'], item['end_angle'], dxfattribs=attrs)
         elif kind == 'polyline':
             space.add_lwpolyline(item['points'], close=item['closed'], dxfattribs=attrs)
+        elif kind == 'hatch':
+            cad_section.draw_hatch(space, item['points'], attrs, drawing_scale)
         elif kind == 'spline':
             space.add_spline(fit_points=item['points'], degree=min(3, len(item['points']) - 1),
                              dxfattribs=attrs)
         elif kind == 'text':
-            height = item['height']
             text = item['text'].replace('⌀', 'Ø')
-            text_style = 'CADSymbols' if 'Ø' in text else 'Standard'
+            symbols = 'Ø' in text or (stem and ('□' in text or '×' in text))
             space.add_text(text, dxfattribs={
-                **attrs, 'insert': item['insert'], 'height': height,
-                'style': text_style,
-                'rotation': item.get('rotation', 0),
+                **attrs, 'insert': item['insert'], 'height': item['height'],
+                'style': 'CADSymbols' if symbols else 'Standard', 'rotation': item.get('rotation', 0),
             })
+        elif kind in ('leader', 'surface_finish'):
+            cad_surface.draw_callout(space, item, callouts[item['id']])
+        elif kind == 'angular_dimension':
+            cad_angular.draw_angular(space, item, attrs)
+        elif kind == 'radius_dimension':
+            cad_radius.draw_radius(space, item, stem=stem is not None)
+        elif kind == 'diameter_dimension':
+            cad_diameter.draw_diameter(space, item)
         elif kind == 'linear_dimension':
-            dimension = space.add_linear_dim(base=item['base'], p1=item['start'],
-                                             p2=item['end'], angle=item.get('angle', 0) % 360,
-                                             dxfattribs=attrs)
+            dimension = space.add_linear_dim(base=item['base'], p1=item['start'], p2=item['end'],
+                                             angle=item.get('angle', 0) % 360, dxfattribs=attrs)
+            if 'flange' in request:
+                cad_section.configure_flange_dimension(dimension, recipe, item, drawing_scale)
+            elif stem:
+                stem.configure(dimension, item)
             dimension.render()
+            measured = dimension.dimension.get_measurement()
             expected = item.get('expected')
-            if expected is not None:
-                measured = dimension.dimension.get_measurement()
-                if not math.isclose(measured, expected, rel_tol=0, abs_tol=max(1, expected) * 1e-6):
-                    raise ValueError(f'Dimension mismatch: expected {expected} mm, measured {measured} mm')
-        elif kind == 'feature_control_frame':
-            x, y = item['insert']
-            height = item['height']
-            total_width = sum(cell['width'] for cell in item['cells'])
-            space.add_lwpolyline(
-                [(x, y), (x + total_width, y), (x + total_width, y + height),
-                 (x, y + height)], close=True, dxfattribs=attrs,
-            )
-            cursor = x
-            for index, cell in enumerate(item['cells']):
-                if index < len(item['cells']) - 1:
-                    space.add_line((cursor + cell['width'], y),
-                                   (cursor + cell['width'], y + height), dxfattribs=attrs)
-                label = FEATURE_CONTROL_SYMBOLS.get(cell.get('symbol'),
-                                                     cell.get('value', cell.get('datum', '')))
-                space.add_text(label, dxfattribs={
-                    **attrs, 'insert': (cursor + 0.45, y + height * 0.2),
-                    'height': min(height * 0.58, cell['width'] * 0.62),
-                })
-                cursor += cell['width']
+            if expected is not None and not math.isclose(measured, expected, rel_tol=0, abs_tol=max(1, expected) * 1e-6):
+                raise ValueError(f'Dimension mismatch: expected {expected} mm, measured {measured} mm')
+            # Cache the rendered geometry's projection (DXF 42), keeping the native <> text.
+            dimension.dimension.dxf.actual_measurement = measured
+        elif kind in ('feature_control_frame', 'datum_feature'):
+            cad_datum.draw_annotation(space, item, attrs, request.get('layers', {}))
         else:
             raise ValueError(f'Unsupported drawing entity: {kind}')
     if drawing.audit().errors or len(space) < len(request['entities']):
         raise ValueError('Invalid drawing geometry')
+    check_features(request, drawing)
     dxf.parent.mkdir(parents=True, exist_ok=True)
     drawing.saveas(dxf)
+    if callouts:
+        cad_surface.explicit_arrowheads(dxf)
     return drawing
 
 
@@ -119,33 +160,23 @@ def converter_input(dxf: Path) -> Path:
     # ezdxf writes it at the end of the preceding subclass. Keep the original
     # DXF for comparison and normalize only the converter's input.
     data = dxf.read_bytes()
-    converted, count = re.subn(
+    converted = re.sub(
         rb'(^ *50\r?\n[-+0-9.eE]+\r?\n)(100\r?\nAcDbRotatedDimension\r?\n)',
         rb'\2\1', data, flags=re.MULTILINE,
     )
-    if count == 0:
+    converted = cad_angular.libredwg_input(converted)
+    if converted == data:
         return dxf
     adjusted = dxf.with_name('libredwg-input.dxf')
     adjusted.write_bytes(converted)
     return adjusted
 
 
-def read_drawing(path: Path) -> ezdxf.document.Drawing:
-    drawing = ezdxf.readfile(path)
-    # R2000 stores Unicode as DXF escapes, which the PDF renderer measures literally.
-    for entity in drawing.entitydb.values():
-        if entity.dxftype() == 'TEXT':
-            entity.dxf.text = decode_dxf_unicode(entity.dxf.text)
-    return drawing
-
-
 def sheet_bounds(drawing: ezdxf.document.Drawing, folder: Path) -> tuple[float, float, float, float] | None:
-    request = json.loads((folder / 'input.json').read_text(encoding='utf-8'))
-    sheet = request.get('sheet')
+    sheet = read_request(folder).get('sheet')
     if not sheet:
         return None
     bounds = tuple(float(value) for value in sheet['bounds'])
-    from ezdxf import bbox
     extents = bbox.extents(drawing.modelspace())
     tolerance = 0.25
     if (extents.extmin.x < bounds[0] - tolerance or extents.extmin.y < bounds[1] - tolerance
@@ -156,30 +187,51 @@ def sheet_bounds(drawing: ezdxf.document.Drawing, folder: Path) -> tuple[float, 
 
 
 def geometry_signature(entity):
-    def point(values):
-        return tuple(round(float(value), 6) for value in values)
+    def point(values, places=6):
+        return tuple(round(float(value), places) for value in values)
 
-    data = entity.dxf
-    kind = entity.dxftype()
+    def font(style):
+        return style.upper(), Path(entity.doc.styles.get(style).dxf.font).name.casefold()
+
+    data, kind = entity.dxf, entity.dxftype()
+    layer = decode_dxf_unicode(data.layer).upper()
     if kind == 'LINE':
         geometry = point(data.start), point(data.end)
     elif kind == 'CIRCLE':
-        geometry = point(data.center), round(data.radius, 6)
+        geometry = point(data.center), round(data.radius, 9)
     elif kind == 'ARC':
-        geometry = (point(data.center), round(data.radius, 6),
-                    round(data.start_angle % 360, 6), round(data.end_angle % 360, 6))
+        span = arc_angle_span_deg(data.start_angle, data.end_angle)
+        geometry = point(data.center), round(data.radius, 6), round(data.start_angle % 360, 6) % 360, round(span, 6)
     elif kind == 'LWPOLYLINE':
-        geometry = entity.closed, tuple(point(vertex) for vertex in entity.get_points('xyb'))
+        places = 9 if layer == 'SECTION' else 6
+        vertices = tuple(point(vertex, places) for vertex in entity.get_points('xyb'))
+        geometry = entity.closed, round(data.elevation, 6), vertices
+    elif kind == 'HATCH':
+        geometry = cad_section.hatch_signature(entity)
+    elif kind == 'LEADER':
+        geometry = cad_surface.leader_signature(entity)
     elif kind == 'SPLINE':
         geometry = data.degree, tuple(point(vertex) for vertex in entity.fit_points)
     elif kind == 'TEXT':
-        geometry = data.text, point(data.insert), round(data.height, 6), round(data.rotation % 360, 6), data.style.upper()
+        # AutoCAD recomputes the baseline origin for centered text. Its alignment
+        # point is authoritative. Aligned and fitted text have two anchors.
+        alignment, start, end = entity.get_placement()
+        geometry = (data.text, alignment.name, point(start), point(end) if end is not None else None,
+                    round(data.height, 6), round(data.rotation % 360, 6), data.text_generation_flag, font(data.style))
     elif kind == 'DIMENSION':
-        geometry = (point(data.defpoint), point(data.defpoint2), point(data.defpoint3),
-                    round(data.angle % 360, 6), round(entity.get_measurement(), 6))
+        dimensions = cad_radius if entity.dimtype == cad_radius.DIM_RADIUS else cad_angular
+        geometry = dimensions.dimension_signature(entity)
+        geometry += (font(entity.override().get('dimtxsty') or 'Standard'),)
     else:
         raise ValueError(f'Unsupported drawing entity in DWG verification: {kind}')
-    return kind, decode_dxf_unicode(data.layer).upper(), geometry
+    if kind in ('ARC', 'CIRCLE', 'LWPOLYLINE', 'TEXT', 'DIMENSION'):
+        geometry += (point(data.extrusion),)
+    if (kind in ('LINE', 'ARC', 'CIRCLE', 'LWPOLYLINE')
+            and layer in ('HIDDEN', 'CENTER', 'COUNTERBORE', 'COUNTERSINK', 'TAPER_PIN', 'HOLES',
+                          'HOLES_EXTRA', 'HOLES_REAR', 'RECESS_EXTRA', 'RECESS_REAR', 'RAISED_FACE',
+                          'TAPER_EXTRA', 'TAPER_REAR')):
+        geometry += (cad_section.circle_linetype(entity), round(entity.doc.header['$LTSCALE'], 6))
+    return kind, layer, geometry
 
 
 def verify_readback(source: ezdxf.document.Drawing, restored: ezdxf.document.Drawing) -> None:
@@ -192,10 +244,19 @@ def verify_readback(source: ezdxf.document.Drawing, restored: ezdxf.document.Dra
         raise ValueError(f'DWG conversion changed geometry, layer or placement: {", ".join(kinds)}')
 
 
+def read_dwg(reader: str, dwg: Path, readback: Path) -> ezdxf.document.Drawing:
+    run(reader, '-O', 'DXF', '-o', str(readback), str(dwg))
+    # LibreDWG's Windows text-mode exporter can double the carriage returns.
+    contents = readback.read_bytes()
+    if b'\r\r\n' in contents:
+        readback.write_bytes(contents.replace(b'\r\r\n', b'\r\n'))
+    return read_drawing(readback)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
-    parser.add_argument('stage', choices=('build', 'convert', 'render'))
+    parser.add_argument('stage', choices=('build', 'convert', 'render', 'render-existing'))
     parser.add_argument('--name', required=True)
     parser.add_argument('--converter')
     parser.add_argument('--reader')
@@ -205,67 +266,26 @@ def main() -> None:
     dwg = folder / f'{args.name}.dwg'
     readback = folder / 'readback.dxf'
     if args.stage == 'build':
-        drawing = build_dxf(folder, dxf, chinese_font_path())
-        sheet_bounds(drawing, folder)
+        sheet_bounds(build_dxf(folder, dxf, chinese_font_path()), folder)
         return
-    if args.stage == 'render':
-        font_path = chinese_font_path()
-        symbol_font_path = cad_symbol_font_path()
-        import matplotlib
-        matplotlib.use('Agg')
-        from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
-        from ezdxf.addons.drawing.frontend import Frontend
-        from ezdxf.addons.drawing.properties import LayoutProperties, RenderContext
-        from ezdxf import bbox
-        from ezdxf.fonts import fonts as ezdxf_fonts
-        from ezdxf.fonts.font_manager import get_ttf_font_face
-        import matplotlib.pyplot as plt
-
-        font_face = get_ttf_font_face(font_path)
-        ezdxf_fonts.font_manager._font_cache.add_entry(font_path, font_face)
-        drawing = read_drawing(readback)
-        ezdxf_fonts.font_manager._font_cache.add_entry(
-            symbol_font_path, get_ttf_font_face(symbol_font_path),
-        )
-        figure = plt.figure(figsize=(11.69, 8.27), dpi=300)
-        axes = figure.add_axes((0, 0, 1, 1))
-        backend = MatplotlibBackend(axes, adjust_figure=False)
-        context = RenderContext(drawing)
-        frontend = Frontend(context, backend)
-        layout_properties = LayoutProperties.from_layout(drawing.modelspace())
-        layout_properties.set_colors('#FFFFFF', '#000000')
-        frontend.draw_layout(
-            drawing.modelspace(), finalize=True, layout_properties=layout_properties,
-        )
-        sheet = sheet_bounds(drawing, folder)
-        if sheet:
-            min_x, min_y, max_x, max_y = sheet
-            figure.set_size_inches((max_x - min_x) / 25.4, (max_y - min_y) / 25.4)
-            axes.set_xlim(min_x, max_x)
-            axes.set_ylim(min_y, max_y)
-        else:
-            bounds = bbox.extents(drawing.modelspace())
-            min_x, min_y = bounds.extmin.x, bounds.extmin.y
-            max_x, max_y = bounds.extmax.x, bounds.extmax.y
-            width = max_x - min_x
-            height = max_y - min_y
-            margin = max(width, height) * 0.035
-            sheet_ratio = 297 / 210
-            content_width = width + 2 * margin
-            content_height = height + 2 * margin
-            if content_width / content_height > sheet_ratio:
-                content_height = content_width / sheet_ratio
+    if args.stage in ('render', 'render-existing'):
+        if args.stage == 'render-existing' and not args.reader:
+            parser.error('render-existing requires --reader')
+        with TemporaryDirectory(dir=folder) as temp:
+            if args.stage == 'render-existing':
+                drawing = read_dwg(args.reader, dwg, Path(temp) / 'readback.dxf')
+                if not len(drawing.modelspace()) or drawing.audit().errors:
+                    raise ValueError('Invalid DWG readback')
             else:
-                content_width = content_height * sheet_ratio
-            center_x = (min_x + max_x) / 2
-            center_y = (min_y + max_y) / 2
-            axes.set_xlim(center_x - content_width / 2, center_x + content_width / 2)
-            axes.set_ylim(center_y - content_height / 2, center_y + content_height / 2)
-        axes.set_aspect('equal', adjustable='box')
-        figure.savefig(folder / f'{args.name}.pdf', dpi=300, facecolor='#FFFFFF')
-        plt.close(figure)
+                drawing = read_drawing(readback)
+            pdf = Path(temp) / 'drawing.pdf'
+            render_pdf(drawing, pdf, (chinese_font_path(), cad_symbol_font_path()), sheet_bounds(drawing, folder))
+            pdf.replace(folder / f'{args.name}.pdf')
         return
 
+    diff_path = folder / 'readback-diff.json'
+    diff_path.unlink(missing_ok=True)
+    items = prepare_readback(folder)
     if not args.converter or not args.reader:
         raise ValueError('Configure dxf2dwg and dwgread for drawing without AutoCAD')
     console = autocad_2019_console()
@@ -273,15 +293,17 @@ def main() -> None:
         convert_native(console, dxf, dwg)
     else:
         run(args.converter, '--as', 'r2000', '-o', str(dwg), str(converter_input(dxf)))
-    run(args.reader, '-O', 'DXF', '-o', str(readback), str(dwg))
-    # LibreDWG's Windows text-mode exporter can double the carriage returns.
-    contents = readback.read_bytes()
-    if b'\r\r\n' in contents:
-        readback.write_bytes(contents.replace(b'\r\r\n', b'\r\n'))
-    restored = read_drawing(readback)
-    source = read_drawing(dxf)
-    verify_readback(source, restored)
-    sheet_bounds(restored, folder)
+    source = restored = None
+    try:
+        restored = read_dwg(args.reader, dwg, readback)
+        source = read_drawing(dxf)
+        verify_readback(source, restored)
+        check_features(read_request(folder), restored)
+        sheet_bounds(restored, folder)
+        write_readback(dwg, restored, items)
+    except Exception:
+        write_failure_diff(diff_path, source, restored)
+        raise
 
 
 if __name__ == '__main__':

@@ -157,6 +157,44 @@ function batchEntityCount(payload: object): number {
   throw new Error('Expected batch operations in the request')
 }
 
+it.each(['saved', 'failed'])('checks the original save once across polling and manual recovery (%s)', async (result) => {
+  const receipts: object[] = []
+  let stopped = false
+  const { invoke, jobId, ipc, calls } = await fixture(async (operation, payload) => {
+    if (operation === 'createDraft') return { ...envelope, ...payload, documentId: 'draft-a' }
+    if (operation === 'applyBatch') {
+      const receipt = { ...payload, checkpointSaved: true, entityCount: batchEntityCount(payload) }
+      receipts.push(receipt)
+      return { ...envelope, ...receipt }
+    }
+    if (operation === 'save') throw new Error('lost save acknowledgement')
+    if (operation === 'inspectBatch' && 'sequence' in payload) {
+      return { ...envelope, writerStopped: true, receipt: receipts[Number(payload.sequence) - 1] }
+    }
+    if (operation === 'inspect') return { ...envelope, ...payload, result, writerStopped: stopped, reopened: true, verified: true }
+    throw new Error('Unexpected operation')
+  })
+  await invoke('confirm', { jobId, revision: 1 })
+  await vi.waitFor(() => { expect(ipc.snapshot('session', jobId).phase).toBe('saving') })
+  await invoke('save', { jobId })
+  const attemptId = ipc.snapshot('session', jobId).pendingSave?.attemptId
+  expect(attemptId).toBeDefined()
+  await expect(invoke('verify-save', { jobId, attemptId: 'stale' })).rejects.toThrow('invalid_cad_save')
+  expect(calls).not.toContain('inspect')
+  await expect(invoke('verify-save', { jobId, attemptId })).rejects.toThrow('cad_save_outcome_unknown')
+  await expect(invoke('save', { jobId })).rejects.toThrow('cad_save_unavailable')
+  stopped = true
+  const [phase, list] = await Promise.all([invoke('verify-save', { jobId, attemptId }), invoke('list')])
+  expect(phase).toBe(result === 'saved' ? 'completed' : 'failed')
+  expect(list).toMatchObject([{ phase }])
+  expect(calls.filter(call => call === 'inspect')).toHaveLength(2)
+  expect(calls.filter(call => call === 'save')).toHaveLength(1)
+  expect(ipc.snapshot('session', jobId).pendingSave).toBeUndefined()
+  await expect(invoke('verify-save', { jobId, attemptId })).rejects.toThrow('invalid_cad_save')
+  await invoke('save', { jobId }).catch(() => undefined)
+  expect(calls.filter(call => call === 'save')).toHaveLength(result === 'saved' ? 1 : 2)
+})
+
 it.each(['saved', 'unknown', 'running', 'wrong-document', 'cancelled'])('reconciles only identified stopped checkpoints (%s)', async mode => {
   let pending: object | undefined
   let recovering = false

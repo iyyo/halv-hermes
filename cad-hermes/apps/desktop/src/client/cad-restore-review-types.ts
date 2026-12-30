@@ -14,6 +14,7 @@ const summarySchema = z.object({
 const draftSchema = z.object({
   jobId: id, revision: z.int().positive(), state,
   recognition: cadRestoreRecognitionSchema,
+  notToScalePageIds: z.array(id).optional(),
   dimensionReviews: z.record(id, reviewState),
   entityReviews: z.record(id, reviewState),
   calibrationMode: z.enum(['unknown', 'model_calibrated', 'sheet_scale_only', 'estimated']),
@@ -34,7 +35,7 @@ export interface RestoreDimensionEdit {
 /** Narrow preload surface consumed by review components. */
 export interface RestoreReviewApi {
   cadDrawing(request: unknown): Promise<unknown>
-  cadDrawingSubscribe?(listener: (event: { sessionId: string; type: string }) => void): () => void
+  cadDrawingSubscribe?(listener: (event: { sessionId: string; type: string; jobId?: string; opened?: boolean }) => void): () => void
 }
 
 /** Read a list response and reject ambiguous duplicate task identities. */

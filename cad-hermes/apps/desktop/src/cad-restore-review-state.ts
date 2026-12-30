@@ -10,19 +10,21 @@ export interface CadRestoreReviewSnapshot {
   sourceEventSeq: number
   state: 'awaiting_review' | 'reviewed'
   recognition: CadRestoreRecognition
+  notToScalePageIds: string[]
   dimensionReviews: Record<string, ReviewState>
   entityReviews: Record<string, ReviewState>
   calibrationMode: 'unknown' | 'model_calibrated' | 'sheet_scale_only' | 'estimated'
 }
 
 /** Rebuild one owned recognition revision from its validated append-only review history. */
-export function restoreReviewSnapshot(events: readonly CadRestoreReviewEvent[], limits: CadRestoreRecognitionLimits): CadRestoreReviewSnapshot {
-  if (!events.length || events.length > limits.maxEvents) throw new Error('识别稿事件数量无效。')
-  const first = events[0]!
+export function restoreReviewSnapshot(events: readonly CadRestoreReviewEvent[],
+  limits: CadRestoreRecognitionLimits): CadRestoreReviewSnapshot {
+  const first = events[0]
+  if (!first || events.length > limits.maxEvents) throw new Error('识别稿事件数量无效。')
   if (first.seq !== 1 || first.data.type !== 'recognition_ready') throw new Error('识别稿缺少来源事件。')
   const recognition = parseCadRestoreRecognition(structuredClone(first.data.recognition), limits)
   const state: CadRestoreReviewSnapshot = { jobId: first.jobId, sessionId: first.sessionId, revision: 1, lastSeq: 1,
-    sourceEventSeq: first.data.sourceEventSeq, state: 'awaiting_review', recognition,
+    sourceEventSeq: first.data.sourceEventSeq, state: 'awaiting_review', recognition, notToScalePageIds: [],
     dimensionReviews: Object.fromEntries(recognition.dimensions.map(item => [item.id, 'needs_review'])),
     entityReviews: Object.fromEntries(recognition.entities.map(item => [item.id, 'needs_review'])), calibrationMode: 'unknown' }
   let lastUserEvent = state.sourceEventSeq
@@ -43,6 +45,12 @@ export function restoreReviewSnapshot(events: readonly CadRestoreReviewEvent[], 
     }
     if (data.type === 'review_updated') {
       if (data.revision !== state.revision + 1 || data.changes.length > limits.maxReviewChangesPerEvent) throw new Error('stale_revision')
+      if (data.notToScalePageIds !== undefined) {
+        const selected = new Set(data.notToScalePageIds)
+        const pages = recognition.pages.filter(page => selected.has(page.id))
+        if (pages.length !== data.notToScalePageIds.length) throw new Error('非比例图页码重复或不存在，请重新核对。')
+        state.notToScalePageIds = pages.map(page => page.id)
+      }
       for (const change of data.changes) {
         switch (change.type) {
           case 'set-units': recognition.units = change.units; break
@@ -61,11 +69,21 @@ export function restoreReviewSnapshot(events: readonly CadRestoreReviewEvent[], 
             if (!Object.hasOwn(state.dimensionReviews, change.dimensionId)) throw new Error('识别稿尺寸不存在。')
             state.dimensionReviews[change.dimensionId] = 'ignored'; break
           case 'add-user-baseline':
-            if (recognition.entities.some(item => item.id === change.dimension.id) || Object.hasOwn(state.dimensionReviews, change.dimension.id)) {
+            if (recognition.entities.some(item => item.id === change.dimension.id) ||
+                Object.hasOwn(state.dimensionReviews, change.dimension.id)) {
               throw new Error('基准尺寸编号重复。')
             }
             recognition.dimensions.push(change.dimension)
             state.dimensionReviews[change.dimension.id] = 'needs_review'
+            break
+          case 'set-feature-association': {
+            const items = change.itemType === 'entity' ? recognition.entities : recognition.dimensions
+            const item = items.find(value => value.id === change.itemId)
+            if (!item) throw new Error('识别稿特征关联对象不存在。')
+            if (change.association) item.featureAssociation = change.association
+            else delete item.featureAssociation
+            break
+          }
         }
       }
       parseCadRestoreRecognition(recognition, limits)

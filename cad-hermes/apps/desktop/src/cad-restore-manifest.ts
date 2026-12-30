@@ -1,4 +1,5 @@
 import type { CadRestoreRecognition } from './cad-restore-recognition.ts'
+import { detectedNtsPages } from './cad-restore-scale.ts'
 
 type Point = [number, number]
 type ReviewState = 'needs_review' | 'accepted' | 'ignored'
@@ -7,6 +8,7 @@ type Review = {
   recognition: CadRestoreRecognition
   dimensionReviews: Readonly<Record<string, ReviewState>>
   entityReviews: Readonly<Record<string, ReviewState>>
+  notToScalePageIds?: readonly string[] | undefined
 }
 
 function millimetres(dimension: Dimension): number {
@@ -27,50 +29,107 @@ function measurementLength(dimension: Dimension): number {
 }
 
 /** Build the existing writer manifest from reviewed source coordinates and a uniform page scale. */
-export function restoreManifest(review: Review, mode: 'model_calibrated' | 'estimated', baselineDimensionId?: string) {
+export function restoreManifest(review: Review, mode: 'model_calibrated' | 'estimated', baselineDimensionId?: string,
+  drawingId?: string) {
   const { recognition, dimensionReviews, entityReviews } = review
+  const ntsPages = detectedNtsPages(recognition)
+  for (const pageId of review.notToScalePageIds ?? []) ntsPages.add(pageId)
+  const outputEntities = recognition.entities.filter(item => entityReviews[item.id] !== 'ignored')
+  const hasNts = outputEntities.some(item => ntsPages.has(item.pageId))
+  if (mode === 'model_calibrated' && hasNts) {
+    throw new Error('待输出页面含非比例图（NTS），无法校准模型。请选择估算生成。')
+  }
   const dimensions: Dimension[] = recognition.dimensions
   const baseline = dimensions.find(item => item.id === baselineDimensionId)
   if (mode === 'model_calibrated' && (!baseline || dimensionReviews[baseline.id] !== 'accepted')) {
     throw new Error('请先确认一条带原图测量两点的基准尺寸。')
   }
+  const pendingAssociationCount = [
+    ...outputEntities.filter(item => item.featureAssociation?.needsConfirmation),
+    ...dimensions.filter(item => dimensionReviews[item.id] !== 'ignored' && item.featureAssociation?.needsConfirmation),
+  ].length
+  if (mode === 'model_calibrated' && pendingAssociationCount > 0) {
+    throw new Error(`还有 ${pendingAssociationCount} 项特征关联待确认，无法按基准生成正式模型。请先核对视图、孔组和标注归属。`)
+  }
   const entities: Record<string, unknown>[] = []
   const transforms: { pageId: string; matrix: number[] }[] = []
   const residuals: { dimensionId: string; expected: number; actual: number; absoluteError: number }[] = []
+  let anchoredBounds: [number, number, number, number] | undefined
   let offset = 0
   let sheetHeight = 0
   for (const page of recognition.pages) {
-    const pageEntities = recognition.entities.filter(item => item.pageId === page.id && entityReviews[item.id] !== 'ignored')
+    const pageEntities = outputEntities.filter(item => item.pageId === page.id)
     if (!pageEntities.length) continue
+    const includePage = (point: Point, radius = 0) => {
+      if (!page.modelAnchor || mode !== 'model_calibrated') return
+      if (!anchoredBounds) anchoredBounds = [point[0] - radius, point[1] - radius, point[0] + radius, point[1] + radius]
+      else anchoredBounds = [Math.min(anchoredBounds[0], point[0] - radius), Math.min(anchoredBounds[1], point[1] - radius),
+        Math.max(anchoredBounds[2], point[0] + radius), Math.max(anchoredBounds[3], point[1] + radius)]
+    }
     if (mode === 'model_calibrated' && baseline?.pageId !== page.id) {
       throw new Error('每个独立页面都需要确认比例。本次请选择单页识别稿后校准生成。')
     }
     const scale = mode === 'model_calibrated' && baseline ? millimetres(baseline) / measurementLength(baseline) : 1
-    const target = ([x, y]: readonly [number, number]): Point => [offset + x * scale, (page.height - y) * scale]
-    transforms.push({ pageId: page.id, matrix: [scale, 0, offset, 0, -scale, page.height * scale, 0, 0, 1] })
+    const target = ([x, y]: readonly [number, number]): Point => page.modelAnchor && mode === 'model_calibrated'
+      ? [page.modelAnchor.modelCenter[0] + (x - page.modelAnchor.sourceCenter[0]) * scale,
+        page.modelAnchor.modelCenter[1] - (y - page.modelAnchor.sourceCenter[1]) * scale]
+      : [offset + x * scale, (page.height - y) * scale]
+    transforms.push({ pageId: page.id, matrix: page.modelAnchor && mode === 'model_calibrated'
+      ? [scale, 0, page.modelAnchor.modelCenter[0] - page.modelAnchor.sourceCenter[0] * scale,
+        0, -scale, page.modelAnchor.modelCenter[1] + page.modelAnchor.sourceCenter[1] * scale, 0, 0, 1]
+      : [scale, 0, offset, 0, -scale, page.height * scale, 0, 0, 1] })
     sheetHeight = Math.max(sheetHeight, page.height * scale)
     for (const item of pageEntities) {
       const source = { pageId: page.id, region: item.sourceRegion, confidence: item.confidence,
-        attachmentId: page.sourceAttachmentId, reviewState: entityReviews[item.id] ?? 'needs_review' }
+        attachmentId: page.sourceAttachmentId, reviewState: entityReviews[item.id] ?? 'needs_review',
+        ...(item.featureAssociation ? { featureAssociation: item.featureAssociation } : {}) }
       const common = { id: item.id, layer: item.layer, source }
       const geometry = item.geometry
       switch (geometry.type) {
-        case 'line': entities.push({ ...common, type: 'line', start: target(geometry.start), end: target(geometry.end) }); break
-        case 'circle': entities.push({ ...common, type: 'circle', center: target(geometry.center), radius: geometry.radius * scale }); break
+        case 'line': {
+          const start = target(geometry.start)
+          const end = target(geometry.end)
+          includePage(start)
+          includePage(end)
+          entities.push({ ...common, type: 'line', start, end })
+          break
+        }
+        case 'circle': {
+          const center = target(geometry.center)
+          includePage(center, geometry.radius * scale)
+          entities.push({ ...common, type: 'circle', center, radius: geometry.radius * scale })
+          break
+        }
         case 'arc':
+          includePage(target(geometry.center), geometry.radius * scale)
           entities.push({ ...common, type: 'arc', center: target(geometry.center), radius: geometry.radius * scale,
             start_angle: -geometry.endAngle, end_angle: -geometry.startAngle }); break
-        case 'polyline': entities.push({ ...common, type: 'polyline', points: geometry.points.map(target), closed: geometry.closed }); break
-        case 'spline': entities.push({ ...common, type: 'spline', points: geometry.points.map(target) }); break
+        case 'polyline': {
+          const points = geometry.points.map(target)
+          points.forEach((point) => { includePage(point) })
+          entities.push({ ...common, type: 'polyline', points, closed: geometry.closed })
+          break
+        }
+        case 'spline': {
+          const points = geometry.points.map(target)
+          points.forEach((point) => { includePage(point) })
+          entities.push({ ...common, type: 'spline', points })
+          break
+        }
         case 'feature_control_frame':
+          includePage(target([geometry.insert[0], geometry.insert[1] + geometry.height]), geometry.height * scale)
           entities.push({ ...common, type: 'feature_control_frame', insert: target([geometry.insert[0], geometry.insert[1] + geometry.height]),
             height: geometry.height * scale, cells: geometry.cells.map(cell => ({ ...cell, width: cell.width * scale })) }); break
         case 'text':
+          includePage(target(geometry.insert))
           entities.push({ ...common, type: 'text', insert: target(geometry.insert), text: geometry.value,
             height: geometry.height * scale, rotation: -geometry.rotation }); break
       }
     }
-    for (const dimension of dimensions.filter(item => item.pageId === page.id && dimensionReviews[item.id] === 'accepted' && item.measurement)) {
+    const pageDimensions = ntsPages.has(page.id) ? [] : dimensions.filter(item =>
+      item.pageId === page.id && dimensionReviews[item.id] === 'accepted')
+    for (const dimension of pageDimensions) {
+      if (!dimension.measurement) continue
       if (mode === 'estimated' && dimension.unit === 'unknown') continue
       const expected = millimetres(dimension)
       const actual = measurementLength(dimension) * scale
@@ -78,13 +137,27 @@ export function restoreManifest(review: Review, mode: 'model_calibrated' | 'esti
       if (mode === 'model_calibrated' && Math.abs(expected - actual) > Math.max(1, expected) * 1e-6) {
         throw new Error(`尺寸 ${dimension.id} 与所选基准比例冲突，请核对原图测量两点或忽略该项。`)
       }
-      if (dimension.kind !== 'linear') continue
-      const { start, end, angle } = dimension.measurement!
+      const { start, end, angle } = dimension.measurement
       const direction = angle ?? Math.atan2(end[1] - start[1], end[0] - start[0]) * 180 / Math.PI
       const [left, top, right, bottom] = dimension.sourceRegion.bounds
-      entities.push({ id: dimension.id, type: 'linear_dimension', layer: 'DIMENSIONS',
-        start: target(start), end: target(end), base: target([(left + right) / 2, (top + bottom) / 2]),
-        angle: -direction, ...(mode === 'model_calibrated' ? { expected } : {}), source: dimension.sourceRegion })
+      const source = { ...dimension.sourceRegion,
+        ...(dimension.featureAssociation ? { featureAssociation: dimension.featureAssociation } : {}) }
+      const common = { id: dimension.id, layer: 'DIMENSIONS', start: target(start), end: target(end),
+        base: target([(left + right) / 2, (top + bottom) / 2]), angle: -direction,
+        ...(mode === 'model_calibrated' ? { expected } : {}), source }
+      if (dimension.kind === 'diameter') {
+        const targetId = dimension.featureAssociation?.annotationTarget
+        const targetEntity = targetId && pageEntities.find(item => item.id === targetId)
+        if (!targetId || !targetEntity || (targetEntity.geometry.type !== 'circle' && targetEntity.geometry.type !== 'arc')) {
+          throw new Error(`直径尺寸 ${dimension.id} 缺少目标圆或孔组图元。`)
+        }
+        entities.push({ ...common, type: 'diameter_dimension', targetId,
+          center: target([(start[0] + end[0]) / 2, (start[1] + end[1]) / 2]) })
+      } else if (dimension.kind === 'linear') {
+        entities.push({ ...common, type: 'linear_dimension' })
+      }
+      includePage(common.start)
+      includePage(common.end)
     }
     offset += page.width * scale + 20
   }
@@ -92,8 +165,27 @@ export function restoreManifest(review: Review, mode: 'model_calibrated' | 'esti
   const pending = recognition.entities.filter(item => entityReviews[item.id] !== 'accepted' && entityReviews[item.id] !== 'ignored').length
   const summary = mode === 'model_calibrated'
     ? `模型已按确认基准尺寸缩放，${residuals.length} 项源图尺寸约束一致。`
-    : '已按图像像素比例生成，每像素对应 1 mm。模型实际尺寸未校准。'
-  const title = recognition.sourceFiles[0]!.name.replace(/\.[^.]+$/u, '')
-  return { manifest: { version: 1, units: 'mm', title, sheet: { bounds: [0, 0, offset - 20, sheetHeight] }, entities }, transforms, residuals,
-    summary: `${summary}${pending ? ` ${pending} 个识别图元待复核。` : ''}` }
+    : hasNts
+      ? '含非比例图（NTS），仅保留其原图文字和几何，不能按图上距离推算实际尺寸。模型实际尺寸未校准。'
+      : '已按图像像素比例生成，每像素对应 1 mm。模型实际尺寸未校准。'
+  const associationSummary = pendingAssociationCount > 0
+    ? `含 ${pendingAssociationCount} 项待确认特征关联，当前结果仅作为审阅草稿。`
+    : ''
+  const [sourceFile] = recognition.sourceFiles
+  if (!sourceFile) throw new Error('识别稿缺少源文件。')
+  const title = sourceFile.name.replace(/\.[^.]+$/u, '')
+  return {
+    manifest: {
+      version: 1,
+      units: 'mm',
+      ...(drawingId ? { drawing_id: drawingId } : {}),
+      title,
+      sheet: { bounds: anchoredBounds ? [anchoredBounds[0] - 20, anchoredBounds[1] - 20,
+        anchoredBounds[2] + 20, anchoredBounds[3] + 20] : [0, 0, offset - 20, sheetHeight] },
+      entities,
+    },
+    transforms,
+    residuals,
+    summary: `${summary}${associationSummary}${pending ? ` ${pending} 个识别图元待复核。` : ''}`,
+  }
 }

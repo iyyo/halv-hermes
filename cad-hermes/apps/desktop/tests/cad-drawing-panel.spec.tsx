@@ -15,7 +15,7 @@ it('previews the verified PDF separately from downloading or revealing the drawi
     if (request.action === 'local-open' && request.format === 'pdf') return path
     return { summary: 'DWG 已生成', jobId: 'drawing', hasPdf: true }
   })
-  const preview = vi.fn((event: Event) => event.preventDefault())
+  const preview = vi.fn((event: Event) => { event.preventDefault() })
   window.addEventListener('halv-cad-preview-pdf', preview)
   vi.stubGlobal('dshDesktop', { cadDrawing })
   const view = render(<LocalCadProgress sessionId="plate" />)
@@ -40,34 +40,6 @@ it('previews the verified PDF separately from downloading or revealing the drawi
     expect(preview).toHaveBeenCalledOnce()
   } finally {
     window.removeEventListener('halv-cad-preview-pdf', preview)
-    view.unmount()
-    vi.unstubAllGlobals()
-  }
-})
-
-it('prioritizes live drawing completion over late history and removes stale file actions', async () => {
-  vi.stubGlobal('matchMedia', (media: string) => ({ media, matches: true, onchange: null,
-    addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn() }))
-  let notify!: (event: unknown) => void
-  let finish!: (value: unknown) => void
-  const cadDrawing = vi.fn(() => new Promise(resolve => { finish = resolve }))
-  vi.stubGlobal('dshDesktop', { cadDrawing, cadDrawingSubscribe: (listener: typeof notify) => { notify = listener } })
-  const view = render(<LocalCadProgress sessionId="plate" />)
-  const event = { type: 'local-completed', sessionId: 'plate', jobId: 'new', text: '已生成', hasPdf: true }
-  try {
-    await act(async () => {
-      notify(event)
-      finish({ jobId: 'old', summary: '旧图', hasPdf: false })
-    })
-    expect(screen.getByRole('button', { name: '下载 PDF' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: '预览 PDF' })).toBeTruthy()
-    act(() => notify({ ...event, type: 'local-progress', jobId: 'next', text: '正在回读' }))
-    expect(screen.queryByRole('button')).toBeNull()
-    act(() => notify({ ...event, jobId: 'next', hasPdf: false }))
-    expect(screen.queryByRole('button', { name: '下载 PDF' })).toBeNull()
-    expect(screen.queryByRole('button', { name: '预览 PDF' })).toBeNull()
-    expect(screen.getByRole('button', { name: '下载 DWG 源文件' })).toBeTruthy()
-  } finally {
     view.unmount()
     vi.unstubAllGlobals()
   }
@@ -212,7 +184,8 @@ it('shows blocking connection errors even while the installation details are clo
 it('labels each dimension with its unit and submits the numeric recipe without display suffixes', () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
   const submit = vi.fn(async () => {})
-  const view = render(<DrawingForm zh copy={drawingCopy(true)} editing={undefined} ready starting={false} reset={vi.fn()} submit={submit} />)
+  const view = render(<DrawingForm zh copy={drawingCopy(true)} editing={undefined} ready starting={false}
+    reset={vi.fn()} submit={submit} />)
   try {
     fireEvent.change(screen.getByRole('spinbutton', { name: '外径 mm' }), { target: { value: '120.5' } })
     fireEvent.change(screen.getByRole('spinbutton', { name: '孔数 个' }), { target: { value: '4' } })

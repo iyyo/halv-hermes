@@ -59,6 +59,20 @@ Desktop microphone access is restricted to audio requests from the primary `dsh-
 
 Press F12 (Fn+F12 on media-key keyboards), Command+Option+I on macOS, or Ctrl+Shift+I on Windows to toggle DevTools for the focused application page, including in packaged builds. The application menu shows a localized “Developer tools” command in a separate group before Hide and Quit (before Exit on Windows). Windows exposes it in the titlebar application popup; its hidden native application menu registers the shortcuts. macOS and Linux keep a hidden F12 shortcut alias in their application menus. Update overlays and packaged embedded browser guests disable DevTools.
 
+With the Maiyulao CAD skill enabled, parametric flange and valve stem drawings receive a supplementary local DWG check after conversion. The completion message reports findings or an incomplete check. The feature file (`图纸特性.json`) records the result and any candidate inspection balloons under `maiyulaoAudit`. Open the audit details on a current or historical revision to compare callouts with measured geometry and locate the affected entities. A recheck runs on a temporary copy of the same DWG and shows its results for the current dialog only. Conflicting manual dimension overrides or high-risk dimension findings in the delivery record block inspection report creation and downloads. Correct the drawing and select the new revision to regenerate the report. Engineering review is required before production. The skill also exports a single-layout measurement workbook with `measure` and `{"xlsx":true}`.
+
+Filter audit findings by category to locate a dimension or drawing issue. A valve stem revision that used a company square-end rule shows the original series, operation, end, effective dates and source. If the lookup found no rule, verify the manually entered width across flats. Older revisions with a saved lookup and verified DWG measurements support local review. Enable Maiyulao CAD and recheck to compare square-end angles with the DWG text. The audit counts angles verified from text separately from balloon candidates.
+
+The audit lists the first-hole angle of each verified flange pattern as a reference dimension. It checks the angle against the DWG separately from the inspection count. For per-hole inspection, the balloon workspace scales the circles to the number of active hole callouts. Reflow keeps locked positions and checks the new leaders against the original dimensions, text and other balloons. Select an unresolved item and zoom to the selection to inspect its number. The detail view adjusts to the available space until you set a manual zoom level.
+
+For a flange with a full A-A section, specify the base thickness and a flatness tolerance in millimetres for either the front or back face of the body. The preview and drawing point to the selected body face, clear of the raised face and hole openings. The inspection panel shows the value read from the DWG frame. Both numbering modes give this surface one inspection point. A tolerance change keeps the point on that face. Switching faces creates a distinct point.
+
+To specify a position tolerance, enter the flange body thickness, select a cylindrical hole group and enter the tolerance zone diameter in millimetres. Add one to three datum labels and features in drawing order. Choose up to one body face (front or back), one axis (bore or outside diameter) and one locating axis from a separate group containing a single plain through hole. For example, group G1 may have a Ø0.1 mm position tolerance with datum A on the front body face followed by datum B on the bore axis. Select the position characteristic and switch inspection points to locate each hole. In Edit position, reorder datums or select No position tolerance to remove the callout. Check the tolerance zone and datum order when inspecting a revision.
+
+In the balloon workspace, enter the operation and optionally select a setup number. Load the operation, select the inspection characteristics and save the draft. Each selected characteristic includes all its measurement points. For a new layout with no inherited numbers, clear the selection and enable numbering in selection order to follow the operation sheet. Grouped and per-hole layouts have separate revisions. Removing a characteristic reserves its balloon numbers for reuse when you restore it. Existing drafts cover the entire drawing by default.
+
+After a drawing revision, load the same operation, setup and numbering mode to compare the saved balloons. Filter by new items or items requiring reinspection to record measurements in that subset. Select a number in the export preview to return to the drawing. The form retains the batch and piece. A feedback ticket can locate an active balloon in the same saved revision. The draft workbook lists changes once per balloon and keeps retired numbers out of the measurement rows. If the previous drawing first receives balloons or its inspection scope changes after the preview opens, reload the operation before exporting.
+
 <a id="terminal-command"></a>
 
 ## Terminal command
@@ -208,6 +222,8 @@ After an explicit build, `start:desktop` reconstructs the disposable project and
 ```sh
 pnpm run start:desktop
 ```
+
+After a full build, run `pnpm run watch:desktop:client` in another terminal to rebuild client artifacts on changes. On Windows, use the repository's `./pnpm.cmd` launcher. This command reuses the Web client watcher with the Web server disabled. Use `start:desktop` to reopen the desktop window. For Host or Electron Main changes, stop the watcher before running `dev:desktop` so only one build writes artifacts at a time.
 
 Desktop package preparation filters optional native packages by the installer target’s OS and architecture. Windows package sets omit the macOS Computer Use tarball, including when their inputs were packed on macOS.
 

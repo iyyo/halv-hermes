@@ -1,10 +1,12 @@
 /** Native readiness and uncertain draft controls for the desktop drawing card. */
+import type { ComponentProps } from 'react'
 import type { CadNativeStatus } from '../cad-native-status.ts'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 import { DesktopAccordion } from '@deepseek-ai/dsh-client-ui-primitives/src/client/DesktopSettingsControls.tsx'
-import {
-  IconCheckCircleFillRegular, IconChevronDownOutlineRegular, IconLinkOutlineRegular, IconWarningOutlineRegular,
-} from '@deepseek-ai/dsh-client-ui-primitives/src/client/icons/index.tsx'
+import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives/src/client/StateDot.tsx'
+import { IconChevronDownOutlineRegular, IconChevronUpOutlineRegular, IconLinkOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/src/client/icons/index.tsx'
+import modal from '@deepseek-ai/dsh-client-ui-primitives/src/client/Modal.module.css'
+import fields from '@deepseek-ai/dsh-client-ui-primitives/src/client/settings-form/fields.module.css'
 
 /** Localized planning progress shared by the native drawing panel. */
 export const stages = (zh: boolean) => ({
@@ -79,6 +81,13 @@ export function nativeDiagnosis(status: CadNativeStatus, zh = false): string | u
   return undefined
 }
 
+const renderDetails: ComponentProps<typeof DesktopAccordion.Trigger>['render'] = (props, { open }) => (
+  <Button {...props} size="sm">
+    {props.children}
+    {open ? <IconChevronUpOutlineRegular size={14} /> : <IconChevronDownOutlineRegular size={14} />}
+  </Button>
+)
+
 /** Keep blocking issues visible and put installation metadata behind an explicit toggle. */
 export function NativeConnection({ native, zh, ready, checking, unavailable, connect }: {
   native: CadNativeStatus | undefined
@@ -86,10 +95,10 @@ export function NativeConnection({ native, zh, ready, checking, unavailable, con
   ready: boolean
   checking: boolean
   unavailable: string
-  connect(): void
+  connect: () => void
 }) {
   const status = ready ? (zh ? 'AutoCAD 已就绪' : 'AutoCAD ready') : unavailable
-  if (!native) return <p role="status">{status}</p>
+  if (!native) return <p className={fields.hint} role="status">{status}</p>
   const diagnosis = nativeDiagnosis(native, zh)
   const signatureWarning = diagnosis && !native.failure &&
     (native.state === 'detected' || native.state === 'bridge_connected') &&
@@ -99,25 +108,22 @@ export function NativeConnection({ native, zh, ready, checking, unavailable, con
   let action = zh ? '连接 AutoCAD' : 'Connect to AutoCAD'
   if (native.failure) action = zh ? '重试连接' : 'Retry connection'
   if (checking) action = zh ? '正在连接…' : 'Connecting…'
-  return <DesktopAccordion.Root<string> keepMounted className="halv-drawing-status">
-    <DesktopAccordion.Item value="diagnostics">
+  return <DesktopAccordion.Root<string> keepMounted>
+    <DesktopAccordion.Item value="diagnostics" className={fields.field}>
       <div className="halv-connection-row">
-        <span role="status" className="halv-connection-state">
-          {ready ? <IconCheckCircleFillRegular size={16} className="halv-connection-ready" />
-            : <IconWarningOutlineRegular size={16} className="halv-connection-warning" />}
-          {status}
+        <span role="status" className={fields.head}>
+          <StateDot state={ready ? 'done' : checking ? 'ongoing' : 'warning'} />
+          <span className={fields.label}>{status}</span>
         </span>
-        <DesktopAccordion.Header className="halv-cad-heading">
-          <DesktopAccordion.Trigger className="halv-connection-trigger">
-            {details}<IconChevronDownOutlineRegular size={14} />
-          </DesktopAccordion.Trigger>
+        <DesktopAccordion.Header className={modal.title}>
+          <DesktopAccordion.Trigger render={renderDetails}>{details}</DesktopAccordion.Trigger>
         </DesktopAccordion.Header>
         {!ready && <Button size="sm" variant="outline" className="halv-connect" icon={<IconLinkOutlineRegular size={16} />}
           disabled={checking} onClick={connect}>{action}</Button>}
       </div>
-      {diagnosis && !signatureWarning && <p role="alert">{diagnosis}</p>}
+      {diagnosis && !signatureWarning && <p className={fields.invalid} role="alert">{diagnosis}</p>}
       <DesktopAccordion.Panel>
-        <div className="halv-connection-details">
+        <div className={fields.help}>
           {ready && <p>{zh ? '绘图连接已就绪，可提交法兰尺寸。' : 'Ready to submit flange dimensions.'}</p>}
           {!ready && !diagnosis && <p>{nativeStatus(native.state, zh)}</p>}
           {signatureWarning && <p role="status">{diagnosis}</p>}
@@ -136,7 +142,9 @@ export function NativeConnection({ native, zh, ready, checking, unavailable, con
 /** Offer reconciliation before retrying a draft whose creation receipt was lost. */
 export function DraftRetry({ zh, ready, cancelled, retry }: { zh: boolean; ready: boolean; cancelled: boolean; retry: () => void }) {
   return <>
-    <p role="alert">{zh ? '建图结果待核对，重试将先检查原任务草稿。' : 'Draft creation needs verification. Retry checks the existing task first.'}</p>
+    <p className={fields.invalid} role="alert">
+      {zh ? '建图结果待核对，重试将先检查原任务草稿。' : 'Draft creation needs verification. Retry checks the existing task first.'}
+    </p>
     {!cancelled && <Button size="sm" variant="outline" disabled={!ready} onClick={retry}>{zh ? '核对并重试建图' : 'Verify and retry draft'}</Button>}
   </>
 }

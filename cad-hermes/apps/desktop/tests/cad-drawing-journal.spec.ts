@@ -148,6 +148,24 @@ it('blocks live writers after timeout and requires positive verification after r
   expect(runner.save).toHaveBeenCalledTimes(1)
 })
 
+it('reopens a failed save only after validating the original draft checkpoints', async () => {
+  const runner = {
+    timeoutMs: 1000, choosePath: () => Promise.resolve(join(directory, 'drawing.dwg')),
+    open: vi.fn(), save: vi.fn<() => Promise<DrawingSaveResult>>().mockResolvedValueOnce('failed').mockResolvedValue('saved'),
+  }
+  const ipc = endpoint(runner)
+  const { jobId, receipts } = await draw(ipc)
+  await save(ipc, jobId)
+  const reopened = endpoint(runner)
+  await expect(read(reopened, jobId)).resolves.toMatchObject({ phase: 'reconciling', cadReady: false })
+  await expect(save(reopened, jobId)).rejects.toThrow('cad_save_unavailable')
+  reopened.reconcile(sessionId, jobId, 'draft', receipts)
+  await expect(read(reopened, jobId)).resolves.toMatchObject({ phase: 'failed', cadReady: true })
+  await save(reopened, jobId)
+  await expect(read(reopened, jobId)).resolves.toMatchObject({ phase: 'completed' })
+  expect(runner.save).toHaveBeenCalledTimes(2)
+})
+
 it('keeps the durable pending save after a failed result write and a connection switch', async () => {
   const backup = `${journal}.backup`
   let request: DrawingSave | undefined

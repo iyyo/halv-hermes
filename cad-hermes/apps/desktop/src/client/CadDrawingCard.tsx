@@ -1,6 +1,9 @@
 /** Render one confirmed-recipe workflow and its saved CAD checkpoints. */
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
+import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives/src/client/StateDot.tsx'
+import field from '@deepseek-ai/dsh-client-ui-primitives/src/client/settings-form/fields.module.css'
+import modal from '@deepseek-ai/dsh-client-ui-primitives/src/client/Modal.module.css'
 import type { DrawingSnapshot } from '../cad-drawing-events.ts'
 
 /** Localized labels for flange setup and saved drawings. */
@@ -120,21 +123,25 @@ export function CadDrawingCard({ snapshot, phase = snapshot.phase, cadReady, con
     [copy.direction, recipe.direction && (recipe.direction === 'clockwise' ? copy.clockwise : copy.counterclockwise)],
   ]
 
-  return <article>
-    <h3>{copy.title}</h3>
+  return <article className={field.field}>
+    <h3 className={modal.title}>{copy.title}</h3>
     {!confirmed && phase === 'waiting_confirmation' && <>
-      <dl>{fields.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value ?? '—'}</dd></div>)}</dl>
+      <dl className={field.hint}>{fields.map(([label, value]) => <div className={field.head} key={label}>
+        <dt className={field.label}>{label}</dt><dd>{value ?? '—'}</dd>
+      </div>)}</dl>
       <Button size="sm" variant="primary" disabled={!cadReady || confirmationBlocked || pending} onClick={() => { void confirm() }}>{copy.confirm}</Button>
-      {!cadReady && <p role="status">{copy.cadUnavailable}</p>}
-      {failedRevision === revision && <p role="alert">{copy.confirmationFailed}</p>}
+      {!cadReady && <p className={field.hint} role="status">{copy.cadUnavailable}</p>}
+      {failedRevision === revision && <p className={field.invalid} role="alert">{copy.confirmationFailed}</p>}
     </>}
     {confirmed && <>
+      {phase === 'drawing' && <div className={field.head} role="status"><StateDot state="ongoing" />{copy.waitingForDraw}</div>}
+      {phase === 'saving' && <div className={field.head} role="status">
+        {snapshot.pendingSave && <StateDot state="ongoing" />}{snapshot.pendingSave ? copy.saving : copy.awaitingSave}
+      </div>}
+      {phase === 'failed' && <p className={field.invalid} role="alert">{copy.saveFailed}</p>}
+      {phase === 'completed' && <div className={field.head} role="status"><StateDot state="done" />{copy.completed}</div>}
       <canvas ref={canvas} width={360} height={240} style={{ maxWidth: '100%', height: 'auto' }} aria-label={copy.preview} role="img" />
-      {phase === 'drawing' && <p role="status">{copy.waitingForDraw}</p>}
-      {phase === 'saving' && <p role="status">{snapshot.pendingSave ? copy.saving : copy.awaitingSave}</p>}
-      {phase === 'failed' && <p role="alert">{copy.saveFailed}</p>}
-      {phase === 'completed' && <p role="status">{copy.completed}</p>}
-      <ol>{batches.map(({ batch, entityCount }) => <li key={batch.id}>{copy[batch.id]} · {entityCount}</li>)}</ol>
+      <ol className={field.hint}>{batches.map(({ batch, entityCount }) => <li key={batch.id}>{copy[batch.id]} · {entityCount}</li>)}</ol>
     </>}
   </article>
 }

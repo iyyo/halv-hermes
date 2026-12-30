@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { logCadRequest } from './cad-request-log.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { z } from 'zod'
 
 const execFileAsync = promisify(execFile)
 let deviceFingerprint: Promise<string> | undefined
@@ -31,6 +32,12 @@ export function cadManagementOrigin(): URL | undefined {
   return managementOrigin
 }
 
+/** Partition local drafts by the verified desktop activation without exposing its credentials. */
+export function feedbackDraftOwner() {
+  if (!activeKey || !managementOrigin) return undefined
+  return createHash('sha256').update('halv.feedback.v1\0').update(managementOrigin.origin).update('\0').update(activeKey).digest('hex')
+}
+
 /** Return the active desktop credential for the private Host IPC handoff. */
 export async function cadManagementAccess(): Promise<CadManagementAccess> {
   if (!activeKey || managementOrigin === undefined) throw new CadActivationRejected('请先激活 HALV CAD')
@@ -54,16 +61,18 @@ function resolveOrigin(value: unknown, packaged: boolean): URL {
  * @param options - Chat request body and cancellation signal when forwarding inference.
  * @returns A successful catalog response or the inference response with its original status.
  */
-export async function requestCadManagement(origin: URL, path: string, options?: { body: string; signal: AbortSignal }): Promise<Response> {
+export async function requestCadManagement(origin: URL, path: string, options?: CadWriteOptions): Promise<Response> {
   if (!activeKey) throw new CadActivationRejected('请先激活 CAD Hermes')
   return requestWithKey(origin, path, activeKey, options)
 }
 
-async function requestWithKey(origin: URL, path: string, key: string, options?: { body: string; signal: AbortSignal }): Promise<Response> {
+type CadWriteOptions = { body: string; signal: AbortSignal; method?: 'PUT' }
+
+async function requestWithKey(origin: URL, path: string, key: string, options?: CadWriteOptions): Promise<Response> {
   if (!/^cad_[A-Za-z0-9_-]{43}$/.test(key)) throw new CadActivationRejected('激活码格式无效')
   const device = await readWindowsDeviceFingerprint()
   const requestId = randomUUID()
-  const method = path === activationPath || options ? 'POST' : 'GET'
+  const method = options?.method ?? (path === activationPath || options ? 'POST' : 'GET')
   const metadata = { requestId, method, path: new URL(path, origin).pathname }
   const start = performance.now()
   logCadRequest('request_start', metadata)
@@ -108,8 +117,8 @@ async function readWindowsDeviceFingerprint(): Promise<string> {
 
 async function verifyKey(origin: URL, path: string, key: string): Promise<void> {
   const response = await requestWithKey(origin, path, key)
-  const body: { code?: number; data?: { authorized?: boolean } } = await response.json()
-  if (body.code !== 200 || body.data?.authorized !== true) {
+  const access = z.object({ code: z.literal(200), data: z.object({ authorized: z.literal(true) }) })
+  if (!access.safeParse(await response.json()).success) {
     throw new Error('CAD Hermes management did not authorize this desktop')
   }
 }
@@ -121,10 +130,10 @@ export async function authorizeCadDesktop(prompt: (activate: (key: string) => Pr
   const manifest: unknown = app.isPackaged ? JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8')) : undefined
   const localInstaller = typeof manifest === 'object' && manifest !== null &&
     'cadHermesLocalInstaller' in manifest && manifest.cadHermesLocalInstaller === true
-  const configuredOrigin = app.isPackaged
-    ? (localInstaller ? process.env.CAD_HERMES_ADMIN_URL ?? 'http://127.0.0.1:8080' : typeof manifest === 'object' && manifest !== null && 'cadHermesManagementOrigin' in manifest
-        ? manifest.cadHermesManagementOrigin : undefined)
-    : process.env.CAD_HERMES_ADMIN_URL ?? 'http://127.0.0.1:8080'
+  const packagedOrigin = typeof manifest === 'object' && manifest !== null && 'cadHermesManagementOrigin' in manifest
+    ? manifest.cadHermesManagementOrigin : undefined
+  const configuredOrigin = app.isPackaged && !localInstaller
+    ? packagedOrigin : process.env.CAD_HERMES_ADMIN_URL ?? 'http://127.0.0.1:8080'
   const origin = resolveOrigin(configuredOrigin, app.isPackaged && !localInstaller)
   if (localInstaller && origin.hostname !== '127.0.0.1') {
     throw new Error('The HALV CAD local installer requires a loopback management origin')

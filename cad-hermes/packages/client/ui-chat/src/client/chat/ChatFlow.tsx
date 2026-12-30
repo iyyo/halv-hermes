@@ -8,6 +8,7 @@ import { ChatGroupSeat } from './ChatGroupSeat.tsx'
 import { PendingSteeringBubble, PendingSubmissionBubble } from './MessageItem.tsx'
 import { chatRenderKey } from './render-entry.ts'
 import { RunningStatus } from './RunningStatus.tsx'
+import { isQuestionTool } from '../conversation-nodes/process-activity.ts'
 
 /** A local submission echo, or a Host-pending steering item without a local submission. */
 type PendingInput = ChatFlowSlotProps['pendingInputs'][number]
@@ -30,7 +31,11 @@ export const ChatFlow = memo(function ChatFlow({
   cwd, openFile, inspectCall, inspectRequest, forkAt, loadImage,
 }: ChatFlowSlotProps) {
   const nodeStore = useChat(snapshot => snapshot.nodes)
-  const running = useSession(snapshot => snapshot.running)
+  const cad = '__HALV_CAD_DESKTOP__' in globalThis
+  const running = useSession(snapshot => snapshot.running || (cad && snapshot.awaitingFirstTurn))
+  const waitingForAnswer = useChat(snapshot => cad && snapshot.legacy.runningCalls.some(
+    call => call.phase === 'start' && isQuestionTool(call.name),
+  ))
   const disconnected = useConnectionState(state => state === 'disconnected' || state === 'connecting')
   const latestTurnAnchor = useChat(snapshot => snapshot.navigation.items().at(-1)?.anchorKey)
   const runningStartTime = useChatNode(latestTurnAnchor ?? '', (node) => {
@@ -43,7 +48,7 @@ export const ChatFlow = memo(function ChatFlow({
     const location = node?.location
     return (location?.kind === 'turn' || location?.kind === 'step') && location.turn.status === 'open'
   })
-  const holding = !running && latestTurnOpen
+  const holding = (!running && latestTurnOpen) || (waitingForAnswer && !disconnected)
   const seatProps = {
     nodeStore, useChatNode, useChatNodeBottom, useChatNodeProcess, usePresentation,
     useStore, actions, renderSlot, t, useGroupAction, deferCollapse,

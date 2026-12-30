@@ -1,11 +1,26 @@
 /** Review persisted drawing recognition beside the desktop conversation composer. */
 import { useEffect, useState } from 'react'
+import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives/src/client/StateDot.tsx'
+import detail from '@deepseek-ai/dsh-client-ui-primitives/src/client/DetailDocument.module.css'
+import fields from '@deepseek-ai/dsh-client-ui-primitives/src/client/settings-form/fields.module.css'
+import risk from '@deepseek-ai/dsh-client-ui-primitives/src/client/RiskConfirmation.module.css'
 import { CadDisclosure, RestoreButton, RestoreSelect } from './cad-restore-review-controls.tsx'
 import { restoreReviewCopy, type RestoreReviewCopy } from './cad-restore-review-copy.ts'
 import { RestoreReviewForm } from './cad-restore-review-form.tsx'
 import { useRestoreDraft, useRestoreDrafts } from './cad-restore-review-hooks.ts'
 import type { RestoreDraftSummary } from './cad-restore-review-types.ts'
 import './cad-restore-review.css'
+
+const draftDots = {
+  awaiting_review: 'warning', reviewed: 'done', generating: 'ongoing',
+  completed: 'done', reconciling: 'warning', failed: 'error',
+} as const
+
+function DraftLoading({ copy }: { copy: RestoreReviewCopy }) {
+  return <div className={fields.head} role="status">
+    <StateDot state="ongoing" /><span className={fields.label}>{copy.loading}</span>
+  </div>
+}
 
 function DraftReview({ sessionId, summary, copy, refresh }: {
   sessionId: string; summary: RestoreDraftSummary; copy: RestoreReviewCopy; refresh(): void
@@ -17,19 +32,22 @@ function DraftReview({ sessionId, summary, copy, refresh }: {
     summary.revision === draft?.revision && ['completed', 'reconciling', 'failed'].includes(summary.state)) state = summary.state
   const locked = state === 'generating' || state === 'completed' || state === 'reconciling'
   const failureText = conflict ? copy.conflict : copy.operationFailed
-  return <div aria-busy={loading || Boolean(busy)}>
-    {loading && <p role="status">{copy.loading}</p>}
-    {failure && <div className="halv-restore-notice" role="alert"><p>{failureText}</p>
+  return <div className={detail.section} aria-busy={loading || Boolean(busy)}>
+    {loading && <DraftLoading copy={copy} />}
+    {failure && <div className="halv-restore-notice" role="alert"><p className={fields.invalid}>{failureText}</p>
       <RestoreButton disabled={Boolean(busy) || loading} onClick={reload}>{conflict ? copy.reload : copy.retry}</RestoreButton>
-      <CadDisclosure title={copy.operationFailed}><p>{failure}</p></CadDisclosure>
+      <CadDisclosure title={copy.operationFailed}><p className={fields.invalid}>{failure}</p></CadDisclosure>
     </div>}
-    {conflict && !failure && <div className="halv-restore-notice" role="alert"><p>{copy.conflict}</p>
+    {conflict && !failure && <div className="halv-restore-notice" role="alert"><p className={fields.invalid}>{copy.conflict}</p>
       <RestoreButton disabled={Boolean(busy) || loading} onClick={reload}>{copy.reload}</RestoreButton>
     </div>}
     {draft && <>
-      <p className="halv-restore-status" role="status">{copy[state]} · {copy.revision} {draft.revision}</p>
-      {draft.error && <p role="alert">{draft.error}</p>}
-      {draft.calibrationMode === 'model_calibrated' && <p>{copy.calibrated}</p>}
+      <div className={fields.head} role="status">
+        <StateDot state={draftDots[state]} />
+        <span className={state === 'failed' ? fields.invalid : fields.label}>{copy[state]} · {copy.revision} {draft.revision}</span>
+      </div>
+      {draft.error && <p className={fields.invalid} role="alert">{draft.error}</p>}
+      {draft.calibrationMode === 'model_calibrated' && <p className={fields.hint}>{copy.calibrated}</p>}
       <RestoreReviewForm key={`${draft.jobId}:${draft.revision}`} sessionId={sessionId} draft={{ ...draft, state }} copy={copy} busy={busy}
         disabled={locked || loading || Boolean(busy) || conflict} submit={async (kind, payload) => {
           const accepted = await submit(kind, payload)
@@ -59,12 +77,15 @@ function ReviewSession({ sessionId }: { sessionId: string }) {
           choices={drafts.map(item => ({ value: item.jobId, label: item.name }))} disabled={loading} onChange={setSelectedId} />}
         {!failure && <RestoreButton disabled={loading} onClick={refresh}>{copy.refresh}</RestoreButton>}
       </div>
-      {loading && !drafts && <p role="status">{copy.loading}</p>}
-      {failure && <div className="halv-restore-notice" role="alert"><p>{failure === 'restore_unavailable' ? copy.unavailable : copy.loadFailed}</p>
+      {loading && !drafts && <DraftLoading copy={copy} />}
+      {failure && <div className="halv-restore-notice" role="alert">
+        <p className={fields.invalid}>{failure === 'restore_unavailable' ? copy.unavailable : copy.loadFailed}</p>
         <RestoreButton disabled={loading} onClick={refresh}>{copy.retry}</RestoreButton>
       </div>}
       {selected && <>
-        <p>{selected.name} · {selected.entityCount} {copy.entities} · {selected.dimensionCount} {copy.dimensionCount}</p>
+        <p className={risk.description}>
+          {selected.name} · {selected.entityCount} {copy.entities} · {selected.dimensionCount} {copy.dimensionCount}
+        </p>
         <DraftReview key={selected.jobId} sessionId={sessionId} summary={selected} copy={copy} refresh={refresh} />
       </>}
     </div>

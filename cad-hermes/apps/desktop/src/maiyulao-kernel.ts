@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { homedir } from 'node:os'
 import { z } from 'zod'
 import { restoreMissingWindowsShx } from './cad-shx-fonts.ts'
-import { maiyulaoCli } from './maiyulao-runtime.ts'
+import { maiyulaoCli, maiyulaoVersion } from './maiyulao-runtime.ts'
 import { command, type CadRequest } from './maiyulao-commands.ts'
 
 // Only the embedded Rust CAD VM receives model code. The Python entry point is fixed.
@@ -34,7 +34,7 @@ async function execute(cwd: string, request: CadRequest, inputs: string[], signa
   const fallback = !native && (basic || request.operation === 'cad_eval' || request.operation === 'dts')
   const tool = fallback ? 'uv' : 'maiyulao-cad'
   const executable = native ? await maiyulaoCli(signal) : tool
-  const args = fallback ? ['run', '--no-project', '--isolated', '--with', 'maiyulao-cad==13.1.0',
+  const args = fallback ? ['run', '--no-project', '--isolated', '--with', 'maiyulao-cad==' + maiyulaoVersion,
     'python', '-I', '-X', 'utf8', '-c', adapter] : command(request, inputs)
   let stdin = ''
   if (fallback) stdin = JSON.stringify({ ...request, inputs })
@@ -44,7 +44,7 @@ async function execute(cwd: string, request: CadRequest, inputs: string[], signa
       cwd, env, signal, encoding: 'utf8', windowsHide: true, maxBuffer: 4 * 1024 * 1024,
     }, (error, stdout, stderr) => {
       if (error && (signal.aborted || typeof error.code !== 'number' || !stdout.trim().startsWith('{'))) {
-        let detail = stderr.trim().slice(0, 900) || '请检查本机 Maiyulao CAD 13.1.0。'
+        let detail = stderr.trim().slice(0, 900) || `请检查本机 Maiyulao CAD ${maiyulaoVersion}。`
         if (error.code === 'ENOENT') detail = '请安装 ' + executable + ' 并重启桌面端。'
         if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') detail = '结果超过 4 MiB，请用 cad_eval 筛选后返回摘要。'
         if (signal.aborted) detail = '执行超时或已取消。'

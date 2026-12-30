@@ -1,20 +1,9 @@
-.halv-restore-content { display: grid; gap: 12px; }
-.halv-restore-body p, .halv-restore-body h4 { margin: 0; font-size: inherit; font-weight: inherit; }
-.halv-restore-body h4 { font-weight: 500; }
 .halv-restore-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .halv-restore-field { flex: 1 1 8rem; }
-.halv-restore-source, .halv-restore-notice { display: grid; gap: 8px; padding: 12px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-module-platform); }
-.halv-restore-dimensions, .halv-restore-actions { display: grid; gap: 12px; }
-.halv-restore-dimension { display: grid; min-width: 0; gap: 8px; margin: 0; padding: 12px; border: 1px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-md); }
-.halv-restore-dimension legend { padding: 0 4px; }
-.halv-restore-position { color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
-.halv-restore-status { padding-block: 8px; }
-.halv-restore-body button { max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
 .halv-restore-source-position > button, .halv-restore-notice > button { justify-self: start; }
-.halv-restore-actions { justify-items: start; }
-.halv-restore-entity { display: grid; gap: 8px; padding-block: 12px; border-bottom: 1px solid var(--dsw-alias-border-l3); }
-.halv-restore-preview, .halv-restore-source-position { display: grid; min-width: 0; gap: 8px; }
-.halv-restore-preview-viewport { max-height: min(40vh, 26rem); overflow: auto; border: 1px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-module-platform); }
+.halv-restore-actions { display: grid; justify-items: start; gap: 12px; }
+.halv-restore-preview, .halv-restore-source-position, .halv-restore-notice { display: grid; min-width: 0; gap: 8px; }
+.halv-restore-preview-viewport { max-height: min(40vh, 26rem); overflow: auto; }
 .halv-restore-preview-page { position: relative; min-width: 100%; }
 .halv-restore-preview-image { display: block; width: 100%; height: auto; }
-.halv-restore-preview-region { position: absolute; box-sizing: border-box; border: 3px solid var(--dsw-alias-state-business-primary); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 16%, transparent); pointer-events: none; }
+.halv-restore-preview-region { position: absolute; pointer-events: none; }

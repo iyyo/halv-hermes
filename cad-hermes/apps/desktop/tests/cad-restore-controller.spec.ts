@@ -6,6 +6,8 @@ import { saveCadRestoreDraft, readCadRestoreDraft } from '../src/cad-restore-rec
 import { CadRestoreController } from '../src/cad-restore-controller.ts'
 import { CadRestoreGeneration } from '../src/cad-restore-generation.ts'
 import { LocalDrawingDeliveryError } from '../src/cad-local-delivery.ts'
+import { parseLocalDrawing } from '../src/cad-local-drawing.ts'
+import type { LocalCadChannel } from '../src/cad-local-drawing.ts'
 
 const jobId = '2ab08a91-cd33-483e-a768-d720a8263c61'
 const sessionId = 'restore-session'
@@ -38,11 +40,45 @@ it('persists recognition once, validates ownership, and rejects stale desktop re
   expect((await readCadRestoreDraft(root, sessionId, jobId, limits))!.snapshot.revision).toBe(2)
 })
 
+it('手动非比例标记跨修订保留，重开后拦截校准，明确撤销后才可恢复', async () => {
+  await saveCadRestoreDraft(root, sessionId, jobId, input, limits)
+  const draw = vi.fn().mockRejectedValue(new LocalDrawingDeliveryError('本次只验证下发参数。', false))
+  const generation = new CadRestoreGeneration(join(root, 'execution'), draw, vi.fn())
+  const controller = new CadRestoreController(root, limits, generation, vi.fn())
+  const review = { action: 'restore-review', sessionId, jobId, revision: 1, units: 'mm',
+    dimensions: [{ id: 'height', value: 80, unit: 'mm', accepted: true }], entityReviews: { line: 'accepted' } }
+  for (const ids of [['2'], ['1', '1']]) {
+    await expect(controller.handle({ ...review, notToScalePageIds: ids })).rejects.toThrow('页码重复或不存在')
+  }
+  await controller.handle({ ...review, notToScalePageIds: ['1'] })
+  await controller.handle({ ...review, revision: 2 })
+  const reopened = new CadRestoreController(root, limits, generation, vi.fn())
+  expect(await reopened.handle({ action: 'restore-draft', sessionId, jobId })).toMatchObject({
+    revision: 3, notToScalePageIds: ['1'],
+  })
+  const request = { action: 'restore-generate', sessionId, jobId, revision: 3, mode: 'model_calibrated', baselineDimensionId: 'height' }
+  await expect(reopened.handle(request)).rejects.toThrow(/非比例|不按比例|NTS/u)
+  expect(draw).not.toHaveBeenCalled()
+  await reopened.handle({ ...request, mode: 'estimated' })
+  await vi.waitFor(async () => {
+    const receipt = await generation.read(sessionId, jobId)
+    expect(receipt).toMatchObject({ state: 'failed', calibration: { mode: 'estimated', residuals: [] } })
+    expect(receipt?.calibration?.baselineDimensionId).toBeUndefined()
+  })
+  await reopened.handle({ ...review, revision: 3, notToScalePageIds: [] })
+  await reopened.handle({ ...request, revision: 4 })
+  await vi.waitFor(async () => {
+    expect(await generation.read(sessionId, jobId)).toMatchObject({
+      state: 'failed', calibration: { mode: 'model_calibrated', baselineDimensionId: 'height' },
+    })
+  })
+})
+
 it('uses the reviewed baseline, writes once, and restores an interrupted write as reconciling', async () => {
   await saveCadRestoreDraft(root, sessionId, jobId, input, limits)
   let finish!: () => void
-  const waiting = new Promise<void>(resolve => { finish = resolve })
-  const draw = vi.fn(async (_manifest: string, _session: string, _job: string, _summary?: string) => {
+  const waiting = new Promise<void>((resolve) => { finish = resolve })
+  const draw = vi.fn<LocalCadChannel['draw']>(async (_manifest, _session, _job, _summary) => {
     await waiting
     const dwgPath = join(root, 'drawing.dwg')
     const pdfPath = join(root, 'drawing.pdf')
@@ -59,14 +95,20 @@ it('uses the reviewed baseline, writes once, and restores an interrupted write a
     expect(await controller.handle(request)).toEqual({ jobId, state: 'generating' })
     expect(await controller.handle(request)).toEqual({ jobId, state: 'generating' })
     expect(draw).toHaveBeenCalledTimes(1)
-    const manifest = JSON.parse(draw.mock.calls[0]![0])
+    expect(draw.mock.calls[0]?.[4]?.featureSheet).toEqual(expect.stringContaining('"restore"'))
+    const manifest = parseLocalDrawing(draw.mock.calls[0]?.[0])
+    expect(manifest).toMatchObject({ drawing_id: jobId })
     expect(manifest.entities[0]).toMatchObject({ start: [0, 200], end: [60, 120] })
     expect(await new CadRestoreGeneration(directory, vi.fn(), vi.fn()).read(sessionId, jobId)).toMatchObject({ state: 'reconciling' })
   } finally {
     finish()
-    await vi.waitFor(async () => expect(await generation.read(sessionId, jobId)).toMatchObject({ state: 'completed',
-      artifacts: { dwg: { sha256: expect.stringMatching(/^[a-f0-9]{64}$/u) },
-        pdf: { path: join(root, 'drawing.pdf'), sha256: expect.stringMatching(/^[a-f0-9]{64}$/u) } } }))
+    await vi.waitFor(async () => {
+      const receipt = await generation.read(sessionId, jobId)
+      expect(receipt?.state).toBe('completed')
+      expect(receipt?.artifacts?.dwg.sha256).toMatch(/^[a-f0-9]{64}$/u)
+      expect(receipt?.artifacts?.pdf?.path).toBe(join(root, 'drawing.pdf'))
+      expect(receipt?.artifacts?.pdf?.sha256).toMatch(/^[a-f0-9]{64}$/u)
+    })
   }
 })
 
@@ -74,8 +116,12 @@ it('allows an explicit retry after a confirmed clean conversion failure', async 
   const draw = vi.fn().mockRejectedValue(new LocalDrawingDeliveryError('转换器未配置。', false))
   const generation = new CadRestoreGeneration(join(root, 'execution'), draw, vi.fn())
   await generation.start(sessionId, jobId, 1, '{}', '模型尺寸未校准。')
-  await vi.waitFor(async () => expect(await generation.read(sessionId, jobId)).toMatchObject({ state: 'failed', attempt: 1 }))
+  await vi.waitFor(async () => {
+    expect(await generation.read(sessionId, jobId)).toMatchObject({ state: 'failed', attempt: 1 })
+  })
   await generation.start(sessionId, jobId, 1, '{}', '模型尺寸未校准。')
-  await vi.waitFor(async () => expect(await generation.read(sessionId, jobId)).toMatchObject({ state: 'failed', attempt: 2 }))
+  await vi.waitFor(async () => {
+    expect(await generation.read(sessionId, jobId)).toMatchObject({ state: 'failed', attempt: 2 })
+  })
   expect(draw).toHaveBeenCalledTimes(2)
 })

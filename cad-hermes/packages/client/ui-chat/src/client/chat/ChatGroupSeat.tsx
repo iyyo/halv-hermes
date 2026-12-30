@@ -114,7 +114,8 @@ const ProcessGroupHeader = memo(function ProcessGroupHeader({ groupKey, useChatG
   const label = data.closed ? processTitle(data.summary, t)
     : live.preparing ? t(`message.stepProcess.prepare.${live.activity === 'thinking' ? 'tools' : live.activity}`)
       : live.activity === 'thinking' ? live.thinking : t(`message.stepProcess.${live.activity}`)
-  const detail = detailed && !data.closed ? live.detail : ''
+  const waitingForAnswer = '__HALV_CAD_DESKTOP__' in globalThis && live.activity === 'questions' && !live.preparing
+  const detail = detailed && !data.closed && !waitingForAnswer ? live.detail : ''
   const title = detail === '' ? label : `${label}${t('message.turnProcess.separator')}${detail}`
   const activity = data.closed ? data.summary.counts[0]?.kind ?? 'thinking' : live.activity
   return (
@@ -126,7 +127,7 @@ const ProcessGroupHeader = memo(function ProcessGroupHeader({ groupKey, useChatG
           {open ? <IconChevronUpOutlineRegular /> : <IconChevronDownOutlineRegular />}
         </span>
       </span>
-      <TextShimmer active={!data.closed}>
+      <TextShimmer active={!data.closed && !waitingForAnswer}>
         <TextShimmer className={css.label}>{title}</TextShimmer>
       </TextShimmer>
     </button>

@@ -29,9 +29,11 @@ it('ignores queued copies and collects only original attachments and CAD tool de
     { type: 'user/message', data: second },
     { type: 'tool/call', data: { name: 'other', callId: 'b' } },
     { type: 'tool/result', data: { message: message('b') } },
+    { type: 'turn/start', data: { turn: 3 } },
+    { type: 'user/message', data: file('法兰.DXF') },
   ]
   const history = collectCadHistory(ctx as never, events as never)
-  expect(history.uploads.map(row => [row.turn, row.name])).toEqual([[1, '总装图.pdf'], [2, '小样图.pdf']])
-  expect(register).toHaveBeenCalledTimes(2)
+  expect(history.uploads.map(row => [row.turn, row.name])).toEqual([[1, '总装图.pdf'], [2, '小样图.pdf'], [3, '法兰.DXF']])
+  expect(register).toHaveBeenCalledTimes(3)
   expect(history.drawings).toEqual([{ turn: 1, dwgPath, pdfPath }])
 })

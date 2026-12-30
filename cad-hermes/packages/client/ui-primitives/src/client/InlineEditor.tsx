@@ -1,8 +1,13 @@
 /** Multi-line inline editor for short saved-on-Enter drafts such as queued messages and goals. */
 
-import { useLayoutEffect, useRef, type KeyboardEvent } from 'react'
+import { useCallback, useLayoutEffect, useRef, type ChangeEvent, type ComponentPropsWithRef, type KeyboardEvent } from 'react'
 import clsx from 'clsx'
 import css from './InlineEditor.module.css'
+
+/** Multiline form field with the shared editor appearance and native editing shortcuts. */
+export function TextArea({ className, ...props }: ComponentPropsWithRef<'textarea'>) {
+  return <textarea {...props} className={clsx(css.editor, className)} />
+}
 
 /**
  * Render an autofocused textarea that grows with its text up to six lines, then scrolls.
@@ -42,7 +47,10 @@ export function InlineEditor({ value, label, onChange, onSave, onCancel, classNa
     return () => { observer.disconnect() }
   }, [value])
 
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+  const change = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => {
+    onChange(event.currentTarget.value)
+  }, [onChange])
+  const onKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.key === 'Escape') {
       onCancel()
       return
@@ -52,17 +60,17 @@ export function InlineEditor({ value, label, onChange, onSave, onCancel, classNa
     if (event.key !== 'Enter' || event.shiftKey || composing) return
     event.preventDefault()
     onSave()
-  }
+  }, [onCancel, onSave])
 
   return (
-    <textarea
+    <TextArea
       ref={ref}
       autoFocus
       rows={1}
-      className={clsx(css.editor, className)}
+      className={className}
       aria-label={label}
       value={value}
-      onChange={(event) => { onChange(event.currentTarget.value) }}
+      onChange={change}
       onKeyDown={onKeyDown}
     />
   )

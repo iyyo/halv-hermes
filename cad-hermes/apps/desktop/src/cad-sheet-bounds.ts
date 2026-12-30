@@ -31,11 +31,10 @@ function segmentsFor(entities: readonly unknown[]): Segment[] {
     }
     if (item.type === 'polyline' && Array.isArray(item.points)) {
       const points = item.points.map(point).filter((entry): entry is Point => entry !== undefined)
-      for (let index = 1; index < points.length; index++) {
-        segments.push({ start: points[index - 1]!, end: points[index]! })
-      }
-      if (item.closed === true && points.length > 2) {
-        segments.push({ start: points.at(-1)!, end: points[0]! })
+      const closingPoint = item.closed === true && points.length > 2 ? points[0] : undefined
+      for (const [index, start] of points.entries()) {
+        const end = points[index + 1] ?? closingPoint
+        if (end) segments.push({ start, end })
       }
     }
   }
@@ -55,7 +54,9 @@ function rectangleFromPolyline(entities: readonly unknown[]): Bounds | undefined
     const yValues = [...new Set(ys)]
     if (xValues.length !== 2 || yValues.length !== 2) continue
     if (points.some((entry, index) => {
-      const next = points[(index + 1) % points.length]!
+      const next = points[(index + 1) % points.length]
+      const opposite = (index + 2) % points.length
+      if (!next || xs[index] === xs[opposite] || ys[index] === ys[opposite]) return true
       return Math.abs(entry[0] - next[0]) > coordinateTolerance
         && Math.abs(entry[1] - next[1]) > coordinateTolerance
     })) continue
@@ -93,10 +94,10 @@ function rectangleFromLines(segments: readonly Segment[]): Bounds | undefined {
   }
 
   const candidates: Bounds[] = []
-  for (let first = 0; first < horizontal.length; first++) {
+  for (const [first, lower] of horizontal.entries()) {
     for (let second = first + 1; second < horizontal.length; second++) {
-      const lower = horizontal[first]!
-      const upper = horizontal[second]!
+      const upper = horizontal[second]
+      if (!upper) continue
       const bottom = Math.min(lower.y, upper.y)
       const top = Math.max(lower.y, upper.y)
       const left = Math.max(lower.left, upper.left)
@@ -122,10 +123,19 @@ function covers(intervals: readonly { bottom: number; top: number }[], bottom: n
 
 /** Finds an explicit sheet outline when a manifest does not provide its bounds. */
 export function inferSheetBounds(entities: readonly unknown[]): Bounds | undefined {
-  return rectangleFromPolyline(entities) ?? rectangleFromLines(segmentsFor(entities))
+  const candidates = entities.filter((entity) => {
+    const item = record(entity)
+    // 实心轴肩与外圆闭合成的矩形是轴段，显式图框仍校验全部图元。
+    if (item?.type === 'line' && item.layer === 'OUTLINE' && item.source === 'stem.segments' &&
+        typeof item.id === 'string' && /^stem-shoulder-[1-9]\d*$/u.test(item.id)) return false
+    const layer = item?.layer
+    return typeof layer !== 'string' || layer.toUpperCase() !== 'SECTION'
+  })
+  return rectangleFromPolyline(candidates) ?? rectangleFromLines(segmentsFor(candidates))
 }
 
-function entityBounds(value: unknown): Bounds | undefined {
+/** Model-space extent of a supported entity, before dimension text and arrow clearance. */
+export function entityBounds(value: unknown): Bounds | undefined {
   const item = record(value)
   if (!item || typeof item.type !== 'string') return undefined
   const points: Point[] = []
@@ -154,22 +164,44 @@ function entityBounds(value: unknown): Bounds | undefined {
     for (const cardinal of [0, 90, 180, 270]) {
       if (normalize(cardinal - start) <= sweep) angles.push(cardinal)
     }
-    const arcPoints = angles.map(angle => {
+    const arcPoints = angles.map((angle) => {
       const radians = angle * Math.PI / 180
       return [center[0] + radius * Math.cos(radians), center[1] + radius * Math.sin(radians)] as const
     })
     return [Math.min(...arcPoints.map(entry => entry[0])), Math.min(...arcPoints.map(entry => entry[1])),
       Math.max(...arcPoints.map(entry => entry[0])), Math.max(...arcPoints.map(entry => entry[1]))]
-  } else if (item.type === 'polyline' || item.type === 'spline') {
+  } else if (item.type === 'polyline' || item.type === 'spline' || item.type === 'hatch') {
     if (Array.isArray(item.points)) item.points.forEach(add)
   } else if (item.type === 'linear_dimension') {
     add(item.start)
     add(item.end)
     add(item.base)
+  } else if (item.type === 'radius_dimension' || item.type === 'leader' || item.type === 'surface_finish') {
+    add(item.point)
+    add(item.base)
+  } else if (item.type === 'datum_feature') {
+    const tip = point(item.point)
+    const center = point(item.base)
+    if (!tip || !center || typeof item.datum !== 'string' || typeof item.height !== 'number') return undefined
+    // The frame spans the triangle's full width on either axis.
+    const half = (item.datum.length + 1) * item.height / 2
+    points.push(tip, [center[0] - half, center[1] - item.height], [center[0] + half, center[1] + item.height])
+  } else if (item.type === 'angular_dimension') {
+    const center = point(item.center)
+    const start = point(item.start)
+    const end = point(item.end)
+    const base = point(item.base)
+    if (!center || !start || !end || !base) return undefined
+    // The cone apex may be virtual. Bound the two extension lines and the arc, not the apex.
+    const angle = (p: Point) => Math.atan2(p[1] - center[1], p[0] - center[0]) * 180 / Math.PI
+    const radius = Math.hypot(base[0] - center[0], base[1] - center[1])
+    const arc = entityBounds({ type: 'arc', center, radius, start_angle: angle(start), end_angle: angle(end) })
+    if (!arc) return undefined
+    points.push(start, end, base, [arc[0], arc[1]], [arc[2], arc[3]])
   } else if (item.type === 'feature_control_frame') {
     const insert = point(item.insert)
     if (!insert || typeof item.height !== 'number' || !Array.isArray(item.cells)) return undefined
-    const width = item.cells.reduce((total, cell) => {
+    const width = item.cells.reduce<number>((total, cell: unknown) => {
       const entry = record(cell)
       return total + (typeof entry?.width === 'number' ? entry.width : 0)
     }, 0)

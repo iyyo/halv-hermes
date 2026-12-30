@@ -1,7 +1,8 @@
 <template>
   <div>
-    <p>图元预览 · 毫米</p>
-    <canvas v-if="shapes.length" ref="canvas" width="1200" height="900" aria-label="图纸图元预览" role="img" />
+    <p v-if="!region">图元预览 · 毫米</p>
+    <canvas v-if="shapes.length" ref="canvas" width="1200" height="900"
+      :aria-label="region ? '端视图圈选位置' : '图纸图元预览'" role="img" />
     <el-empty v-else description="没有可预览的图元" />
   </div>
 </template>
@@ -9,7 +10,7 @@
 <script setup>
 import { computed, ref, watchPostEffect } from 'vue'
 
-const props = defineProps({ operations: { type: Array, required: true } })
+const props = defineProps({ operations: { type: Array, required: true }, region: Object })
 const canvas = ref(null)
 const finite = value => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 1e9
 const point = value => Array.isArray(value) && value.length === 2 && value.every(finite)
@@ -44,7 +45,7 @@ watchPostEffect(() => {
   const project = ([x, y]) => [600 + (x - (minX + maxX) / 2) * scale, 450 - (y - (minY + maxY) / 2) * scale]
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, element.width, element.height)
-  ctx.lineWidth = 2
+  ctx.lineWidth = props.region ? 10 : 2
   ctx.font = '22px sans-serif'
   ctx.textAlign = 'center'
   for (const shape of shapes.value) {
@@ -65,6 +66,16 @@ watchPostEffect(() => {
       ctx.fillText(Number(value.toFixed(3)).toString(), (c[0] + d[0]) / 2, (c[1] + d[1]) / 2 - 8)
     }
     ctx.stroke()
+  }
+  if (props.region) {
+    // 反馈坐标以图元外接矩形左上角为原点，向下为正。
+    const [left, top] = project([minX, maxY])
+    const width = (maxX - minX) * scale
+    const height = (maxY - minY) * scale
+    const box = props.region
+    ctx.strokeStyle = getComputedStyle(element).getPropertyValue('--el-color-primary').trim()
+    ctx.lineWidth = 16
+    ctx.strokeRect(left + box.x * width, top + box.y * height, box.width * width, box.height * height)
   }
 })
 </script>

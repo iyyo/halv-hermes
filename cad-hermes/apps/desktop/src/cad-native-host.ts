@@ -27,6 +27,7 @@ function failureFor(error: unknown): NonNullable<CadNativeStatus['failure']> {
 }
 
 export class CadNativeHost {
+  readonly #saveChecks = new Map<string, Promise<boolean>>()
   #close: (() => Promise<void>) | undefined
   #connecting: Promise<void> | undefined
   readonly #abort = new AbortController()
@@ -69,10 +70,29 @@ export class CadNativeHost {
     return this.#connecting
   }
 
+  /** A manual check and the history poll may observe the same outstanding writer. */
+  #checkSave(sessionId: string, jobId: string, attemptId: string) {
+    const key = JSON.stringify([sessionId, jobId, attemptId])
+    const active = this.#saveChecks.get(key)
+    if (active) return active
+    const snapshot = this.drawings.snapshot(sessionId, jobId)
+    if (snapshot.pendingSave?.attemptId !== attemptId) return Promise.resolve(false)
+    const check = recoverNativeDrawing(this.drawings, this.native, this.save, sessionId, jobId, this.maxHoles)
+      .finally(() => { this.#saveChecks.delete(key) })
+    this.#saveChecks.set(key, check)
+    return check
+  }
+
   /** Validate through the normal IPC entry before using any session or task identifier. */
   async invoke(request: unknown) {
     const result = await this.drawings.invoke(request)
     if (!request || typeof request !== 'object' || !('action' in request)) return result
+    if (request.action === 'verify-save' && 'sessionId' in request && typeof request.sessionId === 'string' &&
+        'jobId' in request && typeof request.jobId === 'string' && 'attemptId' in request && typeof request.attemptId === 'string') {
+      const { sessionId, jobId, attemptId } = request
+      await this.#checkSave(sessionId, jobId, attemptId)
+      return this.drawings.snapshot(sessionId, jobId).phase
+    }
     if (request.action === 'retry-draft' && 'sessionId' in request && typeof request.sessionId === 'string' &&
         'jobId' in request && typeof request.jobId === 'string') {
       await this.executor.retryDraft(request.sessionId, request.jobId)
@@ -86,6 +106,10 @@ export class CadNativeHost {
     for (const view of result) {
       if (view.phase !== 'reconciling') continue
       try {
+        if (view.snapshot.pendingSave) {
+          await this.#checkSave(request.sessionId, view.snapshot.jobId, view.snapshot.pendingSave.attemptId)
+          continue
+        }
         if (view.snapshot.pendingDraft && view.snapshot.cancellationRequested) {
           await this.executor.retryDraft(request.sessionId, view.snapshot.jobId)
           continue

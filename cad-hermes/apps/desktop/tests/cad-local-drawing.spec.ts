@@ -23,7 +23,7 @@ it('publishes a verified vector restore result once without starting the drawing
     const complete = vi.fn()
     const restore = vi.fn()
     const channel = createLocalCadChannel(root, '', progress, complete, undefined, undefined, restore)
-    const response = await new Promise(resolve => {
+    const response = await new Promise((resolve) => {
       const receive = channel.attach({ connected: true, send(message) { resolve(message); return true }, kill: vi.fn() },
         { fail: vi.fn(), stopping: () => false })
       expect(receive({ type: 'halv-cad-local', operation: 'restore-result', sessionId, requestId,
@@ -31,7 +31,7 @@ it('publishes a verified vector restore result once without starting the drawing
     })
     expect(response).toEqual({ type: 'halv-cad-local', requestId, value: '已登记还原结果' })
     expect(restore).toHaveBeenCalledExactlyOnceWith(sessionId, requestId, {
-      dwgPath: expect.stringMatching(/drawing\.dwg$/u), pdfPath: expect.stringMatching(/drawing\.pdf$/u), live: false,
+      dwgPath: expect.stringMatching(/drawing\.dwg$/u) as unknown, pdfPath: expect.stringMatching(/drawing\.pdf$/u) as unknown, live: false,
     }, summary)
     expect(progress).not.toHaveBeenCalled()
     expect(complete).not.toHaveBeenCalled()
@@ -43,7 +43,13 @@ it('publishes a verified vector restore result once without starting the drawing
 describe('local CAD manifest boundary', () => {
   it('accepts the bundled flange sample passed by the desktop host', () => {
     const path = new URL('../../../skills/omnicad-drafting/examples/flange-cad-acceptance.json', import.meta.url)
-    expect(parseLocalDrawing(readFileSync(path, 'utf8')).entities).toHaveLength(10)
+    const input = readFileSync(path, 'utf8')
+    const broken = parseLocalDrawing(input)
+    expect(broken).toMatchObject(JSON.parse(input))
+    broken.entities.pop()
+    expect(() => parseLocalDrawing(JSON.stringify(broken))).toThrow('pitch-dimension')
+    broken.entities.push(broken.entities[0]!)
+    expect(() => parseLocalDrawing(JSON.stringify(broken))).toThrow('图元 ID')
   })
   const manifest = { version: 1, units: 'mm', entities: [{ type: 'circle', center: [0, 0], radius: 70 }] }
   it('retains the manifest title for drawing filenames', () => {

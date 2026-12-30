@@ -6,6 +6,10 @@ import type { ChatNode } from '../contract/chat-nodes.ts'
 import { isRunningTool } from '../contract/chat-nodes.ts'
 import type { ToolCallBlock } from '../contract/snapshot.ts'
 
+export function isQuestionTool(name: string): boolean {
+  return name === 'ask_user_question' || name === 'request_user_input'
+}
+
 function activity(name: string): RunningProcessActivity {
   if (name === 'read') return 'read'
   if (name === 'read_image') return 'readImage'
@@ -18,7 +22,7 @@ function activity(name: string): RunningProcessActivity {
   if (name === 'web_fetch') return 'webFetch'
   if (name === 'subagent' || name.startsWith('subagent_')) return 'subagents'
   if (['todo_write', 'create_goal', 'update_goal', 'get_goal'].includes(name)) return 'plan'
-  if (name === 'ask_user_question' || name === 'request_user_input') return 'questions'
+  if (isQuestionTool(name)) return 'questions'
   return 'tools'
 }
 
@@ -117,6 +121,7 @@ function liveReasoningDetail(nodes: readonly ChatNode[]): string {
  * field can arrive; a field still to come is not named early.
  */
 function liveToolDetail(name: string, args: ToolArgs): string {
+  if (name === 'halv_cad_draft') return ''
   for (const key of LIVE_TOOL_DETAIL_KEYS) {
     if (!args.has(key)) continue
     const detail = key === 'questions'

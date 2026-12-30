@@ -303,6 +303,10 @@
     "apps/desktop-publisher/tests/**/*.ts",
     "apps/desktop/native/**/*.ts",
     "apps/desktop/tests/**/*.ts",
+    // The dense flange report test exercises the desktop draft hook through the host archive and export APIs.
+    "apps/desktop/src/client/cad-balloon-draft.ts",
+    "apps/desktop/src/client/cad-attachments.ts",
+    "apps/desktop/src/client/cad-drawing-failure.ts",
     "apps/desktop-host/tests/**/*.ts",
     "benchmarks/**/*.ts",
     "packages/*/*/tests/**/*.ts",

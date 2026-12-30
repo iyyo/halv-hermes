@@ -9,6 +9,18 @@ afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 const labels = { controls: 'Document zoom', menu: 'Choose zoom', into: 'Zoom in', out: 'Zoom out', value: (percent: number) => `${String(percent)}%` }
 
+test('steps through detail scales above the standard limit without jumping back to 400%', () => {
+  const zoom = vi.fn()
+  const props = { visible: true, labels, maximum: 8, onZoom: zoom, onActiveChange: vi.fn() }
+  const view = render(<ZoomControls {...props} zoom={6.5} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }))
+  expect(zoom).toHaveBeenLastCalledWith(6.25)
+  fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+  expect(zoom).toHaveBeenLastCalledWith(6.75)
+  view.rerender(<ZoomControls {...props} zoom={8} />)
+  expect(screen.getByRole('button', { name: 'Zoom in' })).toHaveProperty('disabled', true)
+})
+
 test('shows owner-specific fitting, changes scale, and follows gesture updates without a document rerender', () => {
   const zoom = vi.fn(), fit = vi.fn(), active = vi.fn(), ref = createRef<ZoomControlsHandle>()
   const props = { zoom: 1.13, visible: true, labels, onZoom: zoom, onActiveChange: active,

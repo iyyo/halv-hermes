@@ -4,7 +4,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONException;
 
@@ -20,6 +23,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
@@ -64,24 +68,43 @@ public class DesktopActivityController
         this.keys = keys;
     }
 
+    AjaxResult upload(String id, String key, String device, String name, MultipartFile dwg,
+        MultipartFile pdf, String geometry) throws IOException
+    {
+        return upload(id, key, device, name, dwg, pdf, geometry, null, null);
+    }
+
+    @Transactional
+    public AjaxResult upload(String id, String key, String device, String name, MultipartFile dwg,
+        MultipartFile pdf, String geometry, String ruleUsage) throws IOException
+    {
+        return upload(id, key, device, name, dwg, pdf, geometry, ruleUsage, null);
+    }
+
     @Anonymous
+    @Transactional
     @PostMapping(path = "/cad/desktop/drawing-archive/{id}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public AjaxResult upload(@PathVariable String id,
         @RequestHeader(value = "X-Cad-Desktop-Key", required = false) String key,
         @RequestHeader(value = "X-Cad-Desktop-Device", required = false) String device,
         @RequestParam String name, @RequestParam MultipartFile dwg,
         @RequestParam(required = false) MultipartFile pdf,
-        @RequestParam(required = false) String geometry) throws IOException
+        @RequestParam(required = false) String geometry,
+        @RequestParam(required = false) String ruleUsage,
+        @RequestParam(required = false) MultipartFile inspection) throws IOException
     {
         Long userId = keys.authorizedUser(key, device);
         if (userId == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "桌面授权无效");
         if (!id.matches(DrawingJobController.JOB_ID) || name.isBlank() || name.length() > 255
             || name.chars().anyMatch(c -> c < 32 || c == 127 || c == '/' || c == '\\'))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "图纸标识或名称无效");
+        var usage = DrawingRuleUsage.parse(jdbc, userId, ruleUsage);
         byte[] drawing = validatedFile(dwg, 6, "AC10[0-9]{2}");
         byte[] preview = pdf == null ? null : validatedFile(pdf, 5, "%PDF-");
         if (preview == null)
         {
+            if (inspection != null)
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "检验清单须与同版 PDF 一起归档");
             try
             {
                 if (geometry == null || geometry.length() > 262_144 || JSON.parseArray(geometry).isEmpty())
@@ -92,6 +115,7 @@ public class DesktopActivityController
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "图纸预览格式无效");
             }
         }
+        var manifest = DrawingInspectionArchive.read(id, inspection);
         try
         {
             jdbc.update("""
@@ -101,10 +125,32 @@ public class DesktopActivityController
         }
         catch (DuplicateKeyException exception)
         {
-            if (jdbc.queryForList("select id from cad_desktop_drawing_archive where id = ? and user_id = ? and device_fingerprint = ?",
-                String.class, id, userId, device).isEmpty()) throw new ResponseStatusException(HttpStatus.CONFLICT);
+            var matches = jdbc.query("""
+                select dwg, pdf, geometry from cad_desktop_drawing_archive
+                where id=? and user_id=? and device_fingerprint=? for update
+                """, (row, index) -> Arrays.equals(drawing, row.getBytes(1)) && Arrays.equals(preview, row.getBytes(2))
+                    && Objects.equals(preview == null ? geometry : null, row.getString(3)), id, userId, device);
+            if (!matches.contains(true)) throw new ResponseStatusException(HttpStatus.CONFLICT, "归档图版与现有文件不符");
+            if (usage != null) usage.verifyRetry(jdbc, id);
+            if (preview != null) DrawingInspectionArchive.verifyRetry(jdbc, id, manifest);
+            return receipt(manifest);
         }
-        return AjaxResult.success();
+        if (usage != null) usage.insert(jdbc, id);
+        if (manifest != null) manifest.insert(jdbc, id);
+        return receipt(manifest);
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<AjaxResult> failure(ResponseStatusException error)
+    {
+        int status = error.getStatusCode().value();
+        String message = error.getReason() == null ? "请求失败" : error.getReason();
+        return ResponseEntity.status(status).body(AjaxResult.error(status, message));
+    }
+
+    private static AjaxResult receipt(DrawingInspectionArchive manifest)
+    {
+        return manifest == null ? AjaxResult.success() : AjaxResult.success(Map.of("inspectionArchived", true));
     }
 
     private static byte[] validatedFile(MultipartFile file, int length, String signature) throws IOException

@@ -5,6 +5,8 @@ import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.UUID;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
@@ -37,6 +39,7 @@ class DesktopActivityControllerTest
         jdbc.update("insert into cad_desktop_key values (7, ?, ?, false, null), (7, ?, ?, false, null)",
             DesktopKeys.digest(key), device, DesktopKeys.digest(key), other);
         var keys = new DesktopKeys(jdbc, null);
+        jdbc.execute(Files.readString(Path.of("../sql/cad_hermes_drawing_report.sql")));
         var controller = new DesktopActivityController(jdbc, keys);
         var id = UUID.randomUUID().toString();
         var dwg = new TestFile("dwg", "AC1032example".getBytes(StandardCharsets.UTF_8));

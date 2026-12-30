@@ -18,6 +18,7 @@ import css from './ComposerAttachments.module.css'
 /** Rail item retaining its browser-owned attachment for callbacks. */
 interface ComposerRailItem extends AttachmentRailItem {
   attachment: ComposerAttachment
+  displayName: string
 }
 
 /** File transfer lookup injected by this attachment implementation. */
@@ -31,8 +32,9 @@ type ComposerAttachmentsInput = Pick<ComposerAttachmentsProps,
   | 'uploadFailureText' | 'dropLimits' | 't' | 'useDocumentPortal'>
 
 /** One rail item: the pending-file card, or the image thumbnail with its progress and removal. */
-function ComposerRailCard({ attachment, uploads, t, uploadFailureText, onRemove, onRetry, onOpenPreview }: {
+function ComposerRailCard({ attachment, displayName: name, uploads, t, uploadFailureText, onRemove, onRetry, onOpenPreview }: {
   readonly attachment: ComposerAttachment
+  readonly displayName: string
   readonly uploads: ComposerAttachmentsInput['uploads']
   readonly t: ComposerAttachmentsInput['t']
   readonly uploadFailureText: ComposerAttachmentsInput['uploadFailureText']
@@ -46,7 +48,7 @@ function ComposerRailCard({ attachment, uploads, t, uploadFailureText, onRemove,
   if (attachment.kind === 'file') {
     return (
       <FileCard
-        name={attachment.file.name || t('file.label')}
+        name={name}
         bytes={attachment.file.size}
         state={upload === undefined || upload.status === 'uploading'
           ? 'uploading'
@@ -54,7 +56,10 @@ function ComposerRailCard({ attachment, uploads, t, uploadFailureText, onRemove,
         {...upload?.status === 'uploading' && upload.total !== undefined && upload.total > 0
           ? { progress: upload.loaded / upload.total }
           : {}}
-        labels={fileCardLabels(t, attachment.file.name)}
+        labels={fileCardLabels(t, name)}
+        refusal={upload?.status === 'error' && upload.reason !== undefined
+          ? t('file.readd')
+          : undefined}
         onRemove={remove}
         onRetry={retry}
       />
@@ -63,7 +68,6 @@ function ComposerRailCard({ attachment, uploads, t, uploadFailureText, onRemove,
   // An uploading image shows its progress; a failed upload turns the thumbnail into its retry
   // control, except one the Host refused, which explains why and leaves removal as the way out.
   // The refusal is the only explanation of its warning, so a tap or click also pins it.
-  const name = attachment.file.name || t('image.pending')
   const refusal = upload?.status === 'error' && upload.reason !== undefined
     ? uploadFailureText(upload.reason)
     : undefined
@@ -147,13 +151,21 @@ export function ComposerAttachments({
     return installDocumentDropEvents(canAcceptDrop, onAddFiles, dragDepth, setDragActive, readFileDrag)
   }, [canAcceptDrop, onAddFiles, readFileDrag])
 
-  const railItems = useMemo<ComposerRailItem[]>(() => attachments.map(attachment => ({
-    id: attachment.id,
-    attachment,
-  })), [attachments])
+  const railItems = useMemo<ComposerRailItem[]>(() => {
+    const filesByName = Map.groupBy(attachments, item => item.kind === 'file' ? item.file.name : undefined)
+    return attachments.map((attachment, index) => {
+      const { kind, file } = attachment
+      let displayName = file.name || t(kind === 'file' ? 'file.label' : 'image.pending')
+      if (kind === 'file' && file.name && (filesByName.get(file.name)?.length ?? 0) > 1) {
+        displayName = `[${String(index + 1)}] ${file.name}`
+      }
+      return { id: attachment.id, attachment, displayName }
+    })
+  }, [attachments, t])
   const renderRailItem = useCallback((item: ComposerRailItem) => (
     <ComposerRailCard
       attachment={item.attachment}
+      displayName={item.displayName}
       uploads={uploads}
       t={t}
       uploadFailureText={uploadFailureText}

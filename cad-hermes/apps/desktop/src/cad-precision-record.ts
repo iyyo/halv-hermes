@@ -1,0 +1,115 @@
+import { createHash } from 'node:crypto'
+import { open, readFile, readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { z } from 'zod'
+import { precisionReview, type PrecisionDecision, type PrecisionReview, type ViewDecision } from './cad-precision-contract.ts'
+import { precisionHash } from './cad-precision-evidence.ts'
+import { blockedPage } from './cad-precision-pair.ts'
+import { projectionIds } from './cad-precision-inspection.ts'
+
+export function reviewId(scope: string, dwg: string, pdf: string | undefined, rows: PrecisionReview['rows'],
+  rebuild?: PrecisionReview['rebuild'], scale?: PrecisionReview['flangeScale']) {
+  return digest(JSON.stringify([scope, dwg, pdf, rows, ...(rebuild ? [rebuild] : []), ...(scale ? [scale] : [])]))
+}
+
+const record = z.object({
+  uploadTurn: z.int().nonnegative().optional(),
+  scope: precisionHash, dwg: precisionHash, pdf: precisionHash.optional(), pdfPath: z.string().optional(),
+  dwgPath: z.string().optional(),
+  pdfPageSizes: z.array(z.strictObject({
+    page: z.int().positive(), width: z.number().positive(), height: z.number().positive(),
+  })).max(50).optional(),
+  openedAt: z.number(), review: precisionReview, retired: z.boolean().optional(),
+})
+export type RecordData = z.infer<typeof record>
+
+export function digest(value: string | Buffer) {
+  return createHash('sha256').update(value).digest('hex')
+}
+
+export function verify(review: PrecisionReview, decisions: PrecisionDecision[], saving = false) {
+  const rows = new Map(review.rows.map(row => [row.id, row]))
+  for (const decision of decisions) {
+    const row = rows.get(decision.id)
+    if (!row) throw new Error('有重复或未知的尺寸，请重新核对。')
+    rows.delete(decision.id)
+    const option = row.options.find(item => item.id === decision.source)
+    if (decision.pdfView && !option?.page) throw new Error('仅 PDF 候选可关联原页视图。')
+    if (decision.source === 'manual') {
+      if (decision.value <= 0 || !decision.reason) throw new Error('请填写正数和更正依据。')
+    } else {
+      if (!option || option.value !== decision.value) throw new Error('所选依据与原图读数不符，请重新核对。')
+      if (saving && option.page) {
+        const previous = review.decisions.find(item => item.id === decision.id)
+        if (isDeepStrictEqual(previous, decision)) continue
+        if (blockedPage(review.titleEvidence, option.page)) throw new Error('图号或版次冲突，请重新选择同版图纸。')
+        if (!decision.pdfView) throw new Error('请填写 PDF 视图及特性位置。')
+      }
+    }
+  }
+}
+
+function verifyViews(review: PrecisionReview, decisions: ViewDecision[]) {
+  const ids = projectionIds(review.viewMatches)
+  for (const decision of decisions) {
+    if (!ids.delete(decision.id)) throw new Error('有重复或未知的投影，请重新核对。')
+  }
+}
+
+export async function read(path: string, scope: string, jobId: string) {
+  let contents: string
+  try {
+    contents = await readFile(path, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw new Error('读取尺寸确认记录失败。')
+  }
+  const data = record.parse(JSON.parse(contents))
+  if (data.scope !== scope || data.review.jobId !== jobId) throw new Error('尺寸记录归属不符。')
+  if (reviewId(scope, data.dwg, data.pdf, data.review.rows, data.review.rebuild, data.review.flangeScale) !== jobId) {
+    throw new Error('尺寸依据已变化，请重新读图。')
+  }
+  verify(data.review, data.review.decisions)
+  verifyViews(data.review, data.review.viewDecisions ?? [])
+  return data
+}
+
+export async function write(path: string, data: RecordData) {
+  await writeFileAtomic(path, JSON.stringify(data), { mode: 0o600, dirMode: 0o700 })
+}
+
+/** A later instruction for the same attachment supersedes even an unconfirmed valid target. */
+export async function retireRebuilds(folder: string, scope: string, dwg: string, keep: string, check: () => void) {
+  let retired = false
+  for (const file of await readdir(folder)) {
+    if (!/^[a-f0-9]{64}\.json$/u.test(file) || file === keep + '.json') continue
+    const id = file.slice(0, -5)
+    const path = join(folder, file)
+    const previous = await read(path, scope, id)
+    if (!previous?.review.rebuild || previous.retired || previous.dwg !== dwg) continue
+    await withFileLock(path, async () => {
+      const data = await read(path, scope, id)
+      if (!data || data.retired) return
+      check()
+      await write(path, { ...data, retired: true, review: { ...data.review, revision: data.review.revision + 1 } })
+      retired = true
+    })
+  }
+  return retired
+}
+
+export async function originalPdf(data: RecordData) {
+  if (!data.pdfPath || !data.pdf) throw new Error('原 PDF 不可用。')
+  const file = await open(data.pdfPath, 'r').catch(() => { throw new Error('原 PDF 已移走，请重新选择图纸。') })
+  try {
+    const stat = await file.stat()
+    if (!stat.isFile() || stat.size > 32 * 1024 * 1024) throw new Error('原 PDF 不可用。')
+    const bytes = await file.readFile()
+    if (digest(bytes) !== data.pdf) throw new Error('原 PDF 已变化，请重新读图后核对。')
+    return bytes
+  } finally {
+    await file.close()
+  }
+}

@@ -36,6 +36,53 @@ it('keeps both same-name revisions, protects originals and publishes only new CA
   expect(JSON.parse(result)).toMatchObject({ files: [join(output, 'output.dwg')] })
 })
 
+it('publishes nonempty cad_eval workbooks and skips empty ones', async () => {
+  vi.mocked(runKernel).mockImplementationOnce(async (cwd) => {
+    await writeFile(join(cwd, 'inspection.xlsx'), 'workbook')
+    await writeFile(join(cwd, 'empty.xlsx'), '')
+    return { ok: true }
+  })
+  const request = JSON.stringify({ operation: 'cad_eval', files: 'none', code: 'return 1;' })
+  const result = await runMaiyulao(request, root)
+  const [folder] = await readdir(root)
+  expect(folder).toMatch(/^HALV-CAD-/u)
+  const output = join(root, folder ?? '')
+  expect(await readdir(output)).toEqual(['inspection.xlsx'])
+  const workbook = join(output, 'inspection.xlsx')
+  expect(await readFile(workbook, 'utf8')).toBe('workbook')
+  expect(JSON.parse(result)).toMatchObject({ files: [workbook] })
+})
+
+it('publishes output.xlsx when measure generates the requested workbook', async () => {
+  const drawing = join(root, 'drawing.dwg')
+  await writeFile(drawing, 'original')
+  vi.mocked(runKernel).mockImplementationOnce(async (cwd) => {
+    await writeFile(join(cwd, 'output.xlsx'), 'quantities')
+    return { ok: true }
+  })
+  const request = JSON.stringify({ operation: 'measure', optionsJson: '{"xlsx":true}' })
+  const result = await runMaiyulao(request, root, async () => [drawing])
+  const folder = (await readdir(root)).find(name => name.startsWith('HALV-CAD-'))
+  expect(folder).toBeDefined()
+  const workbook = join(root, folder ?? '', 'output.xlsx')
+  expect(await readFile(workbook, 'utf8')).toBe('quantities')
+  expect(JSON.parse(result)).toMatchObject({ files: [workbook] })
+})
+
+it('rejects measure without the requested output.xlsx before publishing any files', async () => {
+  const drawing = join(root, 'drawing.dwg')
+  await writeFile(drawing, 'original')
+  vi.mocked(runKernel).mockImplementationOnce(async (cwd) => {
+    await writeFile(join(cwd, 'quantities.csv'), 'quantity')
+    await writeFile(join(cwd, 'other.xlsx'), 'other workbook')
+    return { ok: true }
+  })
+  const request = JSON.stringify({ operation: 'measure', optionsJson: '{"xlsx":true}' })
+  await expect(runMaiyulao(request, root, async () => [drawing])).rejects.toThrow()
+  expect(runKernel).toHaveBeenCalledOnce()
+  expect(await readdir(root)).toEqual(['drawing.dwg'])
+})
+
 it('cancels before the kernel when the second selection is dismissed', async () => {
   const pick = vi.fn().mockResolvedValueOnce(['a.dwg']).mockResolvedValueOnce([])
   expect(await runMaiyulao('{"operation":"diff"}', root, pick)).toContain('取消')
@@ -60,9 +107,20 @@ it.each(['out', 'allow-external-xrefs', 'lisp', 'accore-plugin', 'workspace', 'f
   expect(() => command(request, ['drawing.dwg'])).toThrow()
 })
 
-it('uses native flags for redlines, quantities and tile export', () => {
+it.each([
+  ['measure', '{"spec":true}'],
+  ['audit', '{"xlsx":true}'],
+  ['measure', '{"xlsx":"custom.xlsx"}'],
+  ['measure', '{"xlsx":"../outside.xlsx"}'],
+])('rejects %s options %s', (operation, optionsJson) => {
+  expect(() => command(requestSchema.parse({ operation, optionsJson }), ['drawing.dwg'])).toThrow()
+})
+
+it('uses native flags for audits, redlines, quantities and tile export', () => {
   const args = (operation: string, optionsJson: string) =>
     command(requestSchema.parse({ operation, optionsJson }), ['a.dwg', 'b.dwg'])
+  expect(args('audit', '{"spec":true}')).toEqual(['audit', '--json', 'a.dwg', '--spec'])
+  expect(args('measure', '{"xlsx":true}')).toEqual(['measure', '--json', 'a.dwg', '--xlsx', 'output.xlsx'])
   expect(args('diff', '{"pdf":true}')).toEqual(['diff', '--json', 'a.dwg', 'b.dwg', '--pdf', 'redline.pdf'])
   expect(args('measure', '{"csv-dir":true}')).toContain('--csv-dir')
   expect(args('render', '{"format":"geojson"}')).toContain('--tiles')

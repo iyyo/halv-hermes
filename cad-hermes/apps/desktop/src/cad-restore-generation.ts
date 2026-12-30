@@ -10,8 +10,9 @@ import type { LocalCadChannel } from './cad-local-drawing.ts'
 const file = z.object({ path: z.string(), bytes: z.int().positive(), sha256: z.string().regex(/^[a-f0-9]{64}$/u) })
 const calibrationSchema = z.object({
   mode: z.enum(['model_calibrated', 'estimated']), baselineDimensionId: z.string().optional(),
-  transforms: z.array(z.object({ pageId: z.string(), matrix: z.array(z.number().finite()).length(9) })),
-  residuals: z.array(z.object({ dimensionId: z.string(), expected: z.number().positive(), actual: z.number().positive(), absoluteError: z.number().nonnegative() })),
+  transforms: z.array(z.object({ pageId: z.string(), matrix: z.array(z.number()).length(9) })),
+  residuals: z.array(z.object({ dimensionId: z.string(), expected: z.number().positive(), actual: z.number().positive(),
+    absoluteError: z.number().nonnegative() })),
 })
 type Calibration = z.infer<typeof calibrationSchema>
 const receiptSchema = z.object({
@@ -25,7 +26,7 @@ type Receipt = z.infer<typeof receiptSchema>
 
 async function artifact(path: string) {
   const hash = createHash('sha256')
-  for await (const bytes of createReadStream(path)) hash.update(bytes)
+  for await (const bytes of createReadStream(path) as AsyncIterable<Buffer>) hash.update(bytes)
   return { path, bytes: (await stat(path)).size, sha256: hash.digest('hex') }
 }
 
@@ -42,7 +43,7 @@ export class CadRestoreGeneration {
   async read(sessionId: string, jobId: string): Promise<Receipt | undefined> {
     let contents: string
     try { contents = await readFile(this.#path(sessionId, jobId), 'utf8') } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return undefined
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
       throw error
     }
     const receipt = receiptSchema.parse(JSON.parse(contents))
@@ -54,7 +55,8 @@ export class CadRestoreGeneration {
   }
 
   /** Start once for a reviewed revision. A known clean failure may be retried explicitly. */
-  async start(sessionId: string, jobId: string, revision: number, manifest: string, summary: string, calibration?: Calibration) {
+  async start(sessionId: string, jobId: string, revision: number, manifest: string, summary: string,
+    calibration?: Calibration, featureSheet?: string) {
     const path = this.#path(sessionId, jobId)
     await mkdir(dirname(path), { recursive: true, mode: 0o700 })
     return withFileLock(path, async () => {
@@ -66,14 +68,15 @@ export class CadRestoreGeneration {
       try {
         await writeFileAtomic(path, JSON.stringify(initial), { mode: 0o600, dirMode: 0o700 })
       } catch (error) { this.#active.delete(path); throw error }
-      void this.#execute(path, initial, manifest)
+      void this.#execute(path, initial, manifest, featureSheet)
       return { jobId, state: 'generating' as const }
     })
   }
 
-  async #execute(path: string, initial: Receipt, manifest: string): Promise<void> {
+  async #execute(path: string, initial: Receipt, manifest: string, featureSheet?: string): Promise<void> {
     try {
-      const result = await this.draw(manifest, initial.sessionId, initial.jobId, initial.summary)
+      const result = await this.draw(manifest, initial.sessionId, initial.jobId, initial.summary,
+        featureSheet === undefined ? undefined : { featureSheet })
       const [dwg, pdf] = await Promise.all([artifact(result.dwgPath), result.pdfPath && artifact(result.pdfPath)])
       const summary = pdf ? initial.summary : initial.summary + ' PDF 导出失败，已保留 DWG。'
       await writeFileAtomic(path, JSON.stringify({ ...initial, summary, state: 'completed', artifacts: { dwg, pdf }, updatedAt: Date.now() }),
