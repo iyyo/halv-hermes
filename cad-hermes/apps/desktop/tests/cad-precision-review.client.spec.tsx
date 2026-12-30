@@ -56,7 +56,10 @@ function notify(session: string) {
 }
 
 function connectionReview(pdfPageText?: boolean[]): PrecisionReview {
-  return { ...review, rows: [], connectionGeometry, titleEvidence: pdfPageText ? { dwg: [], pdf: [], pdfPageText } : { dwg: [], pdf: [] } }
+  return { ...review, rows: [], connectionGeometry, titleEvidence: pdfPageText
+    ? { dwg: [{ field: 'number', value: 'Q944F', handle: '14a0' }, { field: 'revision', value: 'A', handle: '14a1' }],
+      pdf: [{ field: 'number', value: 'Q944F', page: 1 }, { field: 'revision', value: 'A', page: 1 }], pdfPageText }
+    : { dwg: [], pdf: [] } }
 }
 
 async function openConnection(pdfPageText?: boolean[]) {
@@ -203,7 +206,8 @@ it('建立连接端识别稿显示等待并阻止重复点击，成功后显示�
   expect(await screen.findByRole('button', { name: '正在建立识别稿' })).toHaveProperty('disabled', true)
   fireEvent.click(button('正在建立识别稿'))
   expect(cadDrawing).toHaveBeenCalledTimes(2)
-  resolveRestore({ jobId })
+  resolveRestore({ jobId: 'restore-draft', revision: 1, state: 'awaiting_review', lastSeq: 1, duplicate: false,
+    sourceJobId: jobId, sourceRevision: 1 })
   expect(await screen.findByRole('button', { name: '识别稿已建立' })).toHaveProperty('disabled', true)
 })
 
@@ -213,7 +217,8 @@ it('IPC 失败显示告警并允许重试', async () => {
   click('建立连接端识别稿')
   expect((await screen.findByRole('alert')).textContent).toContain('连接端识别稿创建失败')
   expect(button('重试建立识别稿')).toHaveProperty('disabled', false)
-  cadDrawing.mockResolvedValueOnce({ jobId })
+  cadDrawing.mockResolvedValueOnce({ jobId: 'restore-draft', revision: 1, state: 'awaiting_review', lastSeq: 1, duplicate: false,
+    sourceJobId: jobId, sourceRevision: 1 })
   click('重试建立识别稿')
   expect(await screen.findByRole('button', { name: '识别稿已建立' })).toBeTruthy()
 })

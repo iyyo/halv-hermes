@@ -1584,3 +1584,5 @@ Chromium 使用本机构建和测试登录身份，反馈、质量及回归请�
 - 使用真实 Q944F 重新生成 [DWG](../A10-20261227/q944f-connection-rebuild-v3/Q944F-40C_DN80-reconstructed-v3.dwg) 和 [PDF](../A10-20261227/q944f-connection-rebuild-v3/Q944F-40C_DN80-reconstructed-v3.pdf)。AutoCAD 2019 原生转换审计为 0 个错误，LibreDWG 回读的外圆、内孔、分度圆和孔径为 `200、132、160、18 mm`，8 个孔心和 17 条剖视线均保留。
 - 回归结果为 3 个定向 Vitest 文件 39 项通过，OmniCAD Python `test_cad_dwg_precision.py test_cad_pdf_evidence.py` 共 12 项通过、1 项环境依赖跳过，`pnpm run typecheck` 通过。Node 版本低于仓库声明版本，未改变代码或配置。
 - 当前仍未完成真实剖视轮廓的 PDF 位置绑定、复杂阀体完整剖面重绘和工程人员签核。当前结果可以作为端视连接端识别稿和可回读重绘底稿，不能作为整张 Q944F 生产图的最终替代件。
+
+**2026-12-30 · 连接端生成门禁与交互收紧。** 连接端识别稿现在优先使用 `connectionGeometry.pageAnchor.page`，尺寸表页只作回退。客户端和桌面入口均要求选定 PDF 页有文本，且图号、版次与 DWG 完全匹配，缺少同版依据时按钮保持禁用。桌面回执新增 `sourceJobId` 和 `sourceRevision`，客户端校验源图身份后才显示“识别稿已建立”。生成区域复用 `StateDot`，按钮带 `aria-busy`，失败显示稳定错误文案并切换为“重试建立识别稿”，桌面 IPC 不可用也会进入可重试失败态。三份定向 Vitest 文件共 20 项通过，相关文件定向 Oxlint 和 `pnpm run typecheck` 通过。Node 版本仍低于仓库声明版本，未修改仓库配置。复杂阀体完整剖面识别、真实剖视轮廓绑定和工程人员签核继续待办。

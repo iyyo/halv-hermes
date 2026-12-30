@@ -42,6 +42,11 @@ const tableEvidence = {
     { name: 'b' as const, value: 24, text: 'b24' }, { name: 'f' as const, value: 2, text: 'f2' },
   ], holePattern: { count: 8, diameter: 18, text: '8-Ø18' },
 }
+const titleEvidence = {
+  dwg: [{ field: 'number' as const, value: 'Q944F', handle: '14a0' }, { field: 'revision' as const, value: 'A', handle: '14a1' }],
+  pdf: [{ field: 'number' as const, value: 'Q944F', page: 2 }, { field: 'revision' as const, value: 'A', page: 2 }],
+  pdfPageText: [false, true],
+}
 
 it('persists connection geometry as review evidence', () => {
   const review = precisionReview.parse({ jobId: 'job', name: 'Q944F.dwg', revision: 1, units: 'mm', rows: [], decisions: [], connectionGeometry: evidence })
@@ -91,7 +96,7 @@ async function captureConnection(overrides: Record<string, unknown> = {}, withPd
     ...(withPdf ? {
       pdfSha256: createHash('sha256').update(pdf).digest('hex'),
       pdfPageSizes: [{ page: 2, width: 595.276, height: 841.89 }],
-      tableEvidence,
+      tableEvidence, titleEvidence,
     } : {}),
     ...overrides,
   }
@@ -129,6 +134,30 @@ it('creates a stable connection restore for a matching PDF page size and revisio
   expect(first.recognition.dimensions.every(dimension => dimension.pageId === first.pageImage.pageId)).toBe(true)
   expect(precisionImage).toHaveBeenCalledTimes(2)
   expect(precisionImage).toHaveBeenLastCalledWith(pdf, 2)
+})
+
+it('uses the connection anchor page before the table page', async () => {
+  const { review, pdf } = await captureConnection({
+    connectionGeometry: { ...evidence, pageAnchor: {
+      page: 1, modelCenter: [130, 145], pdfCenter: [333.84, 653.49], pointsPerUnit: .5028,
+      confidence: .99, method: 'vector-concentric-circles' as const,
+    } },
+    pdfPageSizes: [{ page: 1, width: 595.276, height: 841.89 }, { page: 2, width: 595.276, height: 841.89 }],
+    titleEvidence: {
+      dwg: titleEvidence.dwg,
+      pdf: [{ field: 'number' as const, value: 'Q944F', page: 1 }, { field: 'revision' as const, value: 'A', page: 1 }],
+      pdfPageText: [true, true],
+    },
+  })
+  await store.createConnectionRestore(restoreRequest(review))
+  expect(precisionImage).toHaveBeenLastCalledWith(pdf, 1)
+})
+
+it('rejects a connection restore when the selected PDF title does not match', async () => {
+  const { review } = await captureConnection({
+    titleEvidence: { ...titleEvidence, pdf: [{ field: 'number' as const, value: 'OTHER', page: 2 }, titleEvidence.pdf[1]] },
+  })
+  await expect(store.createConnectionRestore(restoreRequest(review))).rejects.toThrow('图号和版次一致')
 })
 
 it.each([

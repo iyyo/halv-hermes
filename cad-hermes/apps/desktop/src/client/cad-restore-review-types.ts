@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { cadRestoreRecognitionSchema } from '../cad-restore-recognition.ts'
 
 const id = z.string().min(1)
+const precisionHash = z.string().regex(/^[a-f0-9]{64}$/u)
 const state = z.enum(['awaiting_review', 'reviewed', 'generating', 'completed', 'reconciling', 'failed'])
 const reviewState = z.enum(['needs_review', 'accepted', 'ignored'])
 
@@ -25,6 +26,10 @@ const draftSchema = z.object({
 export type RestoreDraft = z.infer<typeof draftSchema>
 /** Lightweight item in the current session's review history. */
 export type RestoreDraftSummary = z.infer<typeof summarySchema>
+const connectionRestoreReceiptSchema = z.object({
+  jobId: id, revision: z.literal(1), state: z.literal('awaiting_review'), lastSeq: z.literal(1), duplicate: z.boolean(),
+  sourceJobId: precisionHash, sourceRevision: z.int().positive(),
+})
 /** Editable dimension values stay textual until submit validation. */
 export interface RestoreDimensionEdit {
   id: string
@@ -56,6 +61,13 @@ export function readRestoreDraft(value: unknown, jobId: string): RestoreDraft {
 export function readRestoreGeneration(value: unknown, jobId: string) {
   const result = z.object({ jobId: id, state: z.enum(['generating', 'completed', 'reconciling']) }).parse(value)
   if (result.jobId !== jobId) throw new Error('invalid_restore_draft_identity')
+  return result
+}
+
+/** Validate the source drawing identity before showing a connection draft as created. */
+export function readConnectionRestoreReceipt(value: unknown, jobId: string, revision: number) {
+  const result = connectionRestoreReceiptSchema.parse(value)
+  if (result.sourceJobId !== jobId || result.sourceRevision !== revision) throw new Error('invalid_connection_restore_identity')
   return result
 }
 

@@ -8,7 +8,7 @@ import { decisionFor, PrecisionRowEditor, type PrecisionEdit } from './cad-preci
 import { CadDisclosure, RestoreSelect } from './cad-restore-review-controls.tsx'
 import { restoreReviewCopy } from './cad-restore-review-copy.ts'
 import { restoreReviewApi } from './cad-restore-review-types.ts'
-import { confirmedDecisions, reviewRow } from '../cad-precision-pair.ts'
+import { confirmedDecisions, connectionPdfMatches, reviewRow } from '../cad-precision-pair.ts'
 import { drawingChoices, PrecisionTitles } from './cad-precision-titles.tsx'
 import { PrecisionMatches, type ProjectionEdit } from './cad-precision-matches.tsx'
 import { PrecisionInspection, type InspectionOperation } from './cad-precision-inspection.tsx'
@@ -179,7 +179,7 @@ function ReviewSession({ sessionId, drafts, setDrafts }: SessionProps) {
       {flangeScale && <PrecisionFlangeScale key={key} evidence={flangeScale} zh={zh} />}
       <PrecisionTitles sessionId={sessionId} review={review} zh={zh} />
       {review.connectionGeometry && <PrecisionConnectionGeometry key={`${jobId}:${revision}`} evidence={review.connectionGeometry} zh={zh}
-        sessionId={sessionId} jobId={jobId} revision={revision} canCreateRestore={Boolean(review.titleEvidence?.pdfPageText)} />}
+        sessionId={sessionId} jobId={jobId} revision={revision} canCreateRestore={connectionPdfMatches(review)} />}
       {!flangeScale && review.rebuild && <PrecisionFlangeRebuild key={JSON.stringify([jobId, revision, review.rebuild])}
         sessionId={sessionId} jobId={jobId} revision={revision} rebuild={review.rebuild} zh={zh} format={format}
         disabled={busy || loading || !!reading || failed || state === 'warning'} />}

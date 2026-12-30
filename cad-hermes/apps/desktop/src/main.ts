@@ -1072,7 +1072,7 @@ async function main(): Promise<void> {
         const draft = await saveCadRestoreDraft(restoreDraftDirectory, source.sessionId, restoreJobId,
           { sourceEventSeq: source.revision, recognition: source.recognition }, restoreDraftLimits)
         publishRestore(source.sessionId, draft.jobId)
-        return draft
+        return { ...draft, sourceJobId: source.jobId, sourceRevision: source.revision }
       }
       if (request.action === 'precision-flange-draw') {
         requireDrawingSkill(await skillPackages.catalog(origin, join(app.getPath('userData'), 'cad-drafting.disabled')))

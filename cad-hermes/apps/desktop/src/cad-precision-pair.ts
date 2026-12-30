@@ -34,6 +34,18 @@ export function blockedPage(titles: Titles, page: number) {
   return status === 'ambiguous' || status === 'mismatch' || status === 'incomplete'
 }
 
+/** Prefer the connection-end anchor when the table and connection use different PDF pages. */
+export function connectionPdfPage(review: Pick<PrecisionReview, 'connectionGeometry' | 'tableEvidence'>) {
+  return review.connectionGeometry?.pageAnchor?.page ?? review.tableEvidence?.page ?? 1
+}
+
+/** A connection recognition draft requires an identifiable same-revision PDF page. */
+export function connectionPdfMatches(review: PrecisionReview) {
+  const page = connectionPdfPage(review)
+  if (!review.titleEvidence?.pdfPageText?.[page - 1]) return false
+  return comparePage(review.titleEvidence, page) === 'match'
+}
+
 /** Compute presentation flags without changing the immutable evidence used to identify stored jobs. */
 export function reviewRow(row: PrecisionRow, titles: Titles): PrecisionRow {
   const options = row.options.map(option => option.page && blockedPage(titles, option.page)
