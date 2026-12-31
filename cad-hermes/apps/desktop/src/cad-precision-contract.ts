@@ -1,5 +1,8 @@
 /** Shared renderer contract for read-only source evidence and explicit user decisions. */
 import { z } from 'zod'
+import { connectionGeometry, projectionDecision, sectionBindingDecision, sectionRegionDecision } from './cad-precision-connection-contract.ts'
+export { connectionGeometry, projectionCandidateId, projectionDecision, sectionBindingDecision, sectionRegionDecision } from './cad-precision-connection-contract.ts'
+export type { ProjectionCandidate, SectionRegionCategory } from './cad-precision-connection-contract.ts'
 
 const id = z.string().min(1).max(2048)
 const ratio = z.number().min(0).max(1)
@@ -19,46 +22,6 @@ export const valveDimensionTable = z.strictObject({
   page: z.int().positive(), title: id, units: z.literal('mm'), fields: z.array(valveDimensionField).length(8),
   holePattern: z.strictObject({ count: z.int().positive(), diameter: z.number().positive(), text: id,
     originRatio: z.tuple([ratio, ratio]).optional() }),
-})
-const connectionPoint = z.tuple([z.number(), z.number()])
-const connectionBounds = z.tuple([z.number(), z.number(), z.number(), z.number()])
-const connectionHandle = z.string().regex(/^[0-9a-f]{1,32}$/iu)
-const connectionPageAnchor = z.strictObject({
-  page: z.int().positive(), modelCenter: connectionPoint, pdfCenter: connectionPoint,
-  pointsPerUnit: z.number().positive(), confidence: z.number().min(0).max(1),
-  method: z.literal('vector-concentric-circles'),
-})
-const connectionDimension = z.strictObject({
-  name: z.enum(['D', 'D1', 'D2', 'holeDiameter', 'holeCount']), value: z.number().positive(),
-  handles: z.array(connectionHandle).min(1).max(1994),
-})
-const connectionSegment = z.strictObject({ handle: connectionHandle, start: connectionPoint, end: connectionPoint })
-export const connectionGeometry = z.strictObject({
-  version: z.literal(1), units: z.literal('mm'), sourceLayer: id, confidence: z.number().min(0).max(1),
-  pageAnchor: connectionPageAnchor.optional(),
-  connectionEnd: z.strictObject({
-    id, view: z.literal('end'), center: connectionPoint, bounds: connectionBounds,
-    outer: z.strictObject({ handle: connectionHandle, diameter: z.number().positive() }),
-    bore: z.strictObject({ handle: connectionHandle, diameter: z.number().positive() }),
-    pitch: z.strictObject({ handle: connectionHandle.nullable(), diameter: z.number().positive(),
-      source: z.enum(['geometry', 'hole-centres']) }),
-    holeDiameter: z.number().positive(), holeCount: z.int().positive(),
-    holes: z.array(z.strictObject({ handle: connectionHandle, center: connectionPoint,
-      radius: z.number().positive(), angleDegrees: z.number().min(0).lt(360) })).min(3).max(1994),
-    entityHandles: z.array(connectionHandle).min(3).max(1994),
-  }),
-  sectionView: z.strictObject({ id, view: z.literal('section'), layer: id,
-    handles: z.array(connectionHandle).max(2000), segments: z.array(connectionSegment).max(2000).optional(),
-    bounds: connectionBounds.nullable() }),
-  projectionCandidates: z.array(z.strictObject({ sourceView: id, targetView: id,
-    relation: z.literal('orthographic'), axis: z.enum(['x', 'y']),
-    evidence: z.strictObject({ sourceHandles: z.array(connectionHandle).min(1).max(1994),
-      targetHandles: z.array(connectionHandle).max(2000) }), needsConfirmation: z.boolean(), reason: id,
-  })).max(8),
-  dimensions: z.array(connectionDimension).min(4).max(8),
-  tableChecks: z.array(z.strictObject({ name: z.enum(['D', 'D1', 'D2', 'holeDiameter', 'holeCount']),
-    geometryValue: z.number().positive(), tableValue: z.number().positive(), absoluteError: z.number().min(0),
-    status: z.enum(['一致', '差异']), handles: z.array(connectionHandle).min(1).max(1994) })).max(8),
 })
 const precisionOption = z.object({
   id, label: id, value: z.number(), text: id, page: z.int().positive().optional(),
@@ -253,6 +216,9 @@ export const precisionReview = z.object({
   flangeScale: flangeScale.optional(),
   tableEvidence: valveDimensionTable.optional(),
   connectionGeometry: connectionGeometry.optional(),
+  sectionBindingDecisions: z.array(sectionBindingDecision).max(2000).optional(),
+  sectionRegionDecisions: z.array(sectionRegionDecision).max(64).optional(),
+  projectionDecisions: z.array(projectionDecision).max(8).optional(),
   rebuild: flangeRebuild.optional(),
   inspectionItems: z.array(precisionItem).max(200).optional(),
   inspectionNumbers: z.record(sourceCircle, z.int().min(1).max(999999)).optional(),
@@ -271,6 +237,9 @@ export const precisionReview = z.object({
     !!review.connectionGeometry || (!!review.titleEvidence?.pdfPageText && !review.inspectionItems?.length && !review.decisions.length))
 
 export type PrecisionReview = z.infer<typeof precisionReview>
+export type SectionBindingDecision = z.infer<typeof sectionBindingDecision>
+export type SectionRegionDecision = z.infer<typeof sectionRegionDecision>
+export type ProjectionDecision = z.infer<typeof projectionDecision>
 export type PrecisionRow = z.infer<typeof precisionRow>
 export type PrecisionOption = z.infer<typeof precisionOption>
 export type PrecisionDecision = z.infer<typeof precisionDecision>

@@ -1,5 +1,6 @@
 import type { CadRestoreRecognition } from './cad-restore-recognition.ts'
 import { detectedNtsPages } from './cad-restore-scale.ts'
+import { buildCadRestoreParts, type CadRestorePartReviewState } from './cad-restore-parts.ts'
 
 type Point = [number, number]
 type ReviewState = 'needs_review' | 'accepted' | 'ignored'
@@ -8,6 +9,7 @@ type Review = {
   recognition: CadRestoreRecognition
   dimensionReviews: Readonly<Record<string, ReviewState>>
   entityReviews: Readonly<Record<string, ReviewState>>
+  partReviews?: Readonly<Record<string, CadRestorePartReviewState>>
   notToScalePageIds?: readonly string[] | undefined
 }
 
@@ -48,6 +50,12 @@ export function restoreManifest(review: Review, mode: 'model_calibrated' | 'esti
     ...outputEntities.filter(item => item.featureAssociation?.needsConfirmation),
     ...dimensions.filter(item => dimensionReviews[item.id] !== 'ignored' && item.featureAssociation?.needsConfirmation),
   ].length
+  const pendingPartCount = review.partReviews
+    ? buildCadRestoreParts(recognition).filter(part => review.partReviews?.[part.id] !== 'accepted').length
+    : 0
+  if (mode === 'model_calibrated' && pendingPartCount > 0) {
+    throw new Error(`还有 ${pendingPartCount} 个部件待确认，无法按基准生成正式模型。请先核对部件类别、剖切和材料区域。`)
+  }
   if (mode === 'model_calibrated' && pendingAssociationCount > 0) {
     throw new Error(`还有 ${pendingAssociationCount} 项特征关联待确认，无法按基准生成正式模型。请先核对视图、孔组和标注归属。`)
   }
@@ -108,6 +116,12 @@ export function restoreManifest(review: Review, mode: 'model_calibrated' | 'esti
           const points = geometry.points.map(target)
           points.forEach((point) => { includePage(point) })
           entities.push({ ...common, type: 'polyline', points, closed: geometry.closed })
+          break
+        }
+        case 'hatch': {
+          const points = geometry.points.map(target)
+          points.forEach((point) => { includePage(point) })
+          entities.push({ ...common, type: 'hatch', points })
           break
         }
         case 'spline': {
@@ -171,6 +185,9 @@ export function restoreManifest(review: Review, mode: 'model_calibrated' | 'esti
   const associationSummary = pendingAssociationCount > 0
     ? `含 ${pendingAssociationCount} 项待确认特征关联，当前结果仅作为审阅草稿。`
     : ''
+  const partSummary = pendingPartCount > 0
+    ? `含 ${pendingPartCount} 个待确认部件，当前结果仅作为审阅草稿。`
+    : ''
   const [sourceFile] = recognition.sourceFiles
   if (!sourceFile) throw new Error('识别稿缺少源文件。')
   const title = sourceFile.name.replace(/\.[^.]+$/u, '')
@@ -186,6 +203,6 @@ export function restoreManifest(review: Review, mode: 'model_calibrated' | 'esti
     },
     transforms,
     residuals,
-    summary: `${summary}${associationSummary}${pending ? ` ${pending} 个识别图元待复核。` : ''}`,
+    summary: `${summary}${associationSummary}${partSummary}${pending ? ` ${pending} 个识别图元待复核。` : ''}`,
   }
 }

@@ -5,19 +5,21 @@ import { isDeepStrictEqual } from 'node:util'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { z } from 'zod'
 import {
-  inspectionPosition, precisionDecision, precisionItem, precisionReview, sourceCircle, sourcePathOf, viewDecision, viewportHandle,
+  inspectionPosition, precisionDecision, precisionItem, precisionReview, projectionCandidateId, projectionDecision,
+  sectionBindingDecision, sectionRegionDecision, sourceCircle, sourcePathOf, viewDecision, viewportHandle,
   type FlangeChange,
 } from './cad-precision-contract.ts'
 import { precisionEvidence, precisionHash } from './cad-precision-evidence.ts'
 import { precisionImage, viewImage } from './cad-precision-image.ts'
-import { digest, originalPdf, read, retireRebuilds, reviewId, verify, write } from './cad-precision-record.ts'
+import { digest, originalPdf, read, retireRebuilds, reviewId, write } from './cad-precision-record.ts'
 import { rebuildFromReport, confirmedFlange, confirmedRecipe } from './cad-precision-flange.ts'
 import type { LocalCadChannel } from './cad-local-drawing.ts'
-import { inspectionNumbers, projectionIds, retainItems, retainPlacements, sheetData, updateItem } from './cad-precision-inspection.ts'
+import { projectionIds, sheetData } from './cad-precision-inspection.ts'
 import { previewSheet, renderSheet, verifyInputs } from './cad-precision-output.ts'
 import { PrecisionViewports } from './cad-precision-viewports.ts'
 import { createConnectionRestore, precisionRestoreRequest } from './cad-precision-restore.ts'
 import { listPrecisionReviews } from './cad-precision-list.ts'
+import { savePrecisionReview } from './cad-precision-store-save.ts'
 
 const sessionId = z.string().min(1).max(256)
 const identity = { sessionId, jobId: precisionHash }
@@ -38,9 +40,20 @@ const request = z.discriminatedUnion('action', [
     decisions: z.array(precisionDecision).max(200) }),
   z.strictObject({ action: z.literal('precision-view-save'), ...identity, revision: z.int().positive(),
     id: viewDecision.shape.id, status: z.union([viewDecision.shape.status, z.literal('pending')]) }),
+  z.strictObject({ action: z.literal('precision-section-binding-save'), ...identity, revision: z.int().positive(),
+    handle: sectionBindingDecision.shape.handle, evidenceFingerprint: sectionBindingDecision.shape.evidenceFingerprint,
+    status: z.enum(['accepted', 'rejected', 'pending']), candidateIndex: sectionBindingDecision.shape.candidateIndex }),
+  z.strictObject({ action: z.literal('precision-section-region-save'), ...identity, revision: z.int().positive(),
+    regionId: sectionRegionDecision.shape.regionId, evidenceFingerprint: sectionRegionDecision.shape.evidenceFingerprint,
+    status: z.enum(['accepted', 'rejected', 'pending']), category: sectionRegionDecision.shape.category,
+    candidateIndex: sectionRegionDecision.shape.candidateIndex }),
+  z.strictObject({ action: z.literal('precision-projection-save'), ...identity, revision: z.int().positive(),
+    id: projectionDecision.shape.id, evidenceFingerprint: projectionDecision.shape.evidenceFingerprint,
+    status: z.enum(['accepted', 'rejected', 'pending']) }),
   z.strictObject({ action: z.literal('precision-image'), ...identity, pageId: z.string().regex(/^[1-9]\d{0,2}$/u) }),
   z.strictObject({ action: z.literal('precision-view-image'), ...identity, pageId: sourceCircle }),
 ])
+export type PrecisionRequest = z.infer<typeof request>
 type Publish = (session: string, jobId: string, opened: boolean) => void
 
 /** Store the latest confirmed evidence for each exact input pair. */
@@ -99,6 +112,21 @@ export class PrecisionStore {
       const viewMatches = matches?.length ? matches : undefined
       const ids = projectionIds(viewMatches)
       const viewDecisions = existing?.review.viewDecisions?.filter(item => ids.has(item.id))
+      const sectionBindings = new Map(
+        connectionGeometry?.pdfSectionEvidence?.bindings.map(item => [item.handle, item.evidenceFingerprint]) ?? [],
+      )
+      const sectionBindingDecisions = existing?.review.sectionBindingDecisions?.filter(item =>
+        sectionBindings.get(item.handle) === item.evidenceFingerprint)
+      const sectionRegions = new Map(
+        connectionGeometry?.pdfSectionEvidence?.regionBindings?.map(item => [item.regionId, item.evidenceFingerprint]) ?? [],
+      )
+      const sectionRegionDecisions = existing?.review.sectionRegionDecisions?.filter(item =>
+        sectionRegions.get(item.regionId) === item.evidenceFingerprint)
+      const projections = new Map(
+        connectionGeometry?.projectionCandidates.map(item => [projectionCandidateId(item), item.evidenceFingerprint]) ?? [],
+      )
+      const projectionDecisions = existing?.review.projectionDecisions?.filter(item =>
+        projections.get(item.id) === item.evidenceFingerprint)
       const changed = existing && (existing.retired || (rebuild && existing.uploadTurn !== uploadTurn)
         || !isDeepStrictEqual(existing.review.titleEvidence, titleEvidence)
         || !isDeepStrictEqual(existing.review.tableEvidence, tableEvidence)
@@ -110,7 +138,8 @@ export class PrecisionStore {
       const next = precisionReview.parse({ jobId, rows, units, name, revision, titleEvidence, tableEvidence,
         connectionGeometry, viewMatches, rebuild,
         flangeScale: scale,
-        decisions: existing?.review.decisions ?? [], viewDecisions, inspectionEvidence,
+        decisions: existing?.review.decisions ?? [], viewDecisions, sectionBindingDecisions, sectionRegionDecisions,
+        projectionDecisions, inspectionEvidence,
         inspectionItems: changed ? undefined : existing?.review.inspectionItems,
         inspectionPositions: changed ? undefined : existing?.review.inspectionPositions,
         inspectionViewports: changed ? undefined : existing?.review.inspectionViewports,
@@ -192,7 +221,9 @@ export class PrecisionStore {
       const data = await read(path, scope, action.jobId)
       if (!data || data.retired) throw new Error('当前会话没有这份读图记录。')
       if (data.review.flangeScale && action.action !== 'precision-image') throw new Error('比例依据仅供原图审阅，请核对原始尺寸。')
-      if (action.action !== 'precision-image' && data.review.titleEvidence?.pdfPageText &&
+      if (action.action !== 'precision-image' && action.action !== 'precision-section-binding-save' &&
+          action.action !== 'precision-section-region-save' && action.action !== 'precision-projection-save' &&
+          data.review.titleEvidence?.pdfPageText &&
           !data.review.rows.length && !data.review.viewMatches?.length) throw new Error('图签对照仅供原图审阅。')
       return data
     }
@@ -247,58 +278,7 @@ export class PrecisionStore {
       const choice = preview.viewportChoices?.find(item => item.path === sourcePathOf(action.id))
       if (!choice?.options.some(option => option.handle === action.viewport)) throw new Error('所选视口已失效，请重新选择。')
     }
-    const saved = await withFileLock(path, async () => {
-      const data = await load()
-      const review = data.review
-      if (action.action === 'precision-save') {
-        verify(review, action.decisions, true)
-        if (isDeepStrictEqual(action.decisions, review.decisions)) return review
-      }
-      if (action.revision !== review.revision) throw new Error('尺寸依据已有更新，请重新载入。')
-      const next = { ...review, revision: review.revision + 1 }
-      if (action.action === 'precision-viewport-save') {
-        if (!review.inspectionItems?.some(item => item.id === action.id)) throw new Error('找不到该检验特性。')
-        const key = sourcePathOf(action.id)
-        const selections = review.inspectionViewports ?? {}
-        await verifyInputs(data)
-        if ((selections[key] ?? null) === action.viewport) return review
-        next.inspectionViewports = action.viewport === null
-          ? Object.fromEntries(Object.entries(selections).filter(([path]) => path !== key))
-          : { ...selections, [key]: action.viewport }
-      } else if (action.action === 'precision-position-save') {
-        if (!review.inspectionItems?.some(item => item.id === action.id)) throw new Error('找不到该检验特性。')
-        const positions = review.inspectionPositions ?? {}
-        if (isDeepStrictEqual(positions[action.id], action.position ?? undefined)) return review
-        next.inspectionPositions = action.position
-          ? { ...positions, [action.id]: action.position }
-          : Object.fromEntries(Object.entries(positions).filter(([id]) => id !== action.id))
-        sheetData(next)
-        await verifyInputs(data)
-      } else if (action.action === 'precision-item-save') {
-        next.inspectionItems = updateItem(review, action.id, action.item, action.additionalIds)
-        next.inspectionNumbers = inspectionNumbers(review, next.inspectionItems)
-        if (action.item) await verifyInputs(data)
-        if (isDeepStrictEqual(next.inspectionItems, review.inspectionItems)) return review
-      } else if (action.action === 'precision-view-save') {
-        const { id, status } = action
-        if (!projectionIds(review.viewMatches).has(id)) throw new Error('未知的投影，请重新核对。')
-        const decisions = review.viewDecisions ?? []
-        if ((decisions.find(item => item.id === id)?.status ?? 'pending') === status) return review
-        next.viewDecisions = decisions.filter(item => item.id !== id)
-        if (status !== 'pending') next.viewDecisions.push({ id, status })
-      } else {
-        const previous = new Map(review.decisions.map(item => [item.id, item]))
-        if (action.decisions.some(item => item.source.startsWith('pdf-') && !isDeepStrictEqual(previous.get(item.id), item))) {
-          await originalPdf(data)
-        }
-        next.decisions = action.decisions
-      }
-      if (action.action === 'precision-view-save' || action.action === 'precision-save') retainItems(review, next)
-      retainPlacements(next, action.action === 'precision-viewport-save' ? sourcePathOf(action.id) : undefined)
-      if (this.scope(action.sessionId) !== scope) throw new Error('账号已变化，请重新打开会话。')
-      await write(path, { ...data, review: next })
-      return next
-    })
+    const saved = await savePrecisionReview({ action, path, scope, load, currentScope: session => this.scope(session) })
     if (this.scope(action.sessionId) !== scope) throw new Error('账号已变化，请重新打开会话。')
     this.publish(action.sessionId, action.jobId, false)
     return saved

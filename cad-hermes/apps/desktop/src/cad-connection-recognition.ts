@@ -1,9 +1,11 @@
-import type { PrecisionReview } from './cad-precision-contract.ts'
+import { projectionCandidateId, type PrecisionReview } from './cad-precision-contract.ts'
+import type { SectionBindingDecision, SectionRegionDecision, ProjectionDecision } from './cad-precision-contract.ts'
 import type { CadRestoreRecognition } from './cad-restore-recognition.ts'
 
 type ConnectionGeometry = NonNullable<PrecisionReview['connectionGeometry']>
 type Point = [number, number]
 type Bounds = [number, number, number, number]
+type AffineTransform = [number, number, number, number, number, number]
 type Page = CadRestoreRecognition['pages'][number]
 type SourceFile = CadRestoreRecognition['sourceFiles'][number]
 
@@ -12,10 +14,22 @@ export type CadConnectionRecognitionSource = {
   page: Page
   coordinateScale?: number
   pdfPageSize?: { width: number; height: number }
+  sectionBindingDecisions?: readonly SectionBindingDecision[]
+  sectionRegionDecisions?: readonly SectionRegionDecision[]
+  projectionDecisions?: readonly ProjectionDecision[]
 }
 
 function number(value: number) {
   return Number(value.toFixed(9))
+}
+
+function applyTransform(matrix: AffineTransform, point: readonly [number, number]): Point {
+  const [a, b, c, d, e, f] = matrix
+  return [a * point[0] + c * point[1] + e, b * point[0] + d * point[1] + f]
+}
+
+function validTransform(matrix: AffineTransform | undefined) {
+  return Boolean(matrix && Math.abs(matrix[0] * matrix[3] - matrix[1] * matrix[2]) > 1e-9)
 }
 
 function modelBounds(evidence: ConnectionGeometry): Bounds {
@@ -49,6 +63,10 @@ function diameterAssociation(target: string, ambiguity: string) {
     evidenceType: 'table' as const, ambiguity, needsConfirmation: true }
 }
 
+function pagePdfPoint(page: Page, point: readonly [number, number], imageScale = 1): Point {
+  return [number(point[0] * imageScale), number(page.height - point[1] * imageScale)]
+}
+
 export function connectionGeometryToRecognition(
   evidence: ConnectionGeometry, source: CadConnectionRecognitionSource,
 ): CadRestoreRecognition {
@@ -60,6 +78,12 @@ export function connectionGeometryToRecognition(
       ...evidence.pageAnchor,
       imageScale: Math.min(source.page.width / source.pdfPageSize.width, source.page.height / source.pdfPageSize.height),
     } : undefined
+  const sectionPartition = evidence.pdfSectionEvidence?.viewPartitions?.find(item => item.id === 'section-view')
+  const sectionTransform = sectionPartition?.coordinateTransform
+  const sectionTransformAvailable = !sectionPartition || validTransform(sectionTransform)
+  const imageScale = source.pdfPageSize
+    ? Math.min(source.page.width / source.pdfPageSize.width, source.page.height / source.pdfPageSize.height)
+    : source.page.coordinateSpace === 'pdf-points' ? 1 : undefined
   const page = anchor ? {
     ...source.page,
     modelAnchor: {
@@ -68,21 +92,42 @@ export function connectionGeometryToRecognition(
       modelCenter: anchor.modelCenter,
     },
   } : source.page
-  const pagePoint = ([x, y]: readonly [number, number]): Point => {
-    if (anchor) {
-      const pdfX = anchor.pdfCenter[0] + (x - anchor.modelCenter[0]) * anchor.pointsPerUnit
-      const pdfY = anchor.pdfCenter[1] + (y - anchor.modelCenter[1]) * anchor.pointsPerUnit
-      return [number(pdfX * anchor.imageScale), number(source.page.height - pdfY * anchor.imageScale)]
+  const pagePointWithTransform = (point: readonly [number, number], matrix?: AffineTransform): Point => {
+    if (matrix && imageScale !== undefined) {
+      const [pdfX, pdfY] = applyTransform(matrix, point)
+      return [number(pdfX * imageScale), number(source.page.height - pdfY * imageScale)]
     }
-    return [number(x * scale), number(source.page.height - y * scale)]
+    return [number(point[0] * scale), number(source.page.height - point[1] * scale)]
   }
+  const anchorTransform = anchor
+    ? [anchor.pointsPerUnit, 0, 0, anchor.pointsPerUnit,
+      anchor.pdfCenter[0] - anchor.modelCenter[0] * anchor.pointsPerUnit,
+      anchor.pdfCenter[1] - anchor.modelCenter[1] * anchor.pointsPerUnit] as AffineTransform
+    : undefined
+  const pagePoint = (point: readonly [number, number]) => pagePointWithTransform(point, anchorTransform)
+  const sectionPagePoint = (point: readonly [number, number]) => pagePointWithTransform(point, sectionTransform ?? anchorTransform)
   const radiusScale = anchor ? anchor.pointsPerUnit * anchor.imageScale : scale
+  const pdfEvidence = evidence.pdfSectionEvidence
+  const frontView = pdfEvidence?.viewPartitions?.find(item => item.id === 'front-view')
+  const pdfSectionSegmentCount = sectionPartition?.segmentIndices.length ?? 0
+  const sourceSectionSegmentCount = evidence.sectionView.segments?.length ?? 0
+  const usePdfVectorTrace = Boolean(sectionPartition && pdfEvidence &&
+    (!sectionTransformAvailable || frontView?.status === 'unresolved' ||
+      pdfSectionSegmentCount > Math.max(sourceSectionSegmentCount * 2, 32)))
+  const pdfImageScale = imageScale ?? 1
   const pageCirclePoints = (center: readonly [number, number], radius: number) => {
     const [x, y] = center
     return [pagePoint([x - radius, y - radius]), pagePoint([x + radius, y + radius])] as const
   }
   const sourceRegion = (points: readonly Point[]) => ({ pageId: page.id, bounds: region(page, points) })
   const end = evidence.connectionEnd
+  const sectionDecisions = new Map(source.sectionBindingDecisions?.map(item => [item.handle, item]) ?? [])
+  const regionDecisions = new Map(source.sectionRegionDecisions?.map(item => [item.regionId, item]) ?? [])
+  const projectionDecisions = new Map(source.projectionDecisions?.map(item => [item.id, item]) ?? [])
+  const projectionConfirmed = evidence.projectionCandidates.some((candidate) => {
+    const decision = projectionDecisions.get(projectionCandidateId(candidate))
+    return decision?.status === 'accepted' && decision.evidenceFingerprint === candidate.evidenceFingerprint
+  })
   const circle = (id: string, center: readonly [number, number], radius: number,
     group: string,
     featureAssociation = association('end', group, 'geometry')) => ({
@@ -97,13 +142,86 @@ export function connectionGeometryToRecognition(
     ...end.holes.map((hole, index) => circle(`hole-a-${index + 1}`, hole.center, hole.radius, 'hole-pattern-a',
       { ...association('end', 'hole-pattern-a', 'geometry'), projectionSource: 'connection-end-A' })),
   ]
-  for (const segment of evidence.sectionView.segments ?? []) {
-    const start = pagePoint(segment.start)
-    const finish = pagePoint(segment.end)
-    entities.push({ id: `section-view-${segment.handle}`, pageId: page.id,
-      geometry: { type: 'line', start, end: finish }, layer: evidence.sectionView.layer,
-      sourceRegion: sourceRegion([start, finish]), confidence: evidence.confidence,
-      featureAssociation: { ...association('section', 'section-view', 'projection', true), projectionSource: 'connection-end-A' } })
+  const regions = evidence.sectionView.regions ?? []
+  const categoryOf = (region: typeof regions[number]) => region.category ??
+    (region.kind === 'material' || region.kind === 'void' ? region.kind : 'unknown')
+  const confirmedRegions = new Set(regions.filter((region) => {
+    const binding = evidence.pdfSectionEvidence?.regionBindings?.find(item => item.regionId === region.id)
+    const decision = binding && regionDecisions.get(region.id)
+    const category = categoryOf(region)
+    const categoryConfirmed = region.category === undefined || (decision?.category !== undefined && decision.category !== 'unknown')
+    return projectionConfirmed && decision?.status === 'accepted' && decision.evidenceFingerprint === binding?.evidenceFingerprint &&
+      categoryConfirmed && category !== 'unknown'
+  }).flatMap(region => region.handles))
+  if (sectionTransformAvailable) {
+    for (const region of regions) {
+      const binding = evidence.pdfSectionEvidence?.regionBindings?.find(item => item.regionId === region.id)
+      const decision = binding && regionDecisions.get(region.id)
+      if (decision?.status === 'rejected') continue
+      const confirmed = decision?.status === 'accepted' && decision.evidenceFingerprint === binding?.evidenceFingerprint
+        && projectionConfirmed && (region.category === undefined || (decision.category !== undefined && decision.category !== 'unknown'))
+      const category = decision?.category ?? categoryOf(region)
+      if (usePdfVectorTrace && !confirmed) continue
+      const points = region.points.map(point => sectionPagePoint(point))
+      entities.push({ id: `section-region-${region.id}`, pageId: page.id,
+        geometry: { type: 'polyline', points, closed: true }, layer: evidence.sectionView.layer,
+        sourceRegion: sourceRegion(points), confidence: evidence.confidence,
+        featureAssociation: confirmed
+          ? { ...association('section', 'section-view', 'user-confirmed'), category, projectionSource: 'connection-end-A',
+            ...(decision.candidateIndex === undefined ? {} : { candidateIndex: decision.candidateIndex }) }
+          : { ...association('section', 'section-view', 'projection', true), category, projectionSource: 'connection-end-A' } })
+      if (confirmed && category === 'material' && region.kind === 'material') {
+        const first = points[0]
+        const last = points[points.length - 1]
+        const hatchPoints = first?.[0] === last?.[0] && first?.[1] === last?.[1] ? points.slice(0, -1) : points
+        entities.push({ id: `section-hatch-${region.id}`, pageId: page.id,
+          geometry: { type: 'hatch', points: hatchPoints }, layer: 'HATCH', sourceRegion: sourceRegion(points), confidence: evidence.confidence,
+          featureAssociation: { ...association('section', 'section-view', 'user-confirmed'), category, projectionSource: 'connection-end-A',
+            ...(decision.candidateIndex === undefined ? {} : { candidateIndex: decision.candidateIndex }) } })
+      }
+    }
+  }
+  if (usePdfVectorTrace && sectionPartition && pdfEvidence) {
+    const traceAssociation = {
+      ...association('section', 'pdf-vector-trace', 'geometry', true),
+      ambiguity: '源 DWG 缺少完整主剖面，当前仅引用同版 PDF 矢量线稿，需人工确认后才能进入模型校准。',
+    }
+    for (const [traceIndex, segmentIndex] of sectionPartition.segmentIndices.entries()) {
+      const segment = pdfEvidence.segments[segmentIndex]
+      if (!segment) continue
+      const start = pagePdfPoint(page, segment.start, pdfImageScale)
+      const finish = pagePdfPoint(page, segment.end, pdfImageScale)
+      entities.push({ id: `pdf-section-trace-${traceIndex + 1}`, pageId: page.id,
+        geometry: { type: 'line', start, end: finish }, layer: 'PDF_SECTION_TRACE',
+        sourceRegion: sourceRegion([start, finish]), confidence: sectionPartition.confidence,
+        featureAssociation: traceAssociation })
+    }
+    for (const [traceIndex, contourIndex] of sectionPartition.contourIndices.entries()) {
+      const contour = pdfEvidence.closedContours[contourIndex]
+      if (!contour) continue
+      const points = contour.points.map(point => pagePdfPoint(page, point, pdfImageScale))
+      entities.push({ id: `pdf-section-contour-${traceIndex + 1}`, pageId: page.id,
+        geometry: { type: 'polyline', points, closed: contour.closed }, layer: 'PDF_SECTION_TRACE',
+        sourceRegion: sourceRegion(points), confidence: sectionPartition.confidence,
+        featureAssociation: traceAssociation })
+    }
+  } else if (sectionTransformAvailable) {
+    for (const segment of evidence.sectionView.segments ?? []) {
+      if (confirmedRegions.has(segment.handle)) continue
+      const start = sectionPagePoint(segment.start)
+      const finish = sectionPagePoint(segment.end)
+      const binding = evidence.pdfSectionEvidence?.bindings.find(item => item.handle === segment.handle)
+      const decision = binding && sectionDecisions.get(segment.handle)
+      const confirmed = decision?.status === 'accepted' && decision.evidenceFingerprint === binding?.evidenceFingerprint
+      const featureAssociation = confirmed
+        ? { ...association('section', 'section-view', 'user-confirmed'), projectionSource: 'connection-end-A',
+          ...(decision.candidateIndex === undefined ? {} : { candidateIndex: decision.candidateIndex }) }
+        : { ...association('section', 'section-view', 'projection', true), projectionSource: 'connection-end-A' }
+      entities.push({ id: `section-view-${segment.handle}`, pageId: page.id,
+        geometry: { type: 'line', start, end: finish }, layer: evidence.sectionView.layer,
+        sourceRegion: sourceRegion([start, finish]), confidence: evidence.confidence,
+        featureAssociation })
+    }
   }
   const [left, top, right, bottom] = end.bounds
   const labels = [

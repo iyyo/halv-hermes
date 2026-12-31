@@ -33,6 +33,29 @@ const evidence = {
   ], tableChecks: [],
 }
 
+const sectionGeometry = {
+  ...evidence,
+  sectionView: { ...evidence.sectionView, handles: ['14ad', '14ae', '14af'], segments: [
+    { handle: '14ad', start: [330, 45], end: [340, 45] },
+    { handle: '14ae', start: [340, 45], end: [350, 45] },
+    { handle: '14af', start: [350, 45], end: [360, 45] },
+  ] },
+  pdfSectionEvidence: {
+    page: 1, method: 'vector-section-binding' as const, segmentCount: 3, contourCount: 0,
+    segments: [
+      { start: [10, 10], end: [20, 10], length: 10, directionDegrees: 0 },
+      { start: [20, 10], end: [30, 10], length: 10, directionDegrees: 0 },
+    ], closedContours: [], bindings: [
+      { handle: '14ad', candidateIndices: [0], status: 'matched' as const, confidence: .99,
+        needsConfirmation: true, evidenceFingerprint: 'a'.repeat(64) },
+      { handle: '14ae', candidateIndices: [0, 1], status: 'ambiguous' as const, confidence: .5,
+        needsConfirmation: true, evidenceFingerprint: 'b'.repeat(64) },
+      { handle: '14af', candidateIndices: [], status: 'unmatched' as const, confidence: 0,
+        needsConfirmation: true, evidenceFingerprint: 'c'.repeat(64) },
+    ],
+  },
+}
+
 const tableEvidence = {
   page: 2, title: 'Q944F-40C DN80', units: 'mm' as const,
   fields: [
@@ -185,4 +208,117 @@ it('binds the PDF digest and page source, then rejects a changed PDF', async () 
 
   await writeFile(pdfPath, Buffer.from('%PDF-1.7 changed fixture'))
   await expect(store.createConnectionRestore(restoreRequest(review))).rejects.toThrow('原 PDF 已变化')
+})
+
+it('validates section fingerprints, keeps identical saves idempotent and promotes confirmed lines', async () => {
+  const { review } = await captureConnection({ connectionGeometry: sectionGeometry })
+  const accept = {
+    action: 'precision-section-binding-save' as const, sessionId: 'session', jobId: review.jobId,
+    revision: review.revision, handle: '14ad', evidenceFingerprint: 'a'.repeat(64), status: 'accepted' as const,
+  }
+  await expect(store.handle({ ...accept, evidenceFingerprint: 'f'.repeat(64) })).rejects.toThrow('依据已变化')
+  await expect(store.handle({ ...accept, handle: '14ae', evidenceFingerprint: 'b'.repeat(64) })).rejects.toThrow('不能直接确认')
+
+  const saved = precisionReview.parse(await store.handle(accept))
+  expect(saved.revision).toBe(review.revision + 1)
+  expect(saved.sectionBindingDecisions).toEqual([{ handle: '14ad', evidenceFingerprint: 'a'.repeat(64), status: 'accepted' }])
+
+  const repeated = precisionReview.parse(await store.handle({ ...accept, revision: saved.revision }))
+  expect(repeated.revision).toBe(saved.revision)
+  expect(repeated.sectionBindingDecisions).toEqual(saved.sectionBindingDecisions)
+
+  const rejected = precisionReview.parse(await store.handle({
+    ...accept, revision: saved.revision, handle: '14ae', evidenceFingerprint: 'b'.repeat(64), status: 'rejected',
+  }))
+  const pending = precisionReview.parse(await store.handle({
+    ...accept, revision: rejected.revision, handle: '14ae', evidenceFingerprint: 'b'.repeat(64), status: 'pending',
+  }))
+  expect(pending.sectionBindingDecisions).toEqual(saved.sectionBindingDecisions)
+
+  const restored = await store.createConnectionRestore(restoreRequest(pending))
+  const confirmed = restored.recognition.entities.find(item => item.id === 'section-view-14ad')
+  expect(confirmed?.featureAssociation).toMatchObject({ evidenceType: 'user-confirmed', projectionSource: 'connection-end-A' })
+  expect(confirmed?.featureAssociation).not.toHaveProperty('needsConfirmation')
+})
+
+it('accepts an explicitly selected ambiguous section candidate and rejects an out-of-range index', async () => {
+  const { review } = await captureConnection({ connectionGeometry: sectionGeometry })
+  const request = {
+    action: 'precision-section-binding-save' as const, sessionId: 'session', jobId: review.jobId,
+    revision: review.revision, handle: '14ae', evidenceFingerprint: 'b'.repeat(64), status: 'accepted' as const,
+  }
+  await expect(store.handle({ ...request, candidateIndex: 9 })).rejects.toThrow('候选编号已变化')
+  const saved = precisionReview.parse(await store.handle({ ...request, candidateIndex: 1 }))
+  expect(saved.sectionBindingDecisions).toEqual([{ handle: '14ae', evidenceFingerprint: 'b'.repeat(64),
+    status: 'accepted', candidateIndex: 1 }])
+  const restored = await store.createConnectionRestore(restoreRequest(saved))
+  const entity = restored.recognition.entities.find(item => item.id === 'section-view-14ae')
+  expect(entity?.featureAssociation).toMatchObject({ evidenceType: 'user-confirmed', candidateIndex: 1 })
+})
+
+it('persists an explicitly selected ambiguous section-region candidate', async () => {
+  const region = {
+    id: 'section-region-14ad', handles: ['14ad', '14ae', '14af'],
+    points: [[330, 45], [360, 45], [360, 75], [330, 75], [330, 45]] as [number, number][],
+    bounds: [330, 45, 360, 75] as [number, number, number, number], area: 900,
+    kind: 'unknown' as const, needsConfirmation: true,
+  }
+  const { review } = await captureConnection({ connectionGeometry: {
+    ...sectionGeometry,
+    sectionView: { ...sectionGeometry.sectionView, regions: [region] },
+    pdfSectionEvidence: { ...sectionGeometry.pdfSectionEvidence, regionBindings: [{ regionId: region.id,
+      candidateIndices: [0, 1], status: 'ambiguous' as const, confidence: .5, needsConfirmation: true,
+      evidenceFingerprint: 'd'.repeat(64), candidates: [
+        { index: 0, score: .2, bounds: [330, 45, 360, 75] as [number, number, number, number], area: 900, areaError: .1 },
+        { index: 1, score: .3, bounds: [331, 46, 359, 74] as [number, number, number, number], area: 850, areaError: .05 },
+      ] }] },
+  } })
+  const request = {
+    action: 'precision-section-region-save' as const, sessionId: 'session', jobId: review.jobId,
+    revision: review.revision, regionId: region.id, evidenceFingerprint: 'd'.repeat(64), status: 'accepted' as const,
+    category: 'shaft' as const,
+  }
+  const saved = precisionReview.parse(await store.handle({ ...request, candidateIndex: 1 }))
+  expect(saved.sectionRegionDecisions).toEqual([{ regionId: region.id, evidenceFingerprint: 'd'.repeat(64),
+    status: 'accepted', category: 'shaft', candidateIndex: 1 }])
+})
+
+it('rejects accepting a categorized section region without an explicit category decision', async () => {
+  const region = {
+    id: 'section-region-14ad', handles: ['14ad', '14ae', '14af'],
+    points: [[330, 45], [360, 45], [360, 75], [330, 75], [330, 45]] as [number, number][],
+    bounds: [330, 45, 360, 75] as [number, number, number, number], area: 900,
+    kind: 'material' as const, category: 'shaft' as const, needsConfirmation: true,
+  }
+  const { review } = await captureConnection({
+    connectionGeometry: {
+      ...sectionGeometry,
+      sectionView: { ...sectionGeometry.sectionView, regions: [region] },
+      pdfSectionEvidence: {
+        ...sectionGeometry.pdfSectionEvidence,
+        regionBindings: [{ regionId: region.id, candidateIndices: [0], status: 'matched' as const,
+          confidence: .99, needsConfirmation: true, evidenceFingerprint: 'd'.repeat(64), category: 'shaft' as const }],
+      },
+    },
+  })
+
+  await expect(store.handle({
+    action: 'precision-section-region-save', sessionId: 'session', jobId: review.jobId,
+    revision: review.revision, regionId: region.id, evidenceFingerprint: 'd'.repeat(64), status: 'accepted',
+  })).rejects.toThrow('类别未确认')
+})
+
+it('saves projection decisions by candidate fingerprint and clears them idempotently', async () => {
+  const candidate = { ...evidence.projectionCandidates[0], id: 'connection-end-A->section-view:x',
+    evidenceFingerprint: 'a'.repeat(64) }
+  const { review } = await captureConnection({ connectionGeometry: { ...evidence, projectionCandidates: [candidate] } })
+  const accept = { action: 'precision-projection-save' as const, sessionId: 'session', jobId: review.jobId,
+    revision: review.revision, id: candidate.id, evidenceFingerprint: candidate.evidenceFingerprint, status: 'accepted' as const }
+  await expect(store.handle({ ...accept, evidenceFingerprint: 'f'.repeat(64) })).rejects.toThrow('依据已变化')
+  const saved = precisionReview.parse(await store.handle(accept))
+  expect(saved.projectionDecisions).toEqual([{ id: accept.id, evidenceFingerprint: accept.evidenceFingerprint, status: accept.status }])
+  const repeated = precisionReview.parse(await store.handle({ ...accept, revision: saved.revision }))
+  expect(repeated.revision).toBe(saved.revision)
+  const pending = precisionReview.parse(await store.handle({ ...accept, revision: saved.revision, status: 'pending' }))
+  expect(pending.projectionDecisions).toBeUndefined()
 })

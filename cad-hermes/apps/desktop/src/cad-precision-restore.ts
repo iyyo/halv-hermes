@@ -56,6 +56,9 @@ export async function createConnectionRestore(directory: string, scopeOf: Scope,
   }
   const recognition = connectionGeometryToRecognition(geometry, {
     sourceFile, page, coordinateScale: fit * imageScale, pdfPageSize: pageSize,
+    sectionBindingDecisions: data.review.sectionBindingDecisions,
+    sectionRegionDecisions: data.review.sectionRegionDecisions,
+    projectionDecisions: data.review.projectionDecisions,
   })
   const bytes = Buffer.from(image.data, 'base64')
   if (scopeOf(action.sessionId) !== scope) throw new Error('账号已变化，请重新打开会话。')

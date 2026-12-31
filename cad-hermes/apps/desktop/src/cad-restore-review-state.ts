@@ -1,5 +1,6 @@
 import { cadRestoreReviewJournalSchema, parseCadRestoreRecognition, type CadRestoreRecognition,
   type CadRestoreRecognitionLimits, type CadRestoreReviewEvent } from './cad-restore-recognition.ts'
+import { buildCadRestoreParts, type CadRestorePartReviewState } from './cad-restore-parts.ts'
 
 type ReviewState = 'needs_review' | 'accepted' | 'ignored'
 export interface CadRestoreReviewSnapshot {
@@ -13,7 +14,15 @@ export interface CadRestoreReviewSnapshot {
   notToScalePageIds: string[]
   dimensionReviews: Record<string, ReviewState>
   entityReviews: Record<string, ReviewState>
+  partReviews: Record<string, CadRestorePartReviewState>
   calibrationMode: 'unknown' | 'model_calibrated' | 'sheet_scale_only' | 'estimated'
+}
+
+function syncPartReviews(state: CadRestoreReviewSnapshot, recognition: CadRestoreRecognition) {
+  const previous = state.partReviews
+  state.partReviews = Object.fromEntries(buildCadRestoreParts(recognition).map(part => [
+    part.id, previous[part.id] ?? (part.needsConfirmation ? 'needs_review' : 'accepted'),
+  ]))
 }
 
 /** Rebuild one owned recognition revision from its validated append-only review history. */
@@ -26,7 +35,9 @@ export function restoreReviewSnapshot(events: readonly CadRestoreReviewEvent[],
   const state: CadRestoreReviewSnapshot = { jobId: first.jobId, sessionId: first.sessionId, revision: 1, lastSeq: 1,
     sourceEventSeq: first.data.sourceEventSeq, state: 'awaiting_review', recognition, notToScalePageIds: [],
     dimensionReviews: Object.fromEntries(recognition.dimensions.map(item => [item.id, 'needs_review'])),
-    entityReviews: Object.fromEntries(recognition.entities.map(item => [item.id, 'needs_review'])), calibrationMode: 'unknown' }
+    entityReviews: Object.fromEntries(recognition.entities.map(item => [item.id, 'needs_review'])),
+    partReviews: {}, calibrationMode: 'unknown' }
+  syncPartReviews(state, recognition)
   let lastUserEvent = state.sourceEventSeq
   let lastTime = first.time
   const actions = new Set<string>()
@@ -76,17 +87,24 @@ export function restoreReviewSnapshot(events: readonly CadRestoreReviewEvent[],
             recognition.dimensions.push(change.dimension)
             state.dimensionReviews[change.dimension.id] = 'needs_review'
             break
+          case 'set-part-review':
+            syncPartReviews(state, recognition)
+            if (!Object.hasOwn(state.partReviews, change.partId)) throw new Error('识别稿部件不存在。')
+            state.partReviews[change.partId] = change.state
+            break
           case 'set-feature-association': {
             const items = change.itemType === 'entity' ? recognition.entities : recognition.dimensions
             const item = items.find(value => value.id === change.itemId)
             if (!item) throw new Error('识别稿特征关联对象不存在。')
             if (change.association) item.featureAssociation = change.association
             else delete item.featureAssociation
+            syncPartReviews(state, recognition)
             break
           }
         }
       }
       parseCadRestoreRecognition(recognition, limits)
+      syncPartReviews(state, recognition)
       state.revision = data.revision
       state.state = 'reviewed'
       state.calibrationMode = 'unknown'

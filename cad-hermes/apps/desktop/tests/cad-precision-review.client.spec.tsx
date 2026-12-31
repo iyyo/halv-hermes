@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { PrecisionReview } from '../src/cad-precision-contract.ts'
 import { CadPrecisionReview } from '../src/client/cad-precision-review.tsx'
@@ -43,6 +43,27 @@ const connectionGeometry: NonNullable<PrecisionReview['connectionGeometry']> = {
   ],
   tableChecks: [],
 }
+const sectionConnectionGeometry: NonNullable<PrecisionReview['connectionGeometry']> = {
+  ...connectionGeometry,
+  sectionView: { ...connectionGeometry.sectionView, handles: ['14ad', '14ae'], segments: [
+    { handle: '14ad', start: [330, 45], end: [340, 45] },
+    { handle: '14ae', start: [340, 45], end: [350, 45] },
+  ] },
+  pdfSectionEvidence: {
+    page: 1, method: 'vector-section-binding', segmentCount: 2, contourCount: 0,
+    segments: [
+      { start: [10, 10], end: [20, 10], length: 10, directionDegrees: 0 },
+      { start: [20, 10], end: [30, 10], length: 10, directionDegrees: 0 },
+    ], closedContours: [], bindings: [
+      { handle: '14ad', candidateIndices: [0], status: 'matched', confidence: .99,
+        needsConfirmation: true, evidenceFingerprint: 'a'.repeat(64) },
+      { handle: '14ae', candidateIndices: [0, 1], status: 'ambiguous', confidence: .5,
+        needsConfirmation: true, evidenceFingerprint: 'b'.repeat(64) },
+    ], viewPartitions: [{ id: 'section-view', role: 'section', bounds: [10, 10, 30, 30], segmentIndices: [0, 1],
+      contourIndices: [], confidence: .5, needsConfirmation: true, status: 'unresolved', reason: '剖面闭合轮廓不足',
+      coordinateTransform: [1, 0, 0, 1, -320, -35], evidenceFingerprint: 'e'.repeat(64) }],
+  },
+}
 const other = { ...review, name: '阀盖.dwg', jobId: 'b'.repeat(64) }
 const subscribe = vi.fn<NonNullable<RestoreReviewApi['cadDrawingSubscribe']>>()
 
@@ -62,8 +83,51 @@ function connectionReview(pdfPageText?: boolean[]): PrecisionReview {
     : { dwg: [], pdf: [] } }
 }
 
+function sectionConnectionReview(): PrecisionReview {
+  return { ...connectionReview([true]), connectionGeometry: sectionConnectionGeometry }
+}
+
+function sectionRegionConnectionReview(): PrecisionReview {
+  const region = { id: 'section-region-14af', handles: ['14ad', '14ae', '14af'],
+    points: [[330, 45], [356, 45], [356, 245], [330, 245], [330, 45]] as [number, number][],
+    bounds: [330, 45, 356, 245] as [number, number, number, number], area: 5200, kind: 'unknown' as const,
+    needsConfirmation: true }
+  return { ...connectionReview([true]), connectionGeometry: {
+    ...sectionConnectionGeometry,
+    sectionView: { ...sectionConnectionGeometry.sectionView, handles: ['14ad', '14ae', '14af'],
+      segments: [...(sectionConnectionGeometry.sectionView.segments ?? []), { handle: '14af', start: [350, 45], end: [360, 45] }],
+      regions: [region] },
+    pdfSectionEvidence: { ...sectionConnectionGeometry.pdfSectionEvidence!, segmentCount: 3,
+      bindings: [...sectionConnectionGeometry.pdfSectionEvidence!.bindings, { handle: '14af', candidateIndices: [0],
+        status: 'matched' as const, confidence: .99, needsConfirmation: true, evidenceFingerprint: 'c'.repeat(64) }],
+      regionBindings: [{ regionId: region.id, candidateIndices: [0], status: 'matched' as const, confidence: .99,
+        needsConfirmation: true, evidenceFingerprint: 'd'.repeat(64), expectedBounds: [330, 45, 356, 245], expectedArea: 5200,
+        candidates: [{ index: 0, score: .1, bounds: [330, 45, 356, 245], area: 5100, areaError: .02 }] }] },
+  } }
+}
+
+function ambiguousSectionRegionConnectionReview(): PrecisionReview {
+  const item = sectionRegionConnectionReview()
+  const binding = item.connectionGeometry!.pdfSectionEvidence!.regionBindings![0]!
+  return { ...item, connectionGeometry: {
+    ...item.connectionGeometry!,
+    pdfSectionEvidence: { ...item.connectionGeometry!.pdfSectionEvidence!, regionBindings: [{ ...binding,
+      candidateIndices: [0, 1], candidates: [...(binding.candidates ?? []),
+        { index: 1, score: .2, bounds: [331, 45, 357, 245], area: 5090, areaError: .021 }],
+    }] },
+  } }
+}
+
 async function openConnection(pdfPageText?: boolean[]) {
   await open([connectionReview(pdfPageText)]); click('阀门连接端几何证据')
+}
+
+async function openSectionConnection() {
+  await open([sectionConnectionReview()]); click('阀门连接端几何证据')
+}
+
+async function openSectionRegionConnection() {
+  await open([sectionRegionConnectionReview()]); click('阀门连接端几何证据')
 }
 
 async function open(items = [review]) {
@@ -221,4 +285,121 @@ it('IPC 失败显示告警并允许重试', async () => {
     sourceJobId: jobId, sourceRevision: 1 })
   click('重试建立识别稿')
   expect(await screen.findByRole('button', { name: '识别稿已建立' })).toBeTruthy()
+})
+
+it('连接端候选已建立时明确标出通用视图识别未完成', async () => {
+  await openConnection([true])
+  expect(screen.getByText('通用视图识别未完成')).toBeTruthy()
+  expect(screen.getByText('连接端候选已建立')).toBeTruthy()
+  expect(screen.getByText('当前仅有连接端候选，可先审阅连接端候选。')).toBeTruthy()
+})
+
+it('逐段确认只允许唯一候选，保存失败保留重试入口', async () => {
+  await openSectionConnection()
+  expect(button('确认绑定')).toHaveProperty('disabled', false)
+  expect(button('拒绝候选')).toHaveProperty('disabled', false)
+
+  cadDrawing.mockRejectedValueOnce(new Error('section save failed'))
+  click('确认绑定')
+  expect(await screen.findByText('绑定确认保存失败，请重试。')).toBeTruthy()
+  expect(button('确认绑定')).toHaveProperty('disabled', false)
+
+  const saved = { ...sectionConnectionReview(), revision: 2,
+    sectionBindingDecisions: [{ handle: '14ad', evidenceFingerprint: 'a'.repeat(64), status: 'accepted' as const }] }
+  cadDrawing.mockResolvedValueOnce(saved)
+  click('确认绑定')
+  expect(await screen.findByRole('button', { name: '恢复待核' })).toBeTruthy()
+  expect(cadDrawing).toHaveBeenLastCalledWith({ action: 'precision-section-binding-save', sessionId,
+    jobId, revision: 1, handle: '14ad', evidenceFingerprint: 'a'.repeat(64), status: 'accepted' })
+})
+
+it('歧义剖视线选择 PDF 候选后传递 candidateIndex 并允许确认', async () => {
+  await openSectionConnection()
+  await choose('剖视线 14ae 候选', 'PDF 候选 2')
+  const saved = { ...sectionConnectionReview(), revision: 2,
+    sectionBindingDecisions: [{ handle: '14ae', evidenceFingerprint: 'b'.repeat(64), status: 'accepted' as const, candidateIndex: 1 }] }
+  cadDrawing.mockResolvedValueOnce(saved)
+  const line = screen.getByRole('group', { name: '剖视线 14ae' })
+  fireEvent.click(within(line).getByRole('button', { name: '确认绑定' }))
+  expect(await within(line).findByRole('button', { name: '恢复待核' })).toBeTruthy()
+  expect(cadDrawing).toHaveBeenLastCalledWith({ action: 'precision-section-binding-save', sessionId,
+    jobId, revision: 1, handle: '14ae', evidenceFingerprint: 'b'.repeat(64), status: 'accepted', candidateIndex: 1 })
+})
+
+it('视图分区显示证据不足和原因，并把剖视线标成可审阅分组', async () => {
+  await openSectionConnection()
+  expect(screen.getByText('证据不足 1 个')).toBeTruthy()
+  expect(screen.getByText('剖面闭合轮廓不足')).toBeTruthy()
+  expect(screen.getByText('独立坐标变换')).toBeTruthy()
+  const partition = screen.getByRole('group', { name: '视图分区 section-view' })
+  expect(partition.querySelector('[data-state="error"]')).toBeTruthy()
+  expect(screen.getByRole('group', { name: '剖视线 14ad' })).toBeTruthy()
+})
+
+it('全部匹配但尚未确认时显示待核，不显示持续 loading', async () => {
+  const matched = sectionConnectionReview()
+  matched.connectionGeometry = { ...matched.connectionGeometry!, pdfSectionEvidence: {
+    ...matched.connectionGeometry!.pdfSectionEvidence!,
+    bindings: [matched.connectionGeometry!.pdfSectionEvidence!.bindings[0]!], viewPartitions: [],
+  } }
+  const view = await open([matched])
+  click('阀门连接端几何证据')
+  expect(screen.getByText('待核对 1 条')).toBeTruthy()
+  expect(view.container.querySelector('[data-state="ongoing"]')).toBeNull()
+})
+
+it('逐段确认显示等待状态，完成后可以恢复待核', async () => {
+  await openSectionConnection()
+  let resolveSave!: (value: unknown) => void
+  cadDrawing.mockReturnValueOnce(new Promise<unknown>((resolve) => { resolveSave = resolve }))
+  click('确认绑定')
+  expect(await screen.findByRole('button', { name: '保存中' })).toHaveProperty('disabled', true)
+  expect(await screen.findByText('当前审阅正在处理，操作暂不可用。')).toBeTruthy()
+  expect(button('拒绝候选')).toHaveProperty('disabled', true)
+
+  resolveSave({ ...sectionConnectionReview(), revision: 2,
+    sectionBindingDecisions: [{ handle: '14ad', evidenceFingerprint: 'a'.repeat(64), status: 'accepted' as const }] })
+  expect(await screen.findByRole('button', { name: '恢复待核' })).toBeTruthy()
+  expect(button('拒绝候选')).toHaveProperty('disabled', false)
+})
+
+it('区域分类保存失败显示错误并恢复确认入口', async () => {
+  await openSectionRegionConnection()
+  await choose('工程类别', '轴 / 杆件')
+  cadDrawing.mockRejectedValueOnce(new Error('region save failed'))
+  click('确认区域')
+  expect(await screen.findByText('剖面区域保存失败，请重试。')).toBeTruthy()
+  expect(button('确认区域')).toHaveProperty('disabled', false)
+})
+
+it('歧义剖面区域选择 PDF 候选后传递 candidateIndex 并允许确认', async () => {
+  await open([ambiguousSectionRegionConnectionReview()])
+  click('阀门连接端几何证据')
+  await choose('剖面区域 section-region-14af PDF 候选', 'PDF 候选 2')
+  await choose('工程类别', '轴 / 杆件')
+  const saved = { ...ambiguousSectionRegionConnectionReview(), revision: 2,
+    sectionRegionDecisions: [{ regionId: 'section-region-14af', evidenceFingerprint: 'd'.repeat(64),
+      status: 'accepted' as const, category: 'shaft' as const, candidateIndex: 1 }] }
+  cadDrawing.mockResolvedValueOnce(saved)
+  click('确认区域')
+  expect(await screen.findByRole('button', { name: '恢复待核' })).toBeTruthy()
+  expect(cadDrawing).toHaveBeenLastCalledWith({ action: 'precision-section-region-save', sessionId, jobId,
+    revision: 1, regionId: 'section-region-14af', evidenceFingerprint: 'd'.repeat(64), status: 'accepted',
+    category: 'shaft', candidateIndex: 1 })
+})
+
+it('类别待确认时不允许确认区域，选择轴后保存类别', async () => {
+  await openSectionRegionConnection()
+  expect(screen.getByText(/面积误差 2.00%/u)).toBeTruthy()
+  expect(screen.getByRole('combobox', { name: '工程类别' }).textContent).toContain('待确认类别')
+  await choose('工程类别', '轴 / 杆件')
+  expect(button('确认区域')).toHaveProperty('disabled', false)
+  const saved = { ...sectionRegionConnectionReview(), revision: 2,
+    sectionRegionDecisions: [{ regionId: 'section-region-14af', evidenceFingerprint: 'd'.repeat(64),
+      status: 'accepted' as const, category: 'shaft' as const }] }
+  cadDrawing.mockResolvedValueOnce(saved)
+  click('确认区域')
+  expect(await screen.findByRole('button', { name: '恢复待核' })).toBeTruthy()
+  expect(cadDrawing).toHaveBeenLastCalledWith({ action: 'precision-section-region-save', sessionId, jobId,
+    revision: 1, regionId: 'section-region-14af', evidenceFingerprint: 'd'.repeat(64), status: 'accepted', category: 'shaft' })
 })

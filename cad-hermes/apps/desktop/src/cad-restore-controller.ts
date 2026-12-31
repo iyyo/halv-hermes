@@ -6,6 +6,7 @@ import { restoreManifest } from './cad-restore-manifest.ts'
 import { CadRestoreGeneration } from './cad-restore-generation.ts'
 import { appendCadRestoreReviewEvent, cadRestoreJournalPath, listCadRestoreDrafts, readCadRestoreDraft } from './cad-restore-recognition-journal.ts'
 import { cadRestoreFeatureAssociationSchema, type CadRestoreRecognitionLimits, type CadRestoreReviewChange } from './cad-restore-recognition.ts'
+import { cadRestorePartReviewState } from './cad-restore-parts.ts'
 import type { CadRestoreReviewSnapshot } from './cad-restore-review-state.ts'
 
 const identity = { sessionId: z.string().min(1).max(128), jobId: z.uuid() }
@@ -16,6 +17,7 @@ const reviewRequest = z.strictObject({ action: z.literal('restore-review'), ...i
   notToScalePageIds: z.array(z.string().min(1).max(128)).optional(),
   dimensions: z.array(z.strictObject({ id: z.string(), value: z.number().positive(), unit: units, accepted: z.boolean() })).max(2000),
   entityReviews: z.record(z.string(), z.enum(['accepted', 'ignored'])).optional(),
+  partReviews: z.record(z.string(), cadRestorePartReviewState).optional(),
   featureAssociations: z.array(featureAssociationRequest).max(2000).optional() })
 const generateRequest = z.strictObject({ action: z.literal('restore-generate'), ...identity, revision: z.int().positive(),
   mode: z.enum(['model_calibrated', 'estimated']), baselineDimensionId: z.string().optional() })
@@ -72,6 +74,7 @@ export class CadRestoreController {
         : { type: 'ignore-dimension', dimensionId: item.id })
     }
     for (const [entityId, state] of Object.entries(request.entityReviews ?? {})) changes.push({ type: 'set-entity-review', entityId, state })
+    for (const [partId, state] of Object.entries(request.partReviews ?? {})) changes.push({ type: 'set-part-review', partId, state })
     const associationKeys = new Set<string>()
     for (const item of request.featureAssociations ?? []) {
       const key = `${item.itemType}:${item.itemId}`

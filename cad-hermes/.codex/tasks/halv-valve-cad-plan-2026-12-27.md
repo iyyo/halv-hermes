@@ -1586,3 +1586,84 @@ Chromium 使用本机构建和测试登录身份，反馈、质量及回归请�
 - 当前仍未完成真实剖视轮廓的 PDF 位置绑定、复杂阀体完整剖面重绘和工程人员签核。当前结果可以作为端视连接端识别稿和可回读重绘底稿，不能作为整张 Q944F 生产图的最终替代件。
 
 **2026-12-30 · 连接端生成门禁与交互收紧。** 连接端识别稿现在优先使用 `connectionGeometry.pageAnchor.page`，尺寸表页只作回退。客户端和桌面入口均要求选定 PDF 页有文本，且图号、版次与 DWG 完全匹配，缺少同版依据时按钮保持禁用。桌面回执新增 `sourceJobId` 和 `sourceRevision`，客户端校验源图身份后才显示“识别稿已建立”。生成区域复用 `StateDot`，按钮带 `aria-busy`，失败显示稳定错误文案并切换为“重试建立识别稿”，桌面 IPC 不可用也会进入可重试失败态。三份定向 Vitest 文件共 20 项通过，相关文件定向 Oxlint 和 `pnpm run typecheck` 通过。Node 版本仍低于仓库声明版本，未修改仓库配置。复杂阀体完整剖面识别、真实剖视轮廓绑定和工程人员签核继续待办。
+
+**2026-12-30 · PDF 剖视矢量证据与候选绑定。** 将 `cad_valve_connection_pdf.py` 纳入实现链路。解析器现在提取 PDF 矢量线段、去重后的线段索引和非圆形闭合轮廓，按端视锚点把 17 条 DWG 剖视线投影到 PDF，并依据端点、长度、方向和中点距离产生 `matched`、`ambiguous`、`unmatched` 候选状态。精确匹配仍写入 `needsConfirmation=true`，不会自动变成工程确认。`connectionGeometry.pdfSectionEvidence` 已接入 Zod 契约和桌面审阅区，使用现有 `StateDot`、`CadDisclosure` 和表单字段样式显示线段数、闭合轮廓数以及三类绑定数量。
+
+- 使用本机 OmniCAD LibreDWG 读取器复核生成的 Q944F v3 图纸，17/17 条剖视线形成唯一候选，PDF 解析得到 725 条去重线段和 13 个闭合轮廓。该结果是候选绑定证据，仍需工程师逐段确认。
+- Python 定向回归使用打包运行时共 13 项，12 项通过、1 项因缺少 F04 reference pair 跳过。连接端识别相关 Vitest、类型检查、定向 Oxlint 和 `git diff --check` 通过。本机 Node `v22.17.0` 低于仓库声明版本，未修改仓库配置。
+- 下一步保留独立的逐段确认记录和证据指纹，确认后才允许清除剖视线的 `needsConfirmation`。复杂阀体多视图、剖面区域重绘、企业生产图和工程签核继续待办。
+
+**2026-12-30 · 逐段剖视绑定确认闭环。** 增加 `evidenceFingerprint` 校验和 `precision-section-binding-save` 保存操作。服务端只允许唯一 `matched` 候选确认，歧义和未匹配候选只能拒绝或恢复待核。过期指纹、重复句柄和非法确认在读记录及写入前统一拦截。重复保存相同状态保持原 revision，恢复待核会删除对应确认记录。
+
+- 已确认的剖视线在识别稿中改为 `user-confirmed`，并清除 `needsConfirmation`。未确认和已拒绝的线继续保留待核状态。
+- 审阅区复用现有 `Button`、`StateDot`、`CadDisclosure` 和表单字段样式，覆盖唯一候选确认、歧义候选拒绝、保存中锁定、失败重试和恢复待核。revision 更新后审阅区保持展开，旧 revision 的识别稿成功状态不会复用到新依据。
+- 定向 Vitest 三个文件共 24 项通过。OmniCAD 打包 Python 运行时 `test_cad_dwg_precision.py test_cad_pdf_evidence.py` 共 13 项，12 项通过、1 项因缺少 F04 reference pair 和 DWG reader 跳过。`pnpm run typecheck`、相关 Oxlint 和 `git diff --check` 通过。
+- `pnpm run test:gui` 发现多个与本次 CAD 文件无关的既有失败，集中在 `packages/client/ui-theme`、`ui-sidebar`、`ui-settings`、`ui-schedule`、`ui-deliverables` 和远程连接测试，未形成全量通过结果。Node `v22.17.0` 低于仓库声明版本，本轮未修改环境配置。
+- 复杂阀体完整剖面、多视图投影关系、剖面区域重绘和工程人员签核仍待后续真实企业图验证。
+
+**2026-12-30 · 闭合剖面材料区、孔腔候选与输出填充。** 本轮把剖面区域从“闭合即未知”推进到保守分类。解析器先按闭合区域嵌套关系标记 `material` 或 `void`，仍保留 `needsConfirmation=true`。外层区域判为材料候选，内嵌区域判为孔腔候选，边界相交或无法完整包含时不自动替换工程判断。真实 Q944F v3 回读到 `section-region-3D` 和 `section-region-45` 两个独立材料候选，面积均为 `5064 mm²`，没有发现可确认的嵌套孔腔。
+
+- 识别稿新增 `hatch` 图元。只有投影和材料区域均得到同一证据指纹的人工确认后，才生成 ANSI31 剖面填充。`void` 区域只保留闭合轮廓，不生成填充，避免把孔腔误涂成材料。
+- 识别稿清单、审阅页、恢复 manifest 和本地 CAD 图元契约已同步支持剖面填充。组件库交互不变，仍沿用现有确认、拒绝、保存中和失败重试状态。
+- 回归新增嵌套材料/孔腔测试和确认后填充测试。定向 Vitest 26 项通过，恢复相关 Vitest 33 项通过，OmniCAD Python `test_cad_dwg_precision.py` 9 项中 8 项通过、1 项因缺少 F04 reference pair 和 DWG reader 跳过，类型检查和 `git diff --check` 通过。
+- 仍待补齐相邻件、轴和紧固件的剖面类别及其不剖切规则。当前 `material/void` 只代表单个闭合轮廓的候选分类，不能代替装配剖切标准或工程签核。
+
+**2026-12-30 · 剖面工程类别候选与不剖切门禁。** 解析结果新增 `material`、`void`、`shaft`、`fastener`、`adjacent-part` 五类工程候选，保留 `kind` 的材料/孔腔嵌套分类，并输出 `kindCandidates`、`hatchAllowed` 和当前 `category`。轴、阀杆、螺栓、螺母、垫片等别名统一归入不允许填充的类别。
+
+- 桌面契约接入类别、候选集合和填充策略。区域确认请求携带 `category`，PDF 区域指纹同时绑定类别、候选集合、原始 `kind` 和 `hatchAllowed`，旧记录缺少类别时仍可读取。
+- 审阅行复用现有 `RestoreSelect`、`Button`、`StateDot` 和表单样式。类别为“待确认”时不能确认，保存中锁定控件，失败保留重试入口。材料区域确认后才生成填充，孔腔、轴、紧固件和相邻件只保留闭合轮廓，不生成填充。
+- 定向 Vitest 三个文件 28 项通过，OmniCAD Python `test_cad_dwg_precision.py` 10 项通过、1 项因缺少 F04 reference pair 和 DWG reader 跳过，`pnpm run typecheck` 和 `git diff --check` 通过。
+- 当前类别仍是“候选 + 人工确认”流程。仅凭闭合线条无法可靠区分真实装配中的轴、紧固件和相邻件，真实阀体图还需补充部件标识、剖切标准和工程签核样图。
+
+**2026-12-30 · Q944F 真实链路复跑与类别门禁回归。** 使用隔离样本 `A10-20261227/q944f-connection-rebuild-v3/source/drawing.dxf` 复跑当前解析链路，得到 2 个独立剖面区域，均带 `category=material`、5 类工程候选和 `needsConfirmation=true`。配套 PDF 解析得到 725 条去重线段和 13 个闭合轮廓，两个区域绑定分别为 `ambiguous` 和 `unmatched`，没有自动确认或生成正式填充。
+
+- 新增桌面保存门禁回归，明确验证带工程类别的区域缺少 `category` 决策时拒绝接受。
+- 识别稿回归覆盖 `shaft`、`fastener`、`adjacent-part` 三类，确认后均只生成闭合轮廓，不生成 `hatch`。
+- 用真实目录中的 `Q944F-40C DN80小样图 (2).pdf` 做跨文件检查时，PDF 第 1 页解析出 2066 条线段和 1 个闭合轮廓，17 条简化剖视线为 0 条唯一匹配、2 条歧义、15 条未匹配。现有生成版 PDF 的绑定结果不能代表原始生产图已绑定，下一步应补视图分区、剖切轮廓和标注语义证据，不能只放宽匹配阈值。
+- 定向 Vitest 三个文件 31 项通过，类别门禁与识别稿两文件复跑 18 项通过。`pnpm run typecheck`、受影响文件 Oxlint 和 `git diff --check` 通过。Node `v22.17.0` 仍低于仓库声明版本，未修改环境配置。
+
+**2026-12-30 · 原始 PDF 页面框、短线和视图分区。** 新增 [`cad_valve_connection_pdf_views.py`](../../skills/omnicad-drafting/scripts/cad_valve_connection_pdf_views.py)，按页面边距过滤外框和内框，保留长度不小于 `0.05 pt` 的矢量线，并以端视锚点附近的长线群定位主图候选。识别稿新增 `viewPartitions`，保存主图、`connection-end-A` 和 `section-view` 的边界、线段索引、轮廓索引、坐标变换、置信度、待核状态和证据指纹。审阅区沿用现有 `StateDot` 和工具栏样式显示分区状态。
+
+- PDF 路径解析增加 `h` 闭合操作，避免把闭合轮廓误当开放线群。剖视分区增加 `135° ± 3°` 斜线填充簇检测，原始 Q944F 的剖视候选收敛到 `[121.92, 333.57, 382.80, 552.93]`，端视候选为 `[275.88, 583.89, 402.24, 721.77]`。
+- 原始 Q944F 重新读取后仍为 `0 matched / 2 ambiguous / 15 unmatched`。这次没有通过放宽阈值制造自动确认，`front-view` 仍缺少独立证据，不能自动确认。
+- 合成 PDF 已验证内外两层页框被排除、`h` 闭合轮廓保留、小于 `1 pt` 的有效线仍参与绑定。桌面 3 个定向 Vitest 共 `31` 项通过，`pnpm run typecheck` 和受影响 Oxlint 通过。仓库打包 Python 缺少 `ezdxf`，完整 `test_cad_dwg_precision.py` 与 `test_cad_pdf_evidence.py` 本轮未能启动，未把它们记为通过。
+
+**2026-12-30 · 原始 Q944F 剖面填充区重建与审阅状态收紧。** 原始 PDF 的剖面材料边界不是单独闭合路径，而是由多组规则 135° 填充线组成。本轮新增 [`cad_valve_connection_pdf_contours.py`](../../skills/omnicad-drafting/scripts/cad_valve_connection_pdf_contours.py)，只保留具有规则间距邻线的填充段，栅格化连通区域并提取近似闭合边界，作为可审阅的轮廓候选。候选全部保留待核状态，不直接转为工程确认。
+
+- 真实 `Q944F-40C DN80小样图 (2).pdf` 的剖面候选输出 `9` 个闭合材料区，最大候选覆盖左侧阀体材料区，中部和右侧零件区分别形成独立候选。原始 PDF 重新计算得到 `1946` 条审阅线段，剖面线绑定仍保持 `ambiguous/unmatched`，没有因放宽阈值自动确认。
+- 桌面审阅区补充视图分区汇总、剖视线待核/未匹配错误态、区域待核/未匹配汇总、处理中禁用提示和失败重试提示。交互仍复用现有组件库，不新增自绘控件或样式。
+- 新增 `test_cad_pdf_contours.py` 覆盖规则填充线生成闭合候选。定向 Vitest 3 个文件共 `34` 项通过，Python 轮廓测试 `1` 项通过，`pnpm run typecheck` 和 `git diff --check` 通过。Node `v22.17.0` 仍低于仓库声明版本，未修改环境配置。
+- 轮廓候选属于 PDF 证据重建结果，不能代替同版 DWG 的完整剖面几何和工程师签核。下一步应将候选与真实部件名、剖切规则和生产图标注建立绑定，再按类别确认材料、孔腔、阀杆、紧固件和相邻件。
+
+**2026-12-30 · section-view 独立坐标变换与识别稿落点修复。** `section-view` 不再复用连接端全局锚点。解析器使用 DWG `sectionView.bounds` 和 PDF `section-view.bounds` 生成六元 affine transform，并将剖视线、闭合区域候选限制在该分区内。真实 Q944F 本轮得到模型边界 `[330,45,610,285]` 到 PDF 分区 `[121.92,333.57,382.80,552.93]` 的变换 `[0.931714286,0,0,0.914,-185.545714286,292.44]`。
+
+- 区域绑定新增 `expectedBounds`、`expectedArea`、候选边界、候选面积和 `areaError`，原始 Q944F 重新计算为 `0 matched / 1 ambiguous / 16 unmatched`，两个剖面区域都保留候选但没有自动确认。
+- 桌面识别稿生成按视图选坐标变换。端视继续使用 `pageAnchor`，剖面实体使用 `section-view.coordinateTransform` 后再转图片像素坐标。存在分区记录但缺少可逆变换时直接拒绝生成，提示重新读图。审阅区显示“独立坐标变换”和最优候选边界/面积误差，继续复用 `Button`、`StateDot`、`RestoreSelect` 与表单样式。
+- 合成 Python 测试 `12` 项通过、`1` 项因缺少 F04 reference pair 和 DWG reader 跳过。定向 Vitest `35` 项通过，轮廓测试 `1` 项通过，受影响文件 Oxlint 通过。`pnpm run typecheck` 仍需以本轮最新修改结果复核，Node `v22.17.0` 低于仓库声明版本，未修改环境配置。
+- 当前真实原始 PDF 仍未完成 17 条剖视线和 2 个材料区的唯一绑定。继续保持“候选 + 人工确认”门禁，不能把本轮坐标修复宣称为整张 Q944F 生产图重绘完成。
+
+**2026-12-30 · fingerprint 变更后的真实链路复核。** 重新运行类型检查、3 个定向 Vitest 文件、受影响文件 Oxlint 和 `git diff --check`，结果分别为通过、35 项通过、通过、通过。使用 OmniCAD 打包 Python 环境重新读取 `q944f-current-readback.dxf` 与原始 `Q944F-40C DN80小样图 (2).pdf`，得到 `1971` 条审阅线段、`9` 个剖面候选，`section-view` 独立变换保持为 `[0.931714286, 0, 0, 0.914, -185.545714286, 292.44]`。
+
+- 17 条剖视线当前为 `0 matched / 1 ambiguous / 16 unmatched`。两个剖面区域均为 `ambiguous`，仍携带候选索引、边界、面积、面积误差和新的 evidence fingerprint。没有复用旧确认记录，也没有自动生成正式剖面填充。
+- 系统 Python 缺少 `ezdxf`，改用 `%LOCALAPPDATA%\\OmniCAD\\.venv\\Scripts\\python.exe` 完成真实复核。Node `v22.17.0` 低于仓库声明版本，未修改环境配置。
+- 当前代码和交互回归已完成，真实原始 PDF 的剖视线与材料区仍需工程师逐段确认。复杂阀体完整剖面、多视图投影关系、生产图替代和工程签核继续待办。
+
+**2026-12-30 · 剖视候选人工选择与通用视图状态。** 本轮把 `ambiguous` 剖视线和剖面区域从“只能拒绝”补成可审阅候选。界面复用项目 `RestoreSelect`，多候选必须先选 PDF 候选，确认请求携带 `candidateIndex`。剖面区域的边界和面积误差跟随当前选中候选展示，唯一匹配的旧记录继续兼容。
+
+- 主进程请求 schema、保存层和识别记录校验已同步支持 `candidateIndex`，越界候选、证据指纹变化和未匹配证据继续拒绝。选中的候选写入 `sectionBindingDecisions` 或 `sectionRegionDecisions`，并同步写入识别稿实体的 `featureAssociation.candidateIndex`。
+- 客户端明确显示“通用视图识别未完成”和“连接端候选已建立”，避免把当前连接端结果误认为整张复杂阀门图。处理中禁用操作，保存失败保留重试入口。
+- Python 侧新增连接端专用 `connectionViewMatches` 候选输出，保持普通 `viewMatches` 契约不变。真实 Q944F 仍为端视连接端候选加剖视待核证据，未自动生成生产级整图结论。
+- `pnpm run typecheck` 通过。定向 Vitest 三文件 `40` 项通过。受影响文件 Oxlint 通过，`git diff --check` 通过。Node `v22.17.0` 低于仓库声明版本，未修改环境配置。
+
+**2026-12-30 · 源 DWG 不完整时保留同版 PDF 矢量底稿。** 复核原始 `Q944F-40C_DN80.dwg` 后确认，它只提供连接端圆、孔组和两侧简化剖视线，缺少 PDF 中完整阀体主剖面。识别稿生成因此增加保守回退。检测到 `front-view` 无独立证据时，复用同版 PDF 的 `section-view` 线段和闭合轮廓生成 `PDF_SECTION_TRACE` 待复核图元，并跳过未确认的简化 DWG 剖面线，避免把错误模型线叠加到原图位置。
+
+- PDF 矢量底稿的实体全部带 `needsConfirmation=true` 和 `pdf-vector-trace` 关联，仍不能进入模型校准和生产图签核。
+- 审阅区明确提示“PDF 矢量底稿”，用户可以先得到可编辑的线稿审阅结果，再逐步补齐主视语义、部件类别、尺寸关联和工程确认。
+- 新增回归覆盖主视缺失时的 PDF 线段、闭合轮廓回退，以及不再输出未确认简化 DWG 剖视线。
+
+**2026-12-31 · 部件级审阅状态、保存恢复和正式生成门禁。** 识别稿新增阀体、阀杆、球体、阀座、阀盖、螺栓、螺母、垫片、执行机构和未知部件的统一审阅状态。每个部件保留来源实体、来源尺寸、视图、剖切策略、材料/空腔状态、置信度和证据文本。阀杆、螺栓、螺母、垫片遵循不剖切规则，空腔不生成填充，语义不足的部件继续标记为待确认。
+
+- 桌面审阅区复用现有 `Button`、`StateDot`、`CadDisclosure`、`RestoreSelect` 和表单样式，支持空状态、处理中禁用、接受、重新标记待确认、失败重试和状态保存。部件状态写入识别稿事件，关联变化后按部件 ID 重新同步，重开识别稿继续保留已确认状态。
+- 按基准生成正式模型前必须确认全部识别部件和特征关联。估算生成仍可用于审阅草稿。旧客户端返回数据缺少 `partReviews` 时按空记录兼容读取，新识别稿仍默认对不确定部件设置待确认状态。
+- 定向 Vitest 6 个文件 `55` 项通过，`pnpm run typecheck` 通过，受影响文件 Oxlint 通过，Python `py_compile` 通过。OmniCAD Python 专项 `16` 项通过、`1` 项因缺少 F04 reference pair 和 DWG reader 跳过，`git diff --check` 通过。
+- 当前真实 Q944F PDF 的剖视线和材料区仍未完成唯一工程绑定，复杂阀门完整主视、多视图投影、序号/引线/BOM 结构化解析、生产图替代和工程签核继续待办。部件审阅门禁已落地，但不能据此宣称整张生产图已自动重绘完成。

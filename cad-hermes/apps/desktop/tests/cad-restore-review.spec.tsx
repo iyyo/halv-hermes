@@ -16,7 +16,9 @@ const recognition = {
 }
 const summary = { jobId: 'job-1', revision: 1, state: 'awaiting_review', name: 'valve.pdf', entityCount: 1, dimensionCount: 1 }
 const initialDraft = { jobId: 'job-1', revision: 1, state: 'awaiting_review', recognition,
-  dimensionReviews: { 'dim-1': 'needs_review' }, entityReviews: { 'line-1': 'needs_review' }, calibrationMode: 'unknown' }
+  dimensionReviews: { 'dim-1': 'needs_review' }, entityReviews: { 'line-1': 'needs_review' },
+  partReviews: { 'part-unknown-entity-line-1': 'needs_review', 'part-unknown-dimension-dim-1': 'needs_review' },
+  calibrationMode: 'unknown' }
 let listener: ((event: { sessionId: string; type: string }) => void) | undefined
 const api = vi.fn<(request: Record<string, unknown>) => Promise<unknown>>()
 const originalAnimate = Object.getOwnPropertyDescriptor(Element.prototype, 'animate')
@@ -24,7 +26,7 @@ const originalAnimations = Object.getOwnPropertyDescriptor(Element.prototype, 'g
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>(accept => { resolve = accept })
+  const promise = new Promise<T>((accept) => { resolve = accept })
   return { promise, resolve }
 }
 
@@ -59,7 +61,7 @@ afterEach(() => {
 
 it('shows original page coordinates and submits all edited dimension fields once', async () => {
   const pending = deferred<unknown>()
-  api.mockImplementation(async request => {
+  api.mockImplementation(async (request) => {
     if (request.action === 'restore-drafts') return [summary]
     if (request.action === 'restore-review') return pending.promise
     return initialDraft
@@ -75,22 +77,23 @@ it('shows original page coordinates and submits all edited dimension fields once
   fireEvent.click(button)
   expect(api.mock.calls.filter(([request]) => request.action === 'restore-review')).toHaveLength(1)
   expect(api).toHaveBeenCalledWith({ action: 'restore-review', sessionId: 'session-1', jobId: 'job-1', revision: 1,
-    units: 'mm', dimensions: [{ id: 'dim-1', value: 24, unit: 'mm', accepted: true }], entityReviews: {} })
+    units: 'mm', dimensions: [{ id: 'dim-1', value: 24, unit: 'mm', accepted: true }], entityReviews: {},
+    partReviews: { 'part-unknown-entity-line-1': 'needs_review', 'part-unknown-dimension-dim-1': 'needs_review' } })
   expect(screen.getByRole('button', { name: '正在保存' })).toHaveProperty('disabled', true)
   expect(await screen.findByText('原图预览暂不可用，可继续按来源坐标核对和编辑尺寸')).toBeTruthy()
-  await act(async () => pending.resolve({ ...initialDraft, revision: 2, state: 'reviewed' }))
+  await act(async () => { pending.resolve({ ...initialDraft, revision: 2, state: 'reviewed' }) })
 })
 
 it('requires a saved review before generation and locks actions after acknowledgement', async () => {
   const reviewed = { ...initialDraft, state: 'reviewed' }
-  api.mockImplementation(async request => {
+  api.mockImplementation(async (request) => {
     if (request.action === 'restore-drafts') return [summary]
     if (request.action === 'restore-generate') return { jobId: 'job-1', state: 'generating' }
     return reviewed
   })
   render(<CadRestoreReview sessionId="session-1" />)
   const generate = await screen.findByRole('button', { name: '按图像比例生成 DWG' })
-  await waitFor(() => expect(generate).toHaveProperty('disabled', false))
+  await waitFor(() => { expect(generate).toHaveProperty('disabled', false) })
   fireEvent.change(screen.getByLabelText('尺寸值'), { target: { value: '25' } })
   expect(generate).toHaveProperty('disabled', true)
   cleanup()
@@ -103,10 +106,11 @@ it('requires a saved review before generation and locks actions after acknowledg
 
 it('generates model-calibrated output using the explicitly selected confirmed measurement', async () => {
   const reviewed = { ...initialDraft, state: 'reviewed', dimensionReviews: { 'dim-1': 'accepted' },
+    partReviews: { 'part-unknown-entity-line-1': 'accepted' as const, 'part-unknown-dimension-dim-1': 'accepted' as const },
     recognition: { ...recognition, dimensions: recognition.dimensions.map(item => ({ ...item,
       measurement: { start: [10, 10], end: [30, 10], angle: 0 },
     })) } }
-  api.mockImplementation(async request => {
+  api.mockImplementation(async (request) => {
     if (request.action === 'restore-drafts') return [{ ...summary, state: 'reviewed' }]
     if (request.action === 'restore-generate') return { jobId: 'job-1', state: 'generating' }
     return reviewed
@@ -116,7 +120,7 @@ it('generates model-calibrated output using the explicitly selected confirmed me
   expect(generate).toHaveProperty('disabled', true)
   fireEvent.click(screen.getByRole('combobox', { name: '选择已确认的基准尺寸' }))
   fireEvent.click(await screen.findByRole('option', { name: 'dim-1 · 20 mm' }))
-  await waitFor(() => expect(generate).toHaveProperty('disabled', false))
+  await waitFor(() => { expect(generate).toHaveProperty('disabled', false) })
   fireEvent.click(generate)
   await screen.findByText(/正在生成 DWG/u)
   expect(api).toHaveBeenCalledWith({ action: 'restore-generate', sessionId: 'session-1', jobId: 'job-1', revision: 1,
@@ -145,7 +149,7 @@ it('discards an old session response when switching conversations', async () => 
   const view = render(<CadRestoreReview sessionId="old" />)
   await act(async () => { view.rerender(<CadRestoreReview sessionId="new" />) })
   expect(view.container.childElementCount).toBe(0)
-  await act(async () => pending.resolve([summary]))
+  await act(async () => { pending.resolve([summary]) })
   expect(screen.queryByLabelText('尺寸值')).toBeNull()
   expect(api.mock.calls.filter(([request]) => request.action === 'restore-draft')).toHaveLength(0)
   api.mockImplementation(async request => request.action === 'restore-drafts' ? [summary] : initialDraft)
@@ -161,7 +165,7 @@ it('discards an old session response when switching conversations', async () => 
 
 it('refreshes terminal task details so the live card displays the actual generation error', async () => {
   let state = 'generating'
-  api.mockImplementation(async request => {
+  api.mockImplementation(async (request) => {
     if (request.action === 'restore-drafts') return [{ ...summary, state }]
     return { ...initialDraft, state, ...(state === 'failed' ? { error: 'CAD 正在处理绘图，请稍后重试。' } : {}) }
   })
@@ -183,7 +187,7 @@ it('reports read failures and allows retry through the same IPC', async () => {
 })
 
 it('locates a dimension on the original image without changing its editable value', async () => {
-  api.mockImplementation(async request => {
+  api.mockImplementation(async (request) => {
     if (request.action === 'restore-drafts') return [summary]
     if (request.action === 'restore-source-image') return { data: 'aW1hZ2U=', mediaType: 'image/png', width: 100, height: 100 }
     return initialDraft
@@ -191,8 +195,8 @@ it('locates a dimension on the original image without changing its editable valu
   render(<CadRestoreReview sessionId="session-1" />)
   await screen.findByRole('img', { name: '原图预览 · 第 2 页' })
   expect(screen.queryByRole('img', { name: '当前来源位置框' })).toBeNull()
-  fireEvent.click(screen.getAllByRole('button', { name: '查看原图位置' })[0]!)
-  const region = screen.getByRole<HTMLElement>('img', { name: '当前来源位置框' })
+  fireEvent.click(screen.getAllByRole('button', { name: '查看原图位置' })[0])
+  const region = screen.getByRole('img', { name: '当前来源位置框' })
   expect(Number.parseFloat(region.style.left)).toBeCloseTo(1)
   expect(Number.parseFloat(region.style.top)).toBeCloseTo(2)
   expect(Number.parseFloat(region.style.width)).toBeCloseTo(29)
@@ -216,4 +220,8 @@ it('rejects another task response and invalid dimension edits at the renderer bo
   expect(validRestoreDimensions([{ id: 'd', value: 'Infinity', unit: 'mm', accepted: false }])).toBe(false)
   expect(validRestoreDimensions([{ id: 'd', value: '2', unit: 'unknown', accepted: true }])).toBe(false)
   expect(validRestoreDimensions([{ id: 'd', value: '2', unit: 'mm', accepted: true }])).toBe(true)
+
+  const legacyDraft = { ...initialDraft }
+  Reflect.deleteProperty(legacyDraft, 'partReviews')
+  expect(readRestoreDraft(legacyDraft, 'job-1').partReviews).toEqual({})
 })

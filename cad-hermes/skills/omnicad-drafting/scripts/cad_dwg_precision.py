@@ -23,7 +23,7 @@ from cad_precision_source_linear import source_linear
 from cad_precision_title import dwg_titles
 from cad_external_views import projection_views, view_matches
 from cad_external_model import bind_model_dimensions, frame_inserts_only, model_matches
-from cad_valve_connection import connection_geometry
+from cad_valve_connection import connection_geometry, connection_view_matches
 from deliver_drawing import read_dwg
 
 
@@ -170,9 +170,11 @@ def precision_review(doc: Drawing, *, sheet=False) -> dict:
 
     visit(doc.modelspace(), [], Matrix44(), set())
     matches = []
+    connection_matches = []
     notes = []
     text = []
     views_incomplete = incomplete
+    connection_matches = connection_view_matches(connection_geometry(doc))
     if not incomplete:
         try:
             projections = projection_views(doc, inserts)
@@ -202,6 +204,7 @@ def precision_review(doc: Drawing, *, sheet=False) -> dict:
             views_incomplete = True
     return {
         'viewMatches': matches,
+        'connectionViewMatches': connection_matches,
         'callouts': notes,
         **({'viewText': text} if sheet else {}),
         **({'viewMatchesIncomplete': True} if views_incomplete else {}),
@@ -298,11 +301,15 @@ def inspect_files(dwg: Path, pdf: Path | None = None) -> dict:
         connection = connection_geometry(drawing, report.get('tableEvidence'))
         if connection:
             if pdf is not None:
-                from cad_valve_connection_pdf import connection_page_anchor
+                from cad_valve_connection_pdf import connection_page_anchor, section_vector_evidence
                 anchor = connection_page_anchor(pdf, connection, report.get('tableEvidence', {}).get('page', 1))
                 if anchor:
                     connection['pageAnchor'] = anchor
+                    section = section_vector_evidence(pdf, connection, anchor, anchor['page'])
+                    if section:
+                        connection['pdfSectionEvidence'] = section
             report['connectionGeometry'] = connection
+            report['connectionViewMatches'] = connection_view_matches(connection)
         try:
             from cad_flange_candidate import confirm_flange_labels, flange_candidate
             candidate = flange_candidate(drawing, report, include_groups=True)

@@ -1,5 +1,5 @@
 /** Review persisted drawing recognition beside the desktop conversation composer. */
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives/src/client/StateDot.tsx'
 import detail from '@deepseek-ai/dsh-client-ui-primitives/src/client/DetailDocument.module.css'
 import fields from '@deepseek-ai/dsh-client-ui-primitives/src/client/settings-form/fields.module.css'
@@ -22,8 +22,12 @@ function DraftLoading({ copy }: { copy: RestoreReviewCopy }) {
   </div>
 }
 
-function DraftReview({ sessionId, summary, copy, refresh }: {
-  sessionId: string; summary: RestoreDraftSummary; copy: RestoreReviewCopy; refresh(): void
+function DraftReview({ sessionId, summary, copy, zh, refresh }: {
+  sessionId: string
+  summary: RestoreDraftSummary
+  copy: RestoreReviewCopy
+  zh: boolean
+  refresh: () => void
 }) {
   const { draft, loading, failure, busy, reload, submit } = useRestoreDraft(sessionId, summary.jobId, summary.state)
   const conflict = Boolean(draft && summary.revision > draft.revision) || Boolean(failure && /revision|stale|conflict/u.test(failure))
@@ -32,6 +36,11 @@ function DraftReview({ sessionId, summary, copy, refresh }: {
     summary.revision === draft?.revision && ['completed', 'reconciling', 'failed'].includes(summary.state)) state = summary.state
   const locked = state === 'generating' || state === 'completed' || state === 'reconciling'
   const failureText = conflict ? copy.conflict : copy.operationFailed
+  const saveReview = useCallback(async (kind: 'save' | 'generate', payload: Record<string, unknown>) => {
+    const accepted = await submit(kind, payload)
+    if (accepted) refresh()
+    return accepted
+  }, [refresh, submit])
   return <div className={detail.section} aria-busy={loading || Boolean(busy)}>
     {loading && <DraftLoading copy={copy} />}
     {failure && <div className="halv-restore-notice" role="alert"><p className={fields.invalid}>{failureText}</p>
@@ -48,12 +57,8 @@ function DraftReview({ sessionId, summary, copy, refresh }: {
       </div>
       {draft.error && <p className={fields.invalid} role="alert">{draft.error}</p>}
       {draft.calibrationMode === 'model_calibrated' && <p className={fields.hint}>{copy.calibrated}</p>}
-      <RestoreReviewForm key={`${draft.jobId}:${draft.revision}`} sessionId={sessionId} draft={{ ...draft, state }} copy={copy} busy={busy}
-        disabled={locked || loading || Boolean(busy) || conflict} submit={async (kind, payload) => {
-          const accepted = await submit(kind, payload)
-          if (accepted) refresh()
-          return accepted
-        }} />
+      <RestoreReviewForm key={`${draft.jobId}:${draft.revision}`} sessionId={sessionId} draft={{ ...draft, state }} copy={copy} zh={zh} busy={busy}
+        disabled={locked || loading || Boolean(busy) || conflict} submit={saveReview} />
     </>}
   </div>
 }
@@ -64,9 +69,9 @@ function ReviewSession({ sessionId }: { sessionId: string }) {
   const { drafts, failure, loading, refresh } = useRestoreDrafts(sessionId)
   const copy = restoreReviewCopy(chinese)
   useEffect(() => {
-    const observer = new MutationObserver(() => setChinese(document.documentElement.lang.startsWith('zh')))
+    const observer = new MutationObserver(() => { setChinese(document.documentElement.lang.startsWith('zh')) })
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] })
-    return () => observer.disconnect()
+    return () => { observer.disconnect() }
   }, [])
   const selected = drafts?.find(item => item.jobId === selectedId) ?? drafts?.[0]
   if (!selected && !failure) return null
@@ -86,7 +91,7 @@ function ReviewSession({ sessionId }: { sessionId: string }) {
         <p className={risk.description}>
           {selected.name} · {selected.entityCount} {copy.entities} · {selected.dimensionCount} {copy.dimensionCount}
         </p>
-        <DraftReview key={selected.jobId} sessionId={sessionId} summary={selected} copy={copy} refresh={refresh} />
+        <DraftReview key={selected.jobId} sessionId={sessionId} summary={selected} copy={copy} zh={chinese} refresh={refresh} />
       </>}
     </div>
   </CadDisclosure>

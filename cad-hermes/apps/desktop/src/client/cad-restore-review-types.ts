@@ -1,6 +1,7 @@
 /** Renderer readers for the session-scoped drawing review IPC. */
 import { z } from 'zod'
 import { cadRestoreRecognitionSchema } from '../cad-restore-recognition.ts'
+import { cadRestorePartReviewState } from '../cad-restore-parts.ts'
 
 const id = z.string().min(1)
 const precisionHash = z.string().regex(/^[a-f0-9]{64}$/u)
@@ -18,6 +19,7 @@ const draftSchema = z.object({
   notToScalePageIds: z.array(id).optional(),
   dimensionReviews: z.record(id, reviewState),
   entityReviews: z.record(id, reviewState),
+  partReviews: z.record(id, cadRestorePartReviewState).default({}),
   calibrationMode: z.enum(['unknown', 'model_calibrated', 'sheet_scale_only', 'estimated']),
   error: z.string().max(4096).optional(),
 })

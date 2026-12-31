@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { z } from 'zod'
-import { precisionReview, type PrecisionDecision, type PrecisionReview, type ViewDecision } from './cad-precision-contract.ts'
+import { precisionReview, projectionCandidateId, type PrecisionDecision, type PrecisionReview, type ViewDecision,
+  type SectionBindingDecision, type SectionRegionDecision, type ProjectionDecision } from './cad-precision-contract.ts'
 import { precisionHash } from './cad-precision-evidence.ts'
 import { blockedPage } from './cad-precision-pair.ts'
 import { projectionIds } from './cad-precision-inspection.ts'
@@ -58,6 +59,70 @@ function verifyViews(review: PrecisionReview, decisions: ViewDecision[]) {
   }
 }
 
+export function verifyProjectionDecisions(review: PrecisionReview, decisions: ProjectionDecision[]) {
+  const candidates = new Map((review.connectionGeometry?.projectionCandidates ?? [])
+    .filter(item => item.evidenceFingerprint).map(item => [projectionCandidateId(item), item]))
+  const seen = new Set<string>()
+  for (const decision of decisions) {
+    if (seen.has(decision.id)) throw new Error('有重复的投影确认，请重新核对。')
+    seen.add(decision.id)
+    const candidate = candidates.get(decision.id)
+    if (!candidate || candidate.evidenceFingerprint !== decision.evidenceFingerprint) {
+      throw new Error('投影依据已变化，请重新读图。')
+    }
+  }
+}
+
+export function canAcceptSectionCandidate(binding: { status: string; candidateIndices: readonly number[] }, candidateIndex?: number) {
+  if (binding.status === 'unmatched') return false
+  return binding.candidateIndices.length === 1 ||
+    (candidateIndex !== undefined && binding.candidateIndices.includes(candidateIndex))
+}
+
+export function verifySectionBindings(review: PrecisionReview, decisions: SectionBindingDecision[]) {
+  const bindings = new Map(review.connectionGeometry?.pdfSectionEvidence?.bindings.map(item => [item.handle, item]) ?? [])
+  const seen = new Set<string>()
+  for (const decision of decisions) {
+    if (seen.has(decision.handle)) throw new Error('有重复的剖视绑定确认，请重新核对。')
+    seen.add(decision.handle)
+    const binding = bindings.get(decision.handle)
+    if (!binding || binding.evidenceFingerprint !== decision.evidenceFingerprint) {
+      throw new Error('剖视绑定依据已变化，请重新读图。')
+    }
+    if (decision.candidateIndex !== undefined && !binding.candidateIndices.includes(decision.candidateIndex)) {
+      throw new Error('剖视候选编号已变化，请重新读图。')
+    }
+    if (decision.status === 'accepted' && !canAcceptSectionCandidate(binding, decision.candidateIndex)) {
+      throw new Error('歧义或未匹配的剖视候选不能直接确认。')
+    }
+  }
+}
+
+export function verifySectionRegions(review: PrecisionReview, decisions: SectionRegionDecision[]) {
+  const bindings = new Map(review.connectionGeometry?.pdfSectionEvidence?.regionBindings
+    ?.map(item => [item.regionId, item]) ?? [])
+  const regions = new Map(review.connectionGeometry?.sectionView.regions?.map(item => [item.id, item]) ?? [])
+  const seen = new Set<string>()
+  for (const decision of decisions) {
+    if (seen.has(decision.regionId)) throw new Error('有重复的剖面区域确认，请重新核对。')
+    seen.add(decision.regionId)
+    const binding = bindings.get(decision.regionId)
+    if (!binding || binding.evidenceFingerprint !== decision.evidenceFingerprint) {
+      throw new Error('剖面区域依据已变化，请重新读图。')
+    }
+    if (decision.candidateIndex !== undefined && !binding.candidateIndices.includes(decision.candidateIndex)) {
+      throw new Error('剖面区域候选编号已变化，请重新读图。')
+    }
+    if (decision.status === 'accepted' && !canAcceptSectionCandidate(binding, decision.candidateIndex)) {
+      throw new Error('歧义或未匹配的剖面区域不能直接确认。')
+    }
+    if (decision.status === 'accepted' && regions.get(decision.regionId)?.category !== undefined &&
+        (!decision.category || decision.category === 'unknown')) {
+      throw new Error('剖面区域类别未确认，不能生成正式识别稿。')
+    }
+  }
+}
+
 export async function read(path: string, scope: string, jobId: string) {
   let contents: string
   try {
@@ -73,6 +138,9 @@ export async function read(path: string, scope: string, jobId: string) {
   }
   verify(data.review, data.review.decisions)
   verifyViews(data.review, data.review.viewDecisions ?? [])
+  verifyProjectionDecisions(data.review, data.review.projectionDecisions ?? [])
+  verifySectionBindings(data.review, data.review.sectionBindingDecisions ?? [])
+  verifySectionRegions(data.review, data.review.sectionRegionDecisions ?? [])
   return data
 }
 

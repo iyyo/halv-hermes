@@ -10,34 +10,25 @@ import { restoreReviewCopy } from './cad-restore-review-copy.ts'
 import { restoreReviewApi } from './cad-restore-review-types.ts'
 import { confirmedDecisions, connectionPdfMatches, reviewRow } from '../cad-precision-pair.ts'
 import { drawingChoices, PrecisionTitles } from './cad-precision-titles.tsx'
-import { PrecisionMatches, type ProjectionEdit } from './cad-precision-matches.tsx'
-import { PrecisionInspection, type InspectionOperation } from './cad-precision-inspection.tsx'
+import { PrecisionMatches } from './cad-precision-matches.tsx'
+import { PrecisionInspection } from './cad-precision-inspection.tsx'
 import { usePrecisionEvents } from './cad-precision-events.ts'
 import { sourceFormat } from './cad-precision-source.ts'
 import { PrecisionFlangeRebuild } from './cad-precision-flange-rebuild.tsx'
 import { PrecisionFlangeScale } from './cad-precision-flange-scale.tsx'
 import { PrecisionConnectionGeometry } from './cad-precision-connection.tsx'
+import { savePrecisionReview, type ReviewSaving } from './cad-precision-review-save.ts'
 import './cad-restore-review.css'
 
 type Drafts = Map<string, Map<string, PrecisionEdit>>
 type SessionProps = { sessionId: string; drafts: Drafts; setDrafts: Dispatch<SetStateAction<Drafts>> }
-
-function sameDecisions(actual: PrecisionDecision[], expected: PrecisionDecision[]) {
-  const byId = new Map(actual.map(item => [item.id, item]))
-  return actual.length === expected.length && expected.every((item) => {
-    const saved = byId.get(item.id)
-    return saved?.source === item.source && saved.value === item.value && saved.reason === item.reason
-      && saved.pdfView === item.pdfView
-  })
-}
-
 function ReviewSession({ sessionId, drafts, setDrafts }: SessionProps) {
   const [reviews, setReviews] = useState<PrecisionReview[]>([])
   const [selection, setSelection] = useState<string>()
   const [version, setVersion] = useState(0)
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
-  const [saving, setSaving] = useState<'dimensions' | 'projection' | 'inspection'>()
+  const [saving, setSaving] = useState<ReviewSaving>()
   const busy = saving !== undefined
   const [saveFailure, setSaveFailure] = useState<string>()
   const [removed, setRemoved] = useState<{ jobId: string; revision: number; names: string }>()
@@ -91,59 +82,10 @@ function ReviewSession({ sessionId, drafts, setDrafts }: SessionProps) {
     if (decision) decisions.push(decision)
     else if (edit) invalid = true
   }
-  const save = useCallback(async (change?: ProjectionEdit | InspectionOperation) => {
-    if (!review || writing.current || loading) return false
-    if (!change && (invalid || !edits || !decisions.length)) return false
-    const { revision } = review
-    writing.current = true
-    const projection = typeof change === 'object' ? change : undefined
-    setSaving(typeof change === 'function' ? 'inspection' : projection ? 'projection' : 'dimensions')
-    if (!change) setSaveFailure(undefined)
-    try {
-      let next: PrecisionReview
-      if (typeof change === 'function') {
-        const result = await change()
-        if (!result) return true
-        next = result
-      } else {
-        const request = projection
-          ? { action: 'precision-view-save', sessionId, jobId, revision, ...projection }
-          : { action: 'precision-save', sessionId, jobId, revision, decisions }
-        next = precisionReview.parse(await restoreReviewApi()?.cadDrawing(request))
-      }
-      const expected = change ? review.decisions : decisions
-      if (next.jobId !== jobId || next.revision < revision || !sameDecisions(next.decisions, expected)) {
-        throw new Error('invalid_precision_save')
-      }
-      if (projection) {
-        const actual = next.viewDecisions?.filter(item => item.id === projection.id) ?? []
-        const cleared = projection.status === 'pending'
-        if (cleared ? actual.length !== 0 : actual.length !== 1 || actual[0]?.status !== projection.status) {
-          throw new Error('invalid_projection_save')
-        }
-      }
-      setReviews(items => items.map(item => item.jobId === jobId && item.revision <= next.revision ? next : item))
-      if (typeof change !== 'function' && review.inspectionItems?.length) {
-        const retained = new Set(next.inspectionItems?.map(item => item.id))
-        const names = review.inspectionItems.filter(item => !retained.has(item.id)).map(item => item.name).join('、')
-        if (names) setRemoved({ jobId: next.jobId, revision: next.revision, names })
-      }
-      if (change) return true
-      setDrafts((previous) => {
-        if (previous.get(key) !== edits) return previous
-        const remaining = new Map(previous)
-        remaining.delete(key)
-        return remaining
-      })
-      return true
-    } catch {
-      if (!change) setSaveFailure(jobId)
-      return false
-    } finally {
-      writing.current = false
-      setSaving(undefined)
-    }
-  }, [review, loading, invalid, edits, decisions, sessionId, jobId, key, setDrafts])
+  const save = useCallback((change?: Parameters<typeof savePrecisionReview>[1]) => savePrecisionReview({
+    review, loading, invalid, edits, decisions, sessionId, key, jobId, setReviews, setDrafts, setSaving,
+    setSaveFailure, setRemoved, writing,
+  }, change), [review, loading, invalid, edits, decisions, sessionId, key, jobId, setDrafts])
   const submit = useCallback(() => { void save() }, [save])
   const progress = reading && <div className="halv-cad-result">
     <div className={fields.head} role="status">
@@ -153,7 +95,10 @@ function ReviewSession({ sessionId, drafts, setDrafts }: SessionProps) {
   </div>
   if (!review && !failed) return progress
   const retry = failed && <div className="halv-restore-notice" role="alert">
-    <p className={fields.invalid}>{zh ? '尺寸确认记录读取失败' : 'Could not load dimension reviews'}</p>
+    <div className={fields.head}>
+      <StateDot state="error" size={16} />
+      <span className={fields.invalid}>{zh ? '尺寸确认记录读取失败' : 'Could not load dimension reviews'}</span>
+    </div>
     <Button size="sm" disabled={loading || busy} onClick={refresh}>{copy.retry}</Button>
   </div>
   if (!review || !jobId) return <>{progress}{retry}</>
@@ -177,9 +122,19 @@ function ReviewSession({ sessionId, drafts, setDrafts }: SessionProps) {
         <Button size="sm" disabled={loading || busy} onClick={refresh}>{zh ? '刷新' : 'Refresh'}</Button>
       </div>
       {flangeScale && <PrecisionFlangeScale key={key} evidence={flangeScale} zh={zh} />}
+      {review.connectionGeometry && <div className="halv-restore-toolbar" role="status">
+        <StateDot state={hasRows ? 'done' : 'warning'} />
+        <span className={fields.label}>{hasRows ? (zh ? '通用视图识别已建立' : 'General view recognition established')
+          : (zh ? '通用视图识别未完成' : 'General view recognition incomplete')}</span>
+        <span className={hasRows ? fields.hint : fields.invalid}>{hasRows
+          ? (zh ? '尺寸和视图审阅可继续。' : 'Dimension and view review can continue.')
+          : (zh ? '当前仅有连接端候选，可先审阅连接端候选。' : 'Only connection candidates are available for review now.')}</span>
+      </div>}
       <PrecisionTitles sessionId={sessionId} review={review} zh={zh} />
-      {review.connectionGeometry && <PrecisionConnectionGeometry key={`${jobId}:${revision}`} evidence={review.connectionGeometry} zh={zh}
-        sessionId={sessionId} jobId={jobId} revision={revision} canCreateRestore={connectionPdfMatches(review)} />}
+      {review.connectionGeometry && <PrecisionConnectionGeometry evidence={review.connectionGeometry} zh={zh}
+        sessionId={sessionId} jobId={jobId} revision={revision} canCreateRestore={connectionPdfMatches(review)}
+        sectionBindingDecisions={review.sectionBindingDecisions} sectionRegionDecisions={review.sectionRegionDecisions}
+        projectionDecisions={review.projectionDecisions} disabled={busy || loading} save={save} />}
       {!flangeScale && review.rebuild && <PrecisionFlangeRebuild key={JSON.stringify([jobId, revision, review.rebuild])}
         sessionId={sessionId} jobId={jobId} revision={revision} rebuild={review.rebuild} zh={zh} format={format}
         disabled={busy || loading || !!reading || failed || state === 'warning'} />}

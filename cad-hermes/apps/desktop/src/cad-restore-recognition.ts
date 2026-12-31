@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { frameCells } from './cad-frame-cells.ts'
+import { cadRestorePartReviewState } from './cad-restore-parts.ts'
 
 const id = z.string().min(1).max(128).regex(/^[^\u0000-\u001f]+$/u)
 const finite = z.number()
@@ -31,6 +32,7 @@ const page = z.strictObject({
 const entityGeometry = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('line'), start: point, end: point }),
   z.strictObject({ type: z.literal('polyline'), points: z.array(point).min(2), closed: z.boolean() }),
+  z.strictObject({ type: z.literal('hatch'), points: z.array(point).min(3).max(128) }),
   z.strictObject({ type: z.literal('spline'), points: z.array(point).min(3).max(2000) }),
   z.strictObject({ type: z.literal('circle'), center: point, radius: positive }),
   z.strictObject({ type: z.literal('arc'), center: point, radius: positive, startAngle: finite, endAngle: finite }),
@@ -41,10 +43,12 @@ const entityGeometry = z.discriminatedUnion('type', [
 export const cadRestoreFeatureAssociationSchema = z.strictObject({
   view: z.enum(['front', 'end', 'top', 'side', 'section', 'detail', 'assembly', 'unknown']).optional(),
   featureGroup: id.optional(),
+  category: z.enum(['material', 'void', 'shaft', 'fastener', 'adjacent-part', 'unknown']).optional(),
   annotationTarget: id.optional(),
   projectionSource: id.optional(),
   evidenceType: z.enum(['geometry', 'printed-dimension', 'leader', 'projection', 'table', 'user-confirmed']).optional(),
   ambiguity: z.string().max(240).optional(),
+  candidateIndex: z.int().nonnegative().optional(),
   needsConfirmation: z.boolean().optional(),
 })
 
@@ -101,6 +105,7 @@ const reviewChange = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('confirm-dimension'), dimensionId: id, value: positive, unit }),
   z.strictObject({ type: z.literal('ignore-dimension'), dimensionId: id }),
   z.strictObject({ type: z.literal('add-user-baseline'), dimension }),
+  z.strictObject({ type: z.literal('set-part-review'), partId: id, state: cadRestorePartReviewState }),
   associationChange,
 ])
 
@@ -182,6 +187,7 @@ function geometryPoints(geometry: CadRestoreRecognition['entities'][number]['geo
   switch (geometry.type) {
     case 'line': return [geometry.start, geometry.end]
     case 'polyline':
+    case 'hatch':
     case 'spline': return geometry.points
     case 'circle':
     case 'arc': return [geometry.center]
@@ -239,7 +245,7 @@ export function parseCadRestoreRecognition(input: unknown, limits: CadRestoreRec
       throw new Error('invalid_cad_restore_geometry')
     }
     if ((item.geometry.type === 'circle' || item.geometry.type === 'arc') && item.geometry.radius > limits.maxCoordinateMagnitude ||
-        item.geometry.type === 'polyline' && item.geometry.points.length > 2000 ||
+        (item.geometry.type === 'polyline' || item.geometry.type === 'hatch') && item.geometry.points.length > 2000 ||
         item.geometry.type === 'text' && item.geometry.height > limits.maxCoordinateMagnitude) throw new Error('invalid_cad_restore_geometry')
   }
   for (const item of recognition.dimensions) {

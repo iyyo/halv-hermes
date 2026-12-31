@@ -7,6 +7,7 @@ import risk from '@deepseek-ai/dsh-client-ui-primitives/src/client/RiskConfirmat
 import fields from '@deepseek-ai/dsh-client-ui-primitives/src/client/settings-form/fields.module.css'
 import form from '@deepseek-ai/dsh-client-ui-primitives/src/client/settings-form/SettingsForm.module.css'
 import type { CadRestoreFeatureAssociation } from '../cad-restore-recognition.ts'
+import { type CadRestorePartReviewState } from '../cad-restore-parts.ts'
 import { detectedNtsPages } from '../cad-restore-scale.ts'
 import type { RestoreReviewCopy } from './cad-restore-review-copy.ts'
 import { CadDisclosure, RestoreButton, RestoreSelect } from './cad-restore-review-controls.tsx'
@@ -14,19 +15,22 @@ import { RestoreFeatureAssociations } from './cad-restore-feature-associations.t
 import { DimensionRow, EntityRow } from './cad-restore-review-rows.tsx'
 import { validRestoreDimensions, type RestoreDimensionEdit, type RestoreDraft } from './cad-restore-review-types.ts'
 import { RestoreSourcePreview } from './cad-restore-source-preview.tsx'
+import { PartReview } from './cad-restore-part-review.tsx'
+import { buildPartReviewRows, partReviewPayload } from './cad-restore-part-review-data.ts'
 
 type Unit = RestoreDraft['recognition']['units']
 type Props = {
   sessionId: string
   draft: RestoreDraft
   copy: RestoreReviewCopy
+  zh: boolean
   disabled: boolean
   busy: 'save' | 'generate' | undefined
   submit: (kind: 'save' | 'generate', payload: Record<string, unknown>) => Promise<boolean>
 }
 
 /** Keep edits local until explicit review submission, then enable generation. */
-export function RestoreReviewForm({ sessionId, draft, copy, disabled, busy, submit }: Props) {
+export function RestoreReviewForm({ sessionId, draft, copy, zh, disabled, busy, submit }: Props) {
   const { recognition } = draft
   const [pageId, setPageId] = useState(recognition.pages[0]?.id ?? '')
   const [units, setUnits] = useState<Unit>(recognition.units)
@@ -34,6 +38,7 @@ export function RestoreReviewForm({ sessionId, draft, copy, disabled, busy, subm
     id: item.id, value: String(item.value), unit: item.unit, accepted: draft.dimensionReviews[item.id] === 'accepted',
   })))
   const [entityEdits, setEntityEdits] = useState<Record<string, 'accepted' | 'ignored'>>({})
+  const [partEdits, setPartEdits] = useState<Record<string, CadRestorePartReviewState>>({})
   const [featureAssociationEdits, setFeatureAssociationEdits] = useState<Record<string, {
     itemType: 'entity' | 'dimension'
     itemId: string
@@ -46,6 +51,8 @@ export function RestoreReviewForm({ sessionId, draft, copy, disabled, busy, subm
   const [manual, setManual] = useState(savedManual)
   const ntsChanged = manual.length !== savedManual.length || manual.some(id => !savedManual.includes(id))
   const dirty = edited || ntsChanged
+  const partRows = useMemo(() => buildPartReviewRows(draft, partEdits, zh), [draft, partEdits, zh])
+  const pendingPartCount = partRows.filter(item => item.status !== 'accepted').length
   const outputPages = new Set(recognition.entities
     .filter(item => (entityEdits[item.id] ?? draft.entityReviews[item.id]) !== 'ignored')
     .map(item => item.pageId))
@@ -62,14 +69,14 @@ export function RestoreReviewForm({ sessionId, draft, copy, disabled, busy, subm
     ...recognition.dimensions.filter(item => outputPages.has(item.pageId) && draft.dimensionReviews[item.id] !== 'ignored' &&
       associationOf('dimension', item.id, item.featureAssociation)?.needsConfirmation),
   ].length
-  const missingDiameterTargetCount = recognition.dimensions.filter(item => {
+  const missingDiameterTargetCount = recognition.dimensions.filter((item) => {
     const edit = editsById.get(item.id)
     if (item.kind !== 'diameter' || !outputPages.has(item.pageId) || edit?.accepted !== true || draft.dimensionReviews[item.id] === 'ignored') return false
     const targetId = associationOf('dimension', item.id, item.featureAssociation)?.annotationTarget
     const target = recognition.entities.find(entity => entity.id === targetId)
     return !target || target.pageId !== item.pageId || (target.geometry.type !== 'circle' && target.geometry.type !== 'arc')
   }).length
-  const calibrationBlocked = hasNts || outputPages.size !== 1 || pendingAssociationCount > 0
+  const calibrationBlocked = hasNts || outputPages.size !== 1 || pendingAssociationCount > 0 || pendingPartCount > 0
   const [focusedRegion, setFocusedRegion] = useState<RestoreDraft['recognition']['dimensions'][number]['sourceRegion']>()
   const unitChoices = (['unknown', 'mm', 'cm', 'in'] as const).map(value => ({ value, label: copy[value] }))
   const valid = validRestoreDimensions(edits)
@@ -106,13 +113,18 @@ export function RestoreReviewForm({ sessionId, draft, copy, disabled, busy, subm
     setEntityEdits(current => ({ ...current, [id]: value }))
     setEdited(true)
   }, [])
+  const updatePart = useCallback((change: { id: string; status: 'pending' | 'accepted' }) => {
+    setPartEdits(current => ({ ...current, [change.id]: change.status === 'accepted' ? 'accepted' : 'needs_review' }))
+    setEdited(true)
+  }, [])
   const save = useCallback(() => {
     void submit('save', {
       units, dimensions: edits.map(item => ({ ...item, value: Number(item.value) })), entityReviews: entityEdits,
+      partReviews: partReviewPayload(partRows),
       ...(Object.keys(featureAssociationEdits).length ? { featureAssociations: Object.values(featureAssociationEdits) } : {}),
       ...(ntsChanged ? { notToScalePageIds: manual } : {}),
     })
-  }, [submit, units, edits, entityEdits, featureAssociationEdits, ntsChanged, manual])
+  }, [submit, units, edits, entityEdits, partRows, featureAssociationEdits, ntsChanged, manual])
   const updateFeatureAssociation = useCallback((itemType: 'entity' | 'dimension', itemId: string,
     association: CadRestoreFeatureAssociation | null) => {
     setFeatureAssociationEdits(current => ({ ...current, [`${itemType}:${itemId}`]: { itemType, itemId, association } }))
@@ -148,6 +160,7 @@ export function RestoreReviewForm({ sessionId, draft, copy, disabled, busy, subm
     {page && <RestoreSourcePreview sessionId={sessionId} jobId={draft.jobId} page={page} copy={copy} focusedRegion={focusedRegion} />}
     <RestoreFeatureAssociations draft={draft} pageId={pageId} copy={copy} disabled={disabled} edits={associationEdits}
       locate={setFocusedRegion} update={updateFeatureAssociation} />
+    <PartReview parts={partRows} zh={zh} disabled={disabled || Boolean(busy)} onChange={updatePart} />
     <section className={form.form} aria-label={copy.dimensions}>
       <h4 className={modal.title}>{copy.dimensions}</h4>
       {!recognition.dimensions.some(item => item.pageId === pageId) && <p className={fields.hint}>{copy.noDimensions}</p>}
@@ -167,6 +180,7 @@ export function RestoreReviewForm({ sessionId, draft, copy, disabled, busy, subm
     {hasNts && <p className={fields.hint}>{copy.ntsBlocked}</p>}
     {outputPages.size > 1 && <p className={fields.hint}>{copy.multiplePages}</p>}
     {pendingAssociationCount > 0 && <p className={fields.hint}>{copy.associationBlocked}</p>}
+    {pendingPartCount > 0 && <p className={fields.hint}>{copy.partReviewBlocked}</p>}
     {missingDiameterTargetCount > 0 && <p className={fields.invalid} role="alert">{copy.diameterTargetBlocked}</p>}
     <div className="halv-restore-actions">
       <RestoreButton primary={dirty || !ready} disabled={disabled || !valid} onClick={save}>
@@ -177,7 +191,8 @@ export function RestoreReviewForm({ sessionId, draft, copy, disabled, busy, subm
           disabled={!canGenerate || calibrationBlocked}
           choices={candidates.map(item => ({ value: item.id, label: `${item.id} · ${item.value} ${item.unit}` }))} onChange={setBaselineId} />
         <RestoreButton primary={canGenerate && !calibrationBlocked && missingDiameterTargetCount === 0 && Boolean(baselineId)}
-          disabled={!canGenerate || calibrationBlocked || missingDiameterTargetCount > 0 || !candidates.some(item => item.id === baselineId)}
+          disabled={!canGenerate || calibrationBlocked || missingDiameterTargetCount > 0 ||
+            !candidates.some(item => item.id === baselineId)}
           onClick={generate}>{copy.generate}</RestoreButton>
       </>}
       {outputPages.size === 0 ? <p className={fields.invalid} role="alert">{copy.noOutput}</p> :
