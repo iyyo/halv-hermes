@@ -492,6 +492,30 @@
   gap: 4px;
 }
 
+.cadSkills {
+  --plugin-page-inset: clamp(18px, 3.4vw, 54px);
+  --card-icon-size: 46px;
+  --card-head-inset: 12px;
+  --card-head-gap: 16px;
+}
+
+.cadSkills .pageBody { padding-block-start: max(28px, var(--dsh-frame-top-clearance, 0px)); }
+.cadSkills .group { max-width: none; gap: 18px; }
+.cadSkills .groupTitle { font-size: 28px; line-height: 36px; }
+.cadSkills .cards { border-block-start: var(--dsh-hairline-width, 1px) solid var(--dsw-alias-border-l2); gap: 0; }
+.cadSkills .card {
+  margin: 0;
+  border-radius: 0;
+  border-block-end: var(--dsh-hairline-width, 1px) solid var(--dsw-alias-border-l2);
+}
+.cadSkills .cardHead { min-height: 72px; padding-inline: 4px; }
+.cadSkills .cardIcon {
+  border: 0;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-document-preview);
+  color: var(--dsw-alias-brand-text);
+}
+
 .titleRow {
   display: flex;
   align-items: center;

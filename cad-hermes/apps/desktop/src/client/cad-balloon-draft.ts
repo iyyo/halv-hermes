@@ -110,7 +110,7 @@ export function useBalloonDraft({ api, sessionId, jobId }: BalloonSession, open:
       request.current = undefined
     } catch (cause) {
       if (id === token.current) setError({
-        message: drawingFailure(cause, '无法读取气泡图，请核对图版并重试。'),
+        message: drawingFailure(cause, '无法读取气泡图，请核对本版 DWG 和图纸特性清单后重试。'),
         retry: { mode, operation },
       })
     } finally {

@@ -6,7 +6,9 @@ import { ask, type StemQuestion, type Work } from './cad-draft-stem-question.ts'
 import { position, remove, segmentIndex } from './cad-draft-stem-revision.ts'
 
 /** Bare callouts require a clause or segment boundary. A fit such as Ø30c2 is not a cut. */
-export const chamferMarker = /倒角|(?:^|[端段的，,、；;]|并且?|以及|同时)(?:新增|增加|添加|加工|加上?|改为|改成)?(?:C(?:\d|$)|\d+(?:\.\d+)?(?:mm|毫米)?[×x*]\d+(?:\.\d+)?(?:°|度))/iu
+const chamferPrefix = /(?:^|[端段的，,、；;]|并且?|以及|同时)(?:新增|增加|添加|加工|加上?|改为|改成)?/u
+const chamferSize = /(?:C(?:\d|$)|\d+(?:\.\d+)?(?:mm|毫米)?[×x*]\d+(?:\.\d+)?(?:°|度))/u
+export const chamferMarker = new RegExp('倒角|' + chamferPrefix.source + chamferSize.source, 'iu')
 const add = /^(?:新增|增加|添加|加工|加上?|车)(?:一个|个)?/u
 const name = /^(?:外圆)?倒角(?:的?尺寸)?[为:：=，,]?/u
 const change = /(?:修改|更改|改|调整|换|设)(?:为|成|到|至)|→/u
@@ -118,7 +120,10 @@ export function chamferAnswer(request: StemQuestion, text: string, reply: string
     if (!label) return request
     if (!detail) return label + text
     const cut = callout(detail)
-    if (cut && (callout(text)?.size === cut.size || !text.replace(add, '').replace(name, ''))) return label + detail
+    if (!cut) return request
+    const original = text.replace(add, '')
+    if (callout(original)?.size === cut.size) return label + text
+    if (!original.replace(name, '')) return label + text + cut.original
     return request
   }
   const end = position.exec(text)?.[1]

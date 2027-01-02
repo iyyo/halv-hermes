@@ -1,7 +1,8 @@
 /** Publish verified drawings and previews while keeping conversion files private. */
 import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { copyFile, lstat, mkdtemp, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
+import { copyFile, link, lstat, mkdtemp, open, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -122,6 +123,7 @@ export interface LocalDrawingFiles {
   focusGroupId?: string
   dwgPath: string
   pdfPath?: string
+  pdfHash?: string
   pdfSource?: z.infer<typeof pdfSourceSchema>
   flange?: FlangeVersion
   stem?: StemVersion
@@ -135,6 +137,47 @@ export const pdfSourceSchema = z.object({
   bounds: bounds.optional(),
   owner: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
 })
+
+export async function drawingFileHash(path: string) {
+  return createHash('sha256').update(await readFile(path)).digest('hex')
+}
+
+export function existingPdfError() {
+  return Object.assign(new Error('同名 PDF 已存在，请移走该文件后重试。'), { code: 'EEXIST' })
+}
+
+/** Publish only a complete PDF, retaining the staging link until its revision is saved. */
+export async function publishLocalPdf(preview: string, pdfPath: string, bind?: (hash: string) => Promise<void>) {
+  const hash = await drawingFileHash(preview)
+  const partial = pdfPath + '.' + randomUUID() + '.partial'
+  await copyFile(preview, partial, constants.COPYFILE_EXCL)
+  try {
+    const staged = await lstat(partial, { bigint: true })
+    try {
+      await link(partial, pdfPath)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'EEXIST') throw existingPdfError()
+      // First exports also support volumes without hard links. Retries need the link for rollback.
+      if (bind || !['ENOTSUP', 'ENOSYS', 'EPERM', 'EINVAL'].includes(code ?? '')) throw error
+      await copyFile(preview, pdfPath, constants.COPYFILE_EXCL)
+    }
+    try {
+      await bind?.(hash)
+    } catch (error) {
+      // A user may replace or edit the published file while the store is writing.
+      const unchanged = await drawingFileHash(partial).catch(() => undefined) === hash
+      const current = await lstat(pdfPath, { bigint: true }).catch(() => undefined)
+      if (unchanged && current?.isFile() && current.dev === staged.dev && current.ino === staged.ino) {
+        await unlink(pdfPath)
+      }
+      throw error
+    }
+    return hash
+  } finally {
+    await rm(partial, { force: true }).catch(() => { console.warn('cad_pdf_cleanup_failed') })
+  }
+}
 
 export async function runDrawingStage(script: string, folder: string, name: string,
   stage: keyof typeof deliveryStages, args: string[] = []) {
@@ -213,21 +256,19 @@ export async function deliverLocalDrawing(options: {
       options.progress('正在从回读图纸导出 PDF')
       await execute('render')
       await checkHeader(preview, 5, /^%PDF-$/)
-      await copyFile(preview, partial)
-      await rename(partial, pdfPath)
+      files.pdfHash = await publishLocalPdf(preview, pdfPath)
     } catch (error) {
       console.error('cad_local_pdf_export_failed', error instanceof Error ? error.message : 'unknown')
       // Capture the verified private DWG, before the converter workspace is discarded.
       try {
         const request = z.object({ sheet: z.object({ bounds }).optional() }).parse(JSON.parse(options.input))
         files.pdfSource = {
-          dwgHash: createHash('sha256').update(await readFile(drawing)).digest('hex'),
+          dwgHash: await drawingFileHash(drawing),
           bounds: request.sheet?.bounds,
         }
       } catch {
         console.error('cad_local_pdf_source_unavailable')
       }
-      await rm(partial, { force: true }).catch(() => undefined)
       await cleanup()
       return files
     }

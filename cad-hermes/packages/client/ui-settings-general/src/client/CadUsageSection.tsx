@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { DesktopSettingsButton, DesktopTabs, IconRefreshOutlineRegular, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, DesktopSettingsButton, DesktopTabs, IconRefreshOutlineRegular, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { CadActivity, CadPoints } from './CadUsageRecords.tsx'
 import type { HistoryRead } from './cad-account-history.ts'
 import css from './CadUsageSection.module.css'
@@ -85,7 +85,7 @@ function CadUsageCard({ bridge }: { bridge: CadAccountBridge }) {
           <span className={css.secondary}>连续签到 {usage.checkin.streak} 天</span>
           {usage.checkin.checkedIn
             ? <Tag tone="success">今日已签到</Tag>
-            : <DesktopSettingsButton disabled={busy} onClick={() => void load(true)}>每日签到</DesktopSettingsButton>}
+            : <Button size="sm" variant="primary" disabled={busy} onClick={() => void load(true)}>每日签到</Button>}
         </div>
       </div>
       <DesktopTabs.Root defaultValue="activity" className={css.group}

@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BootPage } from '../src/boot-page.ts'
 
-afterEach(() => { document.body.innerHTML = '' })
+afterEach(() => {
+  vi.unstubAllGlobals()
+  delete document.documentElement.dataset.halvProduct
+  document.body.innerHTML = ''
+  document.title = ''
+})
 
 function mount() {
   const el = document.createElement('div')
@@ -11,6 +16,16 @@ function mount() {
 }
 
 describe('BootPage', () => {
+  it('shows the desktop brand from the first frame through boot failure', () => {
+    vi.stubGlobal('__HALV_CAD_DESKTOP__', true)
+    document.documentElement.dataset.halvProduct = '简栈 CAD'
+    const { el, page } = mount()
+    expect(document.title).toBe('简栈 CAD')
+    expect(el.textContent).toBe('简栈 CAD正在加载插件…')
+    page.fail('连接超时')
+    expect(el.textContent).toBe('简栈 CAD插件加载失败连接超时')
+  })
+
   it('draws the loading skeleton before any plugin state arrives', () => {
     const { el } = mount()
     expect(el.firstElementChild?.getAttribute('data-dsh-boot')).toBe('')

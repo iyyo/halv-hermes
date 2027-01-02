@@ -15,9 +15,30 @@ export function location(option: Pick<PrecisionOption, 'page' | 'originRatio'>) 
   return { pageId, pageNumber: option.page, region: { pageId, bounds } }
 }
 
+/** Review overlays use a 1000-unit square regardless of the PDF aspect ratio. */
+export function regionLocation(pageNumber: number, ratio?: [number, number, number, number]) {
+  if (!ratio) return location({ page: pageNumber })
+  const pageId = String(pageNumber)
+  const [left, top, right, bottom] = ratio
+  const bounds: [number, number, number, number] = [left * 1000, top * 1000, right * 1000, bottom * 1000]
+  return { pageId, pageNumber, region: { pageId, bounds } }
+}
+
+/** Leave room around small glyphs so the highlight stroke does not cover the text. */
+export function textLocation(page: number, bbox: [number, number, number, number]) {
+  const [x, y, width, height] = bbox
+  const padY = Math.max(0, (0.024 - height) / 2)
+  const padX = Math.min(0.005, padY)
+  return regionLocation(page, [
+    Math.max(0, x - padX), Math.max(0, y - padY),
+    Math.min(1, x + width + padX), Math.min(1, y + height + padY),
+  ])
+}
+
 /** Display an anchored original page through the session-owned precision reader. */
-export function PrecisionPreview({ sessionId, jobId, focus, zh, description }: {
+export function PrecisionPreview({ sessionId, jobId, focus, zh, description, initialZoom = 1 }: {
   description?: string | undefined
+  initialZoom?: 1 | 2.5
   sessionId: string
   jobId: string
   focus: ReturnType<typeof location>
@@ -25,7 +46,7 @@ export function PrecisionPreview({ sessionId, jobId, focus, zh, description }: {
 }) {
   const previewCopy = restoreReviewCopy(zh)
   if (!focus) return null
-  return <RestoreSourcePreview action="precision-image" sessionId={sessionId} jobId={jobId}
+  return <RestoreSourcePreview action="precision-image" sessionId={sessionId} jobId={jobId} initialZoom={initialZoom}
     page={{ id: focus.pageId, pageNumber: focus.pageNumber, width: 1000, height: 1000,
       sourceAttachmentId: 'sha256:' + jobId, kind: 'vector-pdf', coordinateSpace: 'pdf-points' }}
     focusedRegion={focus.region} copy={{ ...previewCopy,

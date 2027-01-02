@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util'
 import { desktopArtifactOutput, resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
 import { readDesktopRuntime, verifyDesktopRuntime } from '../src/runtime-tree.ts'
 import { verifyWindowsCode } from './windows-runtime-signature.mjs'
+import { smokeCadOperationsDwg } from './prepare-cad-operations-dwg.ts'
 import { smokePreparedRuntime } from './smoke-prepared-runtime.ts'
 import { resolveDesktopPackageTarget } from './package-target.ts'
 import { resolveDesktopProductName } from './desktop-release-environment.mjs'
@@ -21,4 +22,9 @@ const executable = windows ? join(application, `${productName}.exe`) : join(appl
 const descriptor = await verifyDesktopRuntime(paths.dsh, readDesktopRuntime(paths.dsh).release.version,
   resolveDesktopPackageTarget(target))
 if (windows && !values.unsigned) await verifyWindowsCode(application)
+if (windows) {
+  const primary = join(resources, 'runtime', 'primary-runtime')
+  smokeCadOperationsDwg(primary, join(primary, 'dependencies', 'python', 'python.exe'))
+  console.log('desktop runtime: packaged CAD Operations DXF/DWG round trip passed')
+}
 await smokePreparedRuntime(join(resources, 'app.asar', 'dsh'), executable, join(resources, 'runtime'), descriptor)

@@ -5,6 +5,7 @@ import { LocalCadProgress } from '../src/client/cad-local-progress.tsx'
 import { attachmentEntries } from '../src/client/cad-attachments.ts'
 import { FlangeEdit } from '../src/client/cad-flange-edit.tsx'
 import { StemEdit } from '../src/client/cad-stem-edit.tsx'
+import { openDrawingAttachments } from './cad-flange-workspace.fixture.ts'
 
 it('prioritizes live drawing completion over late history and removes stale file actions', async () => {
   vi.stubGlobal('matchMedia', (media: string) => ({ media, matches: true, onchange: null,
@@ -20,6 +21,7 @@ it('prioritizes live drawing completion over late history and removes stale file
       notify(event)
       finish({ jobId: 'old', summary: '旧图', hasPdf: false })
     })
+    await openDrawingAttachments()
     expect(screen.getByRole('button', { name: '下载 PDF' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '预览 PDF' })).toBeTruthy()
     act(() => { notify({ ...event, type: 'local-progress', jobId: 'next', text: '正在回读' }) })
@@ -56,6 +58,7 @@ it('retains only the new set of downloads after repeated stem revisions', async 
     for (const jobId of ['v1', 'v2', 'v3']) {
       act(() => { notify({ type: 'local-progress', sessionId, jobId, text: '回读中' }) })
       act(() => { notify({ type: 'local-completed', sessionId, jobId, stem, text: '阀杆', hasPdf: true }) })
+      await openDrawingAttachments()
       expect(screen.getAllByRole('button', { name: '下载 PDF' })).toHaveLength(1)
     }
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '下载特性清单' })) })
@@ -173,6 +176,7 @@ it('switches between turns, retaining original or generated preview mode and tar
       const button = await screen.findByRole('button', { name })
       await act(async () => { fireEvent.click(button) })
     }
+    await openDrawingAttachments()
     await click('上一个附件')
     expect(chat.dataset.cadTurn).toBe('1')
     await click('打开所在文件夹')

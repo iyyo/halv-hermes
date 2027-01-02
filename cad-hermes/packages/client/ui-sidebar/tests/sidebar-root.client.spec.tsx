@@ -27,7 +27,9 @@ const t: SidebarRootComponentProps['t'] = makeTranslate({ ...commonEn, ...en })
 afterEach(() => {
   cleanup()
   delete document.documentElement.dataset.platform
+  delete document.documentElement.dataset.halvProduct
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
   Reflect.deleteProperty(navigator, 'clipboard')
 })
@@ -271,10 +273,18 @@ describe('SidebarRoot shell', () => {
     expect(startSession).not.toHaveBeenCalled()
   })
 
-  it('renders generic brand fallbacks when no package fills the slots', () => {
+  it.each([
+    { halvVersion: undefined, brand: 'DSH Local Build', version: '1.2.3-rc.4-0123456-dirty' },
+    { halvVersion: '0.0.5', brand: '简栈 CAD', version: '0.0.5' },
+  ])('renders the $brand version when no package fills the brand slots', ({ halvVersion, brand, version }) => {
     vi.stubEnv('DSH_CLIENT_COMMIT_HASH', '0123456')
     vi.stubEnv('DSH_CLIENT_GIT_DIRTY', 'true')
     vi.stubEnv('DSH_CLIENT_VERSION', '1.2.3-rc.4')
+    if (halvVersion !== undefined) {
+      document.documentElement.dataset.halvProduct = brand
+      vi.stubGlobal('__HALV_CAD_DESKTOP__', true)
+      vi.stubGlobal('__HALV_CAD_VERSION__', halvVersion)
+    }
     const { container } = render(<SidebarRoot
       drawer={false} animating={false}
       collapsed={false} width={300}
@@ -290,9 +300,10 @@ describe('SidebarRoot shell', () => {
         options?.fallback ?? null) as SidebarRootComponentProps['renderSlot']}
     />)
 
-    expect(screen.getByText('DSH Local Build')).toBeTruthy()
-    expect(screen.getByText('1.2.3-rc.4-0123456-dirty')).toBeTruthy()
-    expect(container.querySelector('svg')).not.toBeNull()
+    expect(screen.getByText(brand)).toBeTruthy()
+    expect(screen.getByText(version)).toBeTruthy()
+    if (halvVersion === undefined) expect(container.querySelector('svg')).not.toBeNull()
+    else expect(container.querySelector('[data-halv-brand-mark]')).not.toBeNull()
   })
 
   it.each([

@@ -5,6 +5,7 @@ import { buildCadRestoreParts, type CadRestorePartReviewState } from './cad-rest
 type Point = [number, number]
 type ReviewState = 'needs_review' | 'accepted' | 'ignored'
 type Dimension = CadRestoreRecognition['dimensions'][number]
+type Page = CadRestoreRecognition['pages'][number]
 type Review = {
   recognition: CadRestoreRecognition
   dimensionReviews: Readonly<Record<string, ReviewState>>
@@ -28,6 +29,29 @@ function measurementLength(dimension: Dimension): number {
   const length = angle === undefined ? Math.hypot(x, y) : Math.abs(x * Math.cos(radians) + y * Math.sin(radians))
   if (!Number.isFinite(length) || length <= 0) throw new Error('基准尺寸的原图测量长度须大于零。')
   return length
+}
+
+function pageTransform(page: Page, scale: number, offset: number, calibrated: boolean) {
+  const anchor = calibrated ? page.modelAnchor : undefined
+  const [sourceX, sourceY] = anchor?.sourceCenter ?? [0, page.height]
+  const [modelX, modelY] = anchor?.modelCenter ?? [offset, 0]
+  const rotation = anchor?.rotation ?? 0
+  // Undo the PDF quarter turn and flip the display's downward Y axis in one step.
+  const axes = {
+    0: [scale, 0, 0, -scale],
+    90: [0, scale, scale, 0],
+    180: [-scale, 0, 0, scale],
+    270: [0, -scale, -scale, 0],
+  } as const
+  const [xx, xy, yx, yy] = axes[rotation]
+  const target = ([x, y]: readonly [number, number]): Point => {
+    const dx = x - sourceX
+    const dy = y - sourceY
+    return [modelX + xx * dx + xy * dy, modelY + yx * dx + yy * dy]
+  }
+  const [tx, ty] = target([0, 0])
+  const targetAngle = (degrees: number) => rotation === 0 ? -degrees : rotation - degrees
+  return { target, targetAngle, matrix: [xx, xy, tx, yx, yy, ty, 0, 0, 1] }
 }
 
 /** Build the existing writer manifest from reviewed source coordinates and a uniform page scale. */
@@ -78,14 +102,8 @@ export function restoreManifest(review: Review, mode: 'model_calibrated' | 'esti
       throw new Error('每个独立页面都需要确认比例。本次请选择单页识别稿后校准生成。')
     }
     const scale = mode === 'model_calibrated' && baseline ? millimetres(baseline) / measurementLength(baseline) : 1
-    const target = ([x, y]: readonly [number, number]): Point => page.modelAnchor && mode === 'model_calibrated'
-      ? [page.modelAnchor.modelCenter[0] + (x - page.modelAnchor.sourceCenter[0]) * scale,
-        page.modelAnchor.modelCenter[1] - (y - page.modelAnchor.sourceCenter[1]) * scale]
-      : [offset + x * scale, (page.height - y) * scale]
-    transforms.push({ pageId: page.id, matrix: page.modelAnchor && mode === 'model_calibrated'
-      ? [scale, 0, page.modelAnchor.modelCenter[0] - page.modelAnchor.sourceCenter[0] * scale,
-        0, -scale, page.modelAnchor.modelCenter[1] + page.modelAnchor.sourceCenter[1] * scale, 0, 0, 1]
-      : [scale, 0, offset, 0, -scale, page.height * scale, 0, 0, 1] })
+    const { target, targetAngle, matrix } = pageTransform(page, scale, offset, mode === 'model_calibrated')
+    transforms.push({ pageId: page.id, matrix })
     sheetHeight = Math.max(sheetHeight, page.height * scale)
     for (const item of pageEntities) {
       const source = { pageId: page.id, region: item.sourceRegion, confidence: item.confidence,
@@ -111,7 +129,7 @@ export function restoreManifest(review: Review, mode: 'model_calibrated' | 'esti
         case 'arc':
           includePage(target(geometry.center), geometry.radius * scale)
           entities.push({ ...common, type: 'arc', center: target(geometry.center), radius: geometry.radius * scale,
-            start_angle: -geometry.endAngle, end_angle: -geometry.startAngle }); break
+            start_angle: targetAngle(geometry.endAngle), end_angle: targetAngle(geometry.startAngle) }); break
         case 'polyline': {
           const points = geometry.points.map(target)
           points.forEach((point) => { includePage(point) })
@@ -137,7 +155,7 @@ export function restoreManifest(review: Review, mode: 'model_calibrated' | 'esti
         case 'text':
           includePage(target(geometry.insert))
           entities.push({ ...common, type: 'text', insert: target(geometry.insert), text: geometry.value,
-            height: geometry.height * scale, rotation: -geometry.rotation }); break
+            height: geometry.height * scale, rotation: targetAngle(geometry.rotation) }); break
       }
     }
     const pageDimensions = ntsPages.has(page.id) ? [] : dimensions.filter(item =>
@@ -157,7 +175,7 @@ export function restoreManifest(review: Review, mode: 'model_calibrated' | 'esti
       const source = { ...dimension.sourceRegion,
         ...(dimension.featureAssociation ? { featureAssociation: dimension.featureAssociation } : {}) }
       const common = { id: dimension.id, layer: 'DIMENSIONS', start: target(start), end: target(end),
-        base: target([(left + right) / 2, (top + bottom) / 2]), angle: -direction,
+        base: target([(left + right) / 2, (top + bottom) / 2]), angle: targetAngle(direction),
         ...(mode === 'model_calibrated' ? { expected } : {}), source }
       if (dimension.kind === 'diameter') {
         const targetId = dimension.featureAssociation?.annotationTarget
@@ -165,8 +183,17 @@ export function restoreManifest(review: Review, mode: 'model_calibrated' | 'esti
         if (!targetId || !targetEntity || (targetEntity.geometry.type !== 'circle' && targetEntity.geometry.type !== 'arc')) {
           throw new Error(`直径尺寸 ${dimension.id} 缺少目标圆或孔组图元。`)
         }
+        const midpoint: Point = [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2]
+        if (mode === 'model_calibrated') {
+          const { center, radius } = targetEntity.geometry
+          const centerError = Math.hypot(midpoint[0] - center[0], midpoint[1] - center[1])
+          const radiusError = Math.abs(Math.hypot(end[0] - start[0], end[1] - start[1]) / 2 - radius)
+          if (Math.max(centerError, radiusError) > Math.max(1, radius) * 1e-6) {
+            throw new Error(`直径尺寸 ${dimension.id} 的测量点与目标圆不一致，请核对圆心和直径。`)
+          }
+        }
         entities.push({ ...common, type: 'diameter_dimension', targetId,
-          center: target([(start[0] + end[0]) / 2, (start[1] + end[1]) / 2]) })
+          center: target(midpoint) })
       } else if (dimension.kind === 'linear') {
         entities.push({ ...common, type: 'linear_dimension' })
       }

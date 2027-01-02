@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { maiyulaoCli, maiyulaoVersion } from '../src/maiyulao-runtime.ts'
+import { desktopCadVersion, maiyulaoCli, maiyulaoVersion } from '../src/maiyulao-runtime.ts'
 
 const executable = 'maiyulao-cad.exe'
 const binary = strToU8('fixture CLI')
@@ -13,13 +13,13 @@ const archiveHash = '0bd060951936fa8ce079e86a6947e1fcd0e350d5b800d849c12c09cc938
 const binaryHash = 'ac654cd2b856bda2101a18d03e5d6d46ad41b0eb80f43624fc819c2c93e1a2f6'
 const releaseHashes = new Map<string, string>()
 
-vi.mock('node:fs/promises', async original => {
+vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>()
   return { ...fs, rename: vi.fn(fs.rename) }
 })
 
 // Only the exact fixture bytes stand in for the two pinned upstream artifacts.
-vi.mock('node:crypto', async original => {
+vi.mock('node:crypto', async (original) => {
   const crypto = await original<typeof import('node:crypto')>()
   return {
     ...crypto,
@@ -60,15 +60,29 @@ beforeEach(async () => {
   }
 })
 
+it('runs only the bundled kernel in packaged Electron, including when the old cache exists', async () => {
+  await mkdir(target, { recursive: true })
+  await writeFile(exe, binary)
+  vi.stubGlobal('process', { ...process, defaultApp: false, resourcesPath: root })
+  expect(desktopCadVersion()).toBe('14.0.0')
+  await expect(install()).rejects.toMatchObject({ code: 'MAIYULAO_EXECUTABLE' })
+  const folder = join(root, 'halv', 'maiyulao')
+  await mkdir(folder, { recursive: true })
+  await writeFile(join(folder, executable), binary)
+  await expect(install()).resolves.toBe(join(folder, executable))
+  expect(download).not.toHaveBeenCalled()
+})
+
 it('installs the pinned Windows release alongside the previous version and reuses it offline', async () => {
   const old = join(root, 'maiyulao-13.1.0')
   await mkdir(old, { recursive: true })
   await writeFile(join(old, executable), 'previous CLI')
   expect(maiyulaoVersion).toBe('13.4.0')
-  await expect(install()).resolves.toBe(exe)
+  const signal = new AbortController().signal
+  await expect(install(signal)).resolves.toBe(exe)
   expect(download).toHaveBeenCalledWith(
     'https://github.com/daugf2527/maiyulao-cad/releases/download/v13.4.0/maiyulao-cad-v13.4.0-windows-x86_64.zip',
-    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    expect.objectContaining({ signal }),
   )
   expect(await readFile(exe)).toEqual(Buffer.from(binary))
   expect(await readFile(join(target, 'runtime.dat'), 'utf8')).toBe('data')
@@ -193,10 +207,10 @@ it('rejects an already cancelled caller even on a cache hit', async () => {
 })
 
 it('lets a waiting caller cancel independently of the download', async () => {
-  const started = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<undefined>()
   const pending = Promise.withResolvers<Response>()
   download.mockImplementationOnce(() => {
-    started.resolve()
+    started.resolve(undefined)
     return pending.promise
   })
   const first = install()
@@ -214,11 +228,12 @@ it('lets a waiting caller cancel independently of the download', async () => {
 })
 
 it('allows an immediate retry after cancelling the first download', async () => {
-  const started = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<undefined>()
   download.mockImplementationOnce((_url, options) => new Promise((_resolve, reject) => {
-    const signal = options!.signal!
-    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
-    started.resolve()
+    const signal = options?.signal
+    if (!signal) throw new Error('Missing download signal')
+    signal.addEventListener('abort', () => { reject(new DOMException('Cancelled', 'AbortError')) }, { once: true })
+    started.resolve(undefined)
   }))
   const controller = new AbortController()
   const first = install(controller.signal)

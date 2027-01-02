@@ -91,13 +91,15 @@ docker build -t halv-cad-environment:local .
 ## 发布 Windows 更新
 
 
-升级已有数据库时，先重新执行可重复运行的 `sql/cad_hermes_desktop.sql`。新版本记录发布账号，旧记录的作者显示为「未记录」。列表显示最近一次上架、下架的时间，下架版本从桌面自动更新清单中移除。管理员仍可在版本列表手动下载安装包。
+升级已有数据库时，先重新执行可重复运行的 `sql/cad_hermes_desktop.sql`。新版本记录发布账号，旧记录的作者显示为「未记录」。列表显示最近一次上架、下架的时间。下架版本从公开安装包目录移除。
 
 安装包下载交由浏览器管理。内置安装包静态路径支持 HTTP `Range` 字节分段，请求指定区间时返回 `206 Partial Content`，浏览器可以从已下载的字节位置继续。代理或外部安装包服务须保留 `Range`、`If-Range` 及 `206`、`Content-Range` 响应语义。
 
-HALV CAD 客户端从 `0.0.1` 起独立编号。每次正式发布前，将 `cad-hermes/apps/desktop/scripts/desktop-release-environment.mjs` 中的 `HALV_CAD_VERSION` 补丁位加 1，依次使用 `0.0.2`、`0.0.3`。旧版 `0.2.3-alpha.*` 的版本排序高于新版本线，首次切换需手动安装。旧版仍在线时，更新清单将继续优先提供旧版，切换时需在版本管理中将旧版本下架。
+HALV CAD 客户端从 `0.0.1` 起独立编号。每次正式发布前，将 `cad-hermes/apps/desktop/scripts/desktop-release-environment.mjs` 中的 `HALV_CAD_VERSION` 补丁位加 1。手动安装版只比较正式版本。旧版 `0.2.3-alpha.*` 用户首次切换到正式版需手动下载安装。
 
-在「桌面端管理 → 版本管理 → 发布版本」填写与安装包一致的正式版本号，选择已签名的 Windows EXE（最大 1 GB），点击「上传并发布」。后台保存安装包并自动生成 HTTP 下载地址、SHA-512 和文件大小。每个版本号只能发布一次，更新清单提供已发布的最高版本。首次发布前，已授权的更新请求返回 HTTP 204。桌面沿用内置发布者身份和 SHA-512 校验。下载请求无需携带桌面授权码。
+在「桌面端管理 → 安装包管理」点击「上传安装包」，填写与安装包一致的正式版本号，选择 Windows EXE（最大 1 GB），点击「上传并上架」。后台保存安装包并记录下载地址、SHA-512 和文件大小。每个版本号只能发布一次。
+
+手动安装版从 0.0.5 起查询公开安装包目录，选择比本机更高的正式版本并提示下载。下载交由浏览器，完成后由用户退出 HALV CAD 并运行安装包。0.0.4 及更早版本需先从下载页升级。当前的 `latest.yml` 接口返回 HTTP 204。
 
 ## 三维建模
 
@@ -118,7 +120,7 @@ $env:HALV_PARAMETRIC_MODELING_HOME = (Get-Location).Path
 
 需要导出 STEP 等开放格式时，安装 `requirements-occt.txt`。上游 v2.2.0 在 Windows 的 MCP 模式下会把标准输入传给 OCCT 子进程，导致导出超时。在执行器仓库根目录运行 `git apply <HALV 仓库路径>/cad-hermes/skills/parametric-modeling-occt-stdin.patch`，再启动客户端。技能 ZIP 仍只包含该技能目录内的文件。
 
-安装包存放在 `ruoyi.profile` 的 `desktop-installers` 子目录，部署时将该目录放在持久卷。正式部署设置 `CAD_DESKTOP_DOWNLOAD_ORIGIN` 为客户端能够访问的 HTTP 源地址，并让该地址提供 `/profile/desktop-installers/` 下载。本机默认 `http://127.0.0.1:8080`。若管理 API 前面有代理，上传请求限制至少为 1025 MB，并为大文件配置足够的传输时间。
+安装包存放在 `ruoyi.profile` 的 `desktop-installers` 子目录，部署时将该目录放在持久卷。正式部署将 `CAD_DESKTOP_DOWNLOAD_ORIGIN` 设为客户端查询安装包目录所用的 HTTPS 源，协议、主机和端口必须一致，并提供 `/profile/desktop-installers/` 下载。更改部署配置后重新创建 API 容器，发布后从公开目录核对新版地址并验证分段下载。该配置用于新上传的安装包，已发布记录中的地址需单独核对。本机默认 `http://127.0.0.1:8080`。若管理 API 前面有代理，上传请求限制至少为 1025 MB，并为大文件配置足够的传输时间。
 # 本地管理后台 API 联调
 
 管理前端开发服务器默认代理到 `http://127.0.0.1:8080`。需要联调其他本地 API 实例时，可在启动 Vite 前设置 `CAD_HERMES_ADMIN_API_URL`，例如 `http://127.0.0.1:18085`。该变量只影响开发代理，不进入前端构建产物。
@@ -230,3 +232,28 @@ Excel 有新增、待复验或停用号时附「改版清单」，按显示号�
 | `POST /cad/desktop/drawing-archive/{id}` | multipart 可附 `ruleUsage` JSON，含范围、`releaseId`、`version`、`side`。命中时核对租户、版号和原尺寸，未命中时发布 ID 为空、版号为 0。图版和引用在同一事务归档。 |
 
 管理端分页使用 `pageNum`、`pageSize`（1～50）。写操作携带 UUID 格式的 `requestId`。网络中断原样重试，收到 409 先刷新核对原件、冲突或基准版本。
+# CAD 技能意图路由
+
+在桌面管理端「技能发布 → 技能意图路由」维护技能组路由说明、成员技能版本和自动路由开关。草稿仅供管理员编辑和预览。发布绑定精确技能包版本，撤回后停止新自动路由。回滚将发布指针切换到指定修订，保留当前草稿。已上架过的版本在升级后仍可由发布中的组引用。手动下架某版本后，该版本停止参与路由。桌面端要求技能本机已启用且版本兼容。
+
+## 首次部署
+
+1. 备份数据库，执行 sql/cad_hermes_skill_releases.sql。该脚本创建技能发布历史和技能组修订表，并保留原技能包接口及记录。
+2. 重新构建并部署 ruoyi-admin 后端和 ruoyi-ui 管理端。只更新后端 JAR 不会带上管理页面。
+3. 构建和发布新版 Windows 桌面端，使其带有动态技能目录同步、精确版本下载和语义路由入口。现有桌面版本继续使用旧技能目录和手动入口。
+4. 管理员打开技能意图路由，编辑默认技能组的典型任务、排除场景、组级和成员级自动路由及精确版本。确认成员工具已由客户端注册后发布。
+5. 新设备安装正式桌面端、激活并在技能页启用相应技能。技能启用状态保存在本机，换电脑后需在新设备启用。在线发布目录刷新后，桌面端会下载并校验自动路由需要的技能版本。
+
+## 接口
+
+| 路径 | 用途 |
+| --- | --- |
+| GET /cad/manage/skill-groups | 管理员读取草稿、当前发布修订和历史修订。 |
+| GET /cad/manage/skill-groups/{id}/revisions/{revision} | 读取指定修订或预览。 |
+| PUT /cad/manage/skill-groups/{id} | 保存不可变草稿修订。 |
+| POST /cad/manage/skill-groups/{id}/revisions/{revision}/publish | 校验并发布草稿修订。 |
+| POST /cad/manage/skill-groups/{id}/revisions/{revision}/rollback | 恢复指定历史修订的发布状态。 |
+| POST /cad/manage/skill-groups/{id}/withdraw | 撤回当前发布修订。 |
+| GET /cad/desktop/skill-catalog | 设备鉴权获取发布的技能组与精确技能版本。 |
+
+桌面端目录同步和设备验收必须使用已部署的新客户端。新组和新成员默认关闭自动路由。启用前先用自然语言验证命中、近邻排除、旧目录拒绝及宿主工具权限；目前生产服务器部署和干净电脑验收需在发布窗口完成。

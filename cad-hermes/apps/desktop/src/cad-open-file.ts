@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 import { logCadRequest } from './cad-request-log.ts'
 import { cadRunningInstanceScript } from './cad-running-instance.ts'
 
-const findAutoCad2019 = String.raw`
+const findAutoCad = String.raw`
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 ${cadRunningInstanceScript}
@@ -28,24 +28,27 @@ if ($null -ne $cad) {
   exit 0
 }
 $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
-$release = $base.OpenSubKey('SOFTWARE\Autodesk\AutoCAD\R23.0')
-if ($null -eq $release) { exit 0 }
-foreach ($name in $release.GetSubKeyNames()) {
-  $product = $release.OpenSubKey($name)
-  $location = $product.GetValue('AcadLocation')
-  if (!$location) { $location = $product.GetValue('InstallLocation') }
-  if ($location -isnot [string] -or $location -notmatch '^[A-Za-z]:[\\/]') { continue }
-  $exe = [IO.Path]::Combine($location, 'acad.exe')
-  if (![IO.File]::Exists($exe)) { continue }
-  $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
-  if ($version.FileVersion -match '^R?23\.0(?:\.|$)') {
-    Write-Output $exe
-    break
+foreach ($version in @('23.0', '26.0')) {
+  $release = $base.OpenSubKey('SOFTWARE\Autodesk\AutoCAD\R' + $version)
+  if ($null -eq $release) { continue }
+  foreach ($name in $release.GetSubKeyNames()) {
+    $product = $release.OpenSubKey($name)
+    if ($null -eq $product) { continue }
+    $location = $product.GetValue('AcadLocation')
+    if (!$location) { $location = $product.GetValue('InstallLocation') }
+    if ($location -isnot [string] -or $location -notmatch '^[A-Za-z]:[\\/]') { continue }
+    $exe = [IO.Path]::Combine($location, 'acad.exe')
+    if (![IO.File]::Exists($exe)) { continue }
+    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+    if ($info.FileVersion -match ('^R?' + [regex]::Escape($version) + '(?:\.|$)')) {
+      Write-Output $exe
+      exit 0
+    }
   }
 }
 `
 
-/** Open in the running AutoCAD 2019 instance, or launch the installed editor when absent. */
+/** Open in a running AutoCAD instance, or launch a supported installed editor. */
 export async function openDownloadedCad(path: string): Promise<void> {
   if (!win32.isAbsolute(path) || !['.dxf', '.dwg'].includes(win32.extname(path).toLowerCase())) {
     throw new Error('Only absolute DXF and DWG paths are supported')
@@ -59,14 +62,16 @@ export async function openDownloadedCad(path: string): Promise<void> {
   logCadRequest('cad_file_open_started', { requestId, path })
   try {
     const { stdout } = await promisify(execFile)(win32.join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
-      ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(findAutoCad2019, 'utf16le').toString('base64')],
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(findAutoCad, 'utf16le').toString('base64')],
       { timeout: 30_000, windowsHide: true, encoding: 'utf8', env: { ...process.env, HALV_CAD_OPEN_FILE: path } })
     const executable = stdout.trim()
     if (executable === 'attached') {
       logCadRequest('cad_file_open_attached', { requestId, path, durationMs: Math.round(performance.now() - started) })
       return
     }
-    if (!win32.isAbsolute(executable)) throw new Error('未找到已安装的 AutoCAD 2019')
+    if (!win32.isAbsolute(executable) || win32.basename(executable).toLowerCase() !== 'acad.exe') {
+      throw new Error('未找到已安装的 AutoCAD 2019 或 2027')
+    }
     const child = spawn(executable, [path], { cwd: win32.dirname(executable), detached: true, stdio: 'ignore' })
     await new Promise<void>((resolve, reject) => {
       child.once('spawn', resolve)
@@ -77,6 +82,6 @@ export async function openDownloadedCad(path: string): Promise<void> {
   } catch (error) {
     logCadRequest('cad_file_open_failed', { requestId, path, errorType: String(error) })
     const message = error instanceof Error ? error.message : String(error)
-    throw new Error(`无法启动 AutoCAD 2019：${message}。文件已保存至 ${path}`, { cause: error })
+    throw new Error(`无法启动 AutoCAD：${message}。文件已保存至 ${path}`, { cause: error })
   }
 }

@@ -107,6 +107,23 @@ it('普通法兰端视和全剖分两轮补齐首孔方向、厚度后才开放�
   expect([...saved.values()].map(files => files.flange?.recipe)).toEqual([recipe])
 })
 
+it.each(['把圆柱沉孔大径改为32', '把第一组圆柱沉孔直径改为32'])('主组改版只更新圆柱沉孔直径 %s', async (text) => {
+  const { submit, saved } = await conversation()
+  const counterbore = { diameter: 30, depth: 6, face: 'front' }
+  const recipe = { ...flange, thickness: 24, counterbore }
+  await submit(section + '正面圆柱沉孔 Ø30 深 6，法兰厚度24。', manifest({ flange: recipe }))
+  const [parentId] = saved.keys()
+  const base = { parentId, holeCount: flange.holeCount }
+  const updated = { ...counterbore, diameter: 32 }
+  const result = await submit(text, manifest({ flange: base }), manifest({ flange: { ...base, holeDiameter: 32 } }),
+    manifest({ flange: { ...base, counterbore: updated } }))
+  expect(result.errors).toEqual(['CAD_ROUTE_MISMATCH', 'CAD_ROUTE_MISMATCH', undefined])
+  expect(saved.size).toBe(2)
+  expect([...saved.values()].at(-1)?.flange).toEqual({
+    drawingId: parentId, parentId, recipe: { ...recipe, counterbore: updated },
+  })
+})
+
 it.each([true, false])('revises the same full section with thickness supplied initially: %s', async (initial) => {
   const { submit, saved } = await conversation()
   const request = section + '背面圆柱沉孔 Ø28 深 6。'

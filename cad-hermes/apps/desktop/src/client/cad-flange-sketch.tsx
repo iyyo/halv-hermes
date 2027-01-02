@@ -78,16 +78,18 @@ export function FlangeSketch(props: SketchProps) {
  * @param props Valid draft before submission.
  * @returns A read-only end view. Selection and feedback belong to the saved version.
  */
-export function FlangeEndPreview({ recipe, targetIndex, view }: {
+export function FlangeEndPreview({ recipe, targetIndex, view, title: customTitle, defaultOpen = false }: {
   recipe: FlangeRecipe
   targetIndex?: number | null
   view?: FlangeSectionView
+  title?: string
+  defaultOpen?: boolean
 }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(defaultOpen)
   const toggle = useCallback(() => { setOpen(value => !value) }, [])
   const lang = document.documentElement.lang
   const zh = !lang || lang.startsWith('zh')
-  const title = zh ? '改图预览 · 端视图' : 'Preview · End view'
+  const title = customTitle ?? (zh ? '改图预览 · 端视图' : 'Preview · End view')
   if (view?.position) {
     const selected = view.position.targetId ?? ''
     return <PositionPreview recipe={recipe} view={view} feature="position" selected={selected}>

@@ -17,13 +17,12 @@ def is_page_frame(bounds, width, height):
             min(margins) <= minimum_margin)
 
 
-def is_page_frame_segment(bounds, width, height, length):
-    if length < max(10.0, min(width, height) * 0.03):
-        return False
+def is_page_frame_segment(bounds, width, height):
     left, bottom, right, top = bounds
     edge = max(24.0, min(width, height) * 0.04)
-    on_edge = min(left, bottom, width - right, height - top) <= edge
-    return on_edge and (right - left <= edge or top - bottom <= edge)
+    # Short profile edges near a crop margin can also be competing matches.
+    return ((right - left >= width * 0.85 and (top <= edge or bottom >= height - edge)) or
+            (top - bottom >= height * 0.85 and (right <= edge or left >= width - edge)))
 
 
 def _midpoint(segment):
@@ -166,8 +165,8 @@ def _view(view_id, role, bounds, segment_indices, contour_indices, confidence,
           needs_confirmation, reason, transform=None, status='located'):
     view = {
         'id': view_id, 'role': role, 'bounds': bounds,
-        'segmentIndices': sorted(set(segment_indices)),
-        'contourIndices': sorted(set(contour_indices)),
+        'segmentIndices': list(dict.fromkeys(segment_indices)),
+        'contourIndices': list(dict.fromkeys(contour_indices)),
         'confidence': round(confidence, 9), 'needsConfirmation': needs_confirmation,
         'reason': reason, 'status': status,
     }
@@ -177,7 +176,7 @@ def _view(view_id, role, bounds, segment_indices, contour_indices, confidence,
     return view
 
 
-def partition_pdf_views(segments, contours, page_size, anchor, geometry):
+def partition_pdf_views(segments, contours, page_size, anchor, geometry, profile=None):
     """Find the drawing body around the anchored end view and split review candidates."""
     width, height = page_size
     anchor_center = tuple(anchor['pdfCenter'])
@@ -197,8 +196,20 @@ def partition_pdf_views(segments, contours, page_size, anchor, geometry):
                  cell_size * 3)
     end_indices = [index for index in body_indices
                    if _segment_near(segments[index], anchor_center, radius)]
-    section_indices = [index for index in body_indices if index not in set(end_indices)]
-    hatch = _hatch_component(segments, section_indices)
+    end_set = set(end_indices)
+    section_indices = [index for index in body_indices if index not in end_set]
+    hatch = None
+    # A failed multi-loop projection must not be accepted again by bounding-box fitting.
+    require_profile = (anchor.get('method') == 'vector-hole-pattern' and
+                       len(geometry.get('sectionView', {}).get('regions', [])) >= 2)
+    if require_profile and not profile:
+        section_indices = []
+    elif profile:
+        section_indices = profile.segments
+        body_indices = sorted(set(body_indices).union(section_indices))
+        body_bounds = _merge_bounds([_segment_bounds(segments[index]) for index in body_indices])
+    else:
+        hatch = _hatch_component(segments, section_indices)
     if hatch:
         core_bounds, _ = hatch
         hatch_bounds = [core_bounds[0] - 8, core_bounds[1] - 8,
@@ -227,14 +238,20 @@ def partition_pdf_views(segments, contours, page_size, anchor, geometry):
                          if section_indices and section_bounds_in_model else
                          transform if section_indices and
                          (section_model_geometry.get('segments') or section_model_geometry.get('regions')) else None)
-    section_status = 'located' if section_transform is not None else 'unresolved'
-    if section_transform is None:
+    if profile:
+        section_transform = transform
+        section_reason = '侧视轮廓与连接端按同一比例投影，闭合边界已核对，材料和剖切关系待确认。'
+    elif require_profile:
+        section_reason = '未能逐边核实同页侧视轮廓的完整性、唯一性和可见性，请对照原图。'
+    elif section_transform is None:
         section_reason = '当前没有足够的独立剖视几何或等比例坐标依据，保留待确认状态。'
     elif hatch:
         section_reason = '剖视候选由斜线填充簇定位，需按轮廓和标注核对。'
     else:
         section_reason = '剖视候选由主图区域扣除端视候选得到，需按轮廓和标注核对。'
+    section_status = 'located' if section_transform is not None else 'unresolved'
     projected_section_indices = section_indices if section_transform is not None else []
+    section_contours = profile.contours if profile else contours_in(section_bounds)
     views = [
         _view('drawing-body', 'drawing-body', body_bounds, body_indices,
               contours_in(body_bounds), 0.86, True, '主图候选由锚点附近的矢量线群确定。'),
@@ -243,7 +260,7 @@ def partition_pdf_views(segments, contours, page_size, anchor, geometry):
                            anchor_center[0] + radius, anchor_center[1] + radius]),
               float(anchor.get('confidence', 0)), True, '端视同心圆锚点，仍需确认视图归属。', transform),
         _view('section-view', 'section', section_bounds, projected_section_indices,
-              contours_in(section_bounds) if section_transform is not None else [],
+              section_contours if section_transform is not None else [],
               0.68 if hatch else 0.54, True,
               section_reason, section_transform, status=section_status),
         _view('front-view', 'front-view', section_bounds, [], [], 0.12, True,
@@ -252,11 +269,17 @@ def partition_pdf_views(segments, contours, page_size, anchor, geometry):
     return views
 
 
-def select_pdf_view_evidence(segments, contours, views, limit=5000):
+def select_pdf_view_evidence(segments, contours, views, limit=5000, profile=None):
     body = next((view for view in views if view['id'] == 'drawing-body'), None)
-    selected = (body['segmentIndices'] if body else list(range(len(segments))))[:limit]
+    selected = body['segmentIndices'] if body else list(range(len(segments)))
+    contour_indices = sorted({index for view in views for index in view['contourIndices']})
+    if profile:
+        # Keep the unique one-to-one matches in DWG order, ahead of contextual paths.
+        selected = list(dict.fromkeys([*profile.segments, *selected]))
+        contour_indices = list(dict.fromkeys([*profile.contours, *contour_indices]))
+    selected = selected[:limit]
+    contour_indices = contour_indices[:64]
     segment_map = {old: new for new, old in enumerate(selected)}
-    contour_indices = sorted({index for view in views for index in view['contourIndices']})[:64]
     contour_map = {old: new for new, old in enumerate(contour_indices)}
     selected_views = []
     for view in views:

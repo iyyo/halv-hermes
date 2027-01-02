@@ -1,33 +1,18 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import './cad-menu-animation.fixture.ts'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { inspectionSheet } from '../src/cad-inspection-contract.ts'
 import { measurementDesignOf, measurementRequest } from '../src/cad-measurement-contract.ts'
 import { stemInspection, stemRecipe } from '../src/cad-stem-manifest.ts'
 import { LocalCadProgress, type LocalCadApi } from '../src/client/cad-local-progress.tsx'
-import { click, jobId, ticketId, workspaceApi } from './cad-flange-workspace.fixture.ts'
+import { click, jobId, openDrawingAttachments, ticketId, workspaceApi } from './cad-flange-workspace.fixture.ts'
 
 const cadDrawing = workspaceApi()
 const sessionId = 'stem-progress'
 const reading = '实测值 (μm)'
 const scope = { operation: '磨削', batch: 'B-1', piece: '02' }
-const needsAnimate = !('animate' in Element.prototype)
-
-beforeEach(() => {
-  if (needsAnimate) Object.defineProperty(Element.prototype, 'animate', { configurable: true, value() {
-    const animation = {
-      onfinish: null as (() => void) | null, playState: 'finished', finished: Promise.resolve(),
-      cancel() { animation.onfinish = null },
-      finish() { animation.onfinish?.() },
-    }
-    queueMicrotask(() => { animation.finish() })
-    return animation
-  } })
-})
-afterEach(() => {
-  if (needsAnimate) Reflect.deleteProperty(Element.prototype, 'animate')
-})
 
 function revision(versionId: string, value: number) {
   const recipe = stemRecipe.parse({ units: 'mm', segments: [
@@ -63,6 +48,7 @@ async function mount() {
   } })
   cadDrawing.mockResolvedValueOnce({ drawings: [original.drawing], uploads: [] })
   const view = render(<LocalCadProgress sessionId={sessionId} conversation={host} />)
+  await openDrawingAttachments()
   await screen.findByRole('button', { name: '检验特性' })
   expect(cadDrawing).toHaveBeenCalledExactlyOnceWith({ action: 'local-history', sessionId })
   const publish = async (event: Parameters<Listener>[0]) => {
@@ -165,6 +151,7 @@ it('进度中切会话清除实测草稿，旧会话的完成事件不影响新�
   await publish(progress)
   cadDrawing.mockResolvedValueOnce(revised.drawing)
   view.rerender(<LocalCadProgress sessionId="other" />)
+  await openDrawingAttachments()
   await screen.findByRole('button', { name: '检验特性' })
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.queryByLabelText(reading)).toBeNull()

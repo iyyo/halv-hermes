@@ -273,7 +273,7 @@ export function AppFrame({
   const onRightbarDrag = useCallback((dx: number) => {
     actions.setRightbar(rightbarBase.current - dx)
   }, [actions])
-  const desktopBrand = '__HALV_CAD_DESKTOP__' in window ? 'HALV CAD' : undefined
+  const desktopBrand = document.documentElement.dataset.halvProduct
   const productTitle = desktopBrand ?? process.env.DSH_CLIENT_TITLE ?? t('brand.localBuild')
   // The rendered template lets the grid solve the squeeze natively: the centre
   // declares its protected minimum and the right column bids up to the clamped

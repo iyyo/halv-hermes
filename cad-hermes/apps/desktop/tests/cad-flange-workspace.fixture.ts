@@ -44,3 +44,10 @@ export function button(name: string) {
 export function click(name: string) {
   fireEvent.click(button(name))
 }
+
+/** Open the completed drawing controls when the conversation enters collapsed. */
+export async function openDrawingAttachments() {
+  const trigger = await screen.findByRole('button', { name: '图纸与附件' })
+  if (trigger.getAttribute('aria-expanded') === 'false') fireEvent.click(trigger)
+  return trigger
+}

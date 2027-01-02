@@ -43,6 +43,18 @@ ManifestDPIAware true
     Quit
   ${EndIf}
   !insertmacro setInstallModePerUser
+  ; Offer relocation only for the old HALV default. An explicit /D always wins.
+  !ifdef APP_ID
+    ${If} "${APP_ID}" == "com.halv.cad.manual"
+    ${OrIf} "${APP_ID}" == "com.halv.cad.local"
+      ${If} $INSTDIR == "$LOCALAPPDATA\Programs\@deepseek-aidsh-desktop"
+        !insertmacro GetDParameter $R0
+        ${If} $R0 == ""
+          StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${APP_FILENAME}"
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+  !endif
   StrCpy $hasPerMachineInstallation 0
   StrCpy $hasPerUserInstallation 1
   StrCpy $InstallerPath $INSTDIR

@@ -3,8 +3,15 @@ import { z } from 'zod'
 const value = z.union([z.string().min(1).max(8000), z.number(), z.boolean(), z.array(z.string().min(1)).max(256)])
 const options = z.record(z.string(), value)
 const direct = z.enum(['inspect', 'stats', 'query', 'measure', 'render', 'audit', 'diff', 'annotate', 'doctor'])
+const pdfImport = z.strictObject({
+  format: z.enum(['dwg', 'dxf']).default('dxf'),
+  page: z.int().positive().default(1),
+  mode: z.enum(['recover', 'visual']).default('recover'),
+  scale: z.union([z.enum(['auto', 'paper']), z.number().positive()]).default('auto'),
+})
 export const requestSchema = z.discriminatedUnion('operation', [
   z.object({ operation: direct, optionsJson: z.string().max(24000).default('{}').transform(text => options.parse(JSON.parse(text))) }),
+  z.object({ operation: z.literal('import-pdf'), optionsJson: z.string().max(24000).default('{}').transform(text => pdfImport.parse(JSON.parse(text))) }),
   z.object({ operation: z.literal('dts') }),
   z.object({ operation: z.literal('cad_eval'), code: z.string().trim().min(1).max(128_000),
     files: z.enum(['none', 'single', 'pair', 'multiple']).default('single') }),
@@ -31,8 +38,14 @@ export function command(request: CadRequest, inputs: string[]) {
   const op = request.operation
   if (op === 'cad_eval') return ['eval', '-', '--workspace', '.', '--json']
   if (op === 'dts') return ['eval', '--dts']
+  if (op === 'import-pdf') {
+    const { page, format, mode, scale } = request.optionsJson
+    const file = inputs[0]
+    if (!file || !/\.pdf$/iu.test(file)) throw new Error('请选择 PDF 图纸。')
+    return [op, '--json', file, '--out', 'output.' + format, '--page', String(page), '--mode', mode, '--scale', String(scale)]
+  }
   const opts = { ...request.optionsJson }
-  const args: string[] = [op, '--json']
+  const args: string[] = [op === 'stats' ? 'measure' : op, '--json']
   if (op === 'doctor') return args
   if (!inputs[0]) throw new Error('缺少图纸。')
   if (op === 'diff') args.push(...inputs)

@@ -7,21 +7,48 @@ import type { ProjectionEdit as ConnectionProjectionEdit, SectionBindingEdit, Se
 import type { PrecisionEdit } from './cad-precision-row.tsx'
 
 type Drafts = Map<string, Map<string, PrecisionEdit>>
-type ConnectionEdit = ProjectionEdit | SectionBindingEdit | SectionRegionEdit | ConnectionProjectionEdit | InspectionOperation
+type ReviewEdit = ProjectionEdit | SectionBindingEdit | SectionRegionEdit | ConnectionProjectionEdit
 export type ReviewSaving = 'dimensions' | 'projection' | 'section' | 'inspection'
 type Removed = { jobId: string; revision: number; names: string }
 type BooleanRef = { current: boolean }
 
-function isSectionBindingEdit(change: ConnectionEdit): change is SectionBindingEdit {
-  return typeof change === 'object' && 'handle' in change
+function decisionRequest(edit: ReviewEdit) {
+  if ('handle' in edit) return { action: 'precision-section-binding-save', ...edit } as const
+  if ('regionId' in edit) return { action: 'precision-section-region-save', ...edit } as const
+  if ('evidenceFingerprint' in edit) return { action: 'precision-projection-save', ...edit } as const
+  return { action: 'precision-view-save', ...edit } as const
 }
 
-function isSectionRegionEdit(change: ConnectionEdit): change is SectionRegionEdit {
-  return typeof change === 'object' && 'regionId' in change
-}
-
-function isConnectionProjectionEdit(change: ConnectionEdit): change is ConnectionProjectionEdit {
-  return typeof change === 'object' && 'evidenceFingerprint' in change && 'id' in change
+function matchesReceipt(next: PrecisionReview, request: ReturnType<typeof decisionRequest>) {
+  const cleared = request.status === 'pending'
+  switch (request.action) {
+    case 'precision-section-binding-save': {
+      const rows = next.sectionBindingDecisions?.filter(item => item.handle === request.handle) ?? []
+      if (cleared) return rows.length === 0
+      const [saved] = rows
+      return rows.length === 1 && saved?.status === request.status &&
+        saved.evidenceFingerprint === request.evidenceFingerprint && saved.candidateIndex === request.candidateIndex
+    }
+    case 'precision-section-region-save': {
+      const rows = next.sectionRegionDecisions?.filter(item => item.regionId === request.regionId) ?? []
+      if (cleared) return rows.length === 0
+      const [saved] = rows
+      return rows.length === 1 && saved?.status === request.status &&
+        saved.evidenceFingerprint === request.evidenceFingerprint && saved.candidateIndex === request.candidateIndex &&
+        saved.category === request.category
+    }
+    case 'precision-projection-save': {
+      const rows = next.projectionDecisions?.filter(item => item.id === request.id) ?? []
+      if (cleared) return rows.length === 0
+      const [saved] = rows
+      return rows.length === 1 && saved?.status === request.status && saved.evidenceFingerprint === request.evidenceFingerprint
+    }
+    case 'precision-view-save': {
+      const rows = next.viewDecisions?.filter(item => item.id === request.id) ?? []
+      if (cleared) return rows.length === 0
+      return rows.length === 1 && rows[0]?.status === request.status
+    }
+  }
 }
 
 function sameDecisions(actual: PrecisionDecision[], expected: PrecisionDecision[]) {
@@ -34,14 +61,14 @@ function sameDecisions(actual: PrecisionDecision[], expected: PrecisionDecision[
 }
 
 type SaveArgs = {
-  review?: PrecisionReview
+  review?: PrecisionReview | undefined
   loading: boolean
   invalid: boolean
-  edits?: Map<string, PrecisionEdit>
+  edits?: Map<string, PrecisionEdit> | undefined
   decisions: PrecisionDecision[]
   sessionId: string
   key: string
-  jobId?: string
+  jobId?: string | undefined
   setReviews: Dispatch<SetStateAction<PrecisionReview[]>>
   setDrafts: Dispatch<SetStateAction<Drafts>>
   setSaving: Dispatch<SetStateAction<ReviewSaving | undefined>>
@@ -50,69 +77,36 @@ type SaveArgs = {
   writing: BooleanRef
 }
 
-export async function savePrecisionReview(args: SaveArgs, change?: ConnectionEdit) {
+export async function savePrecisionReview(args: SaveArgs, change?: ReviewEdit | InspectionOperation) {
   const { review, loading, invalid, edits, decisions, sessionId, key, jobId, setReviews, setDrafts,
     setSaving, setSaveFailure, setRemoved, writing } = args
-  if (!review || writing.current || loading || !jobId) return false
+  if (!review || writing.current || loading || !jobId || review.jobId !== jobId) return false
   if (!change && (invalid || !edits || !decisions.length)) return false
   const { revision } = review
   writing.current = true
-  const sectionBinding = change && isSectionBindingEdit(change) ? change : undefined
-  const sectionRegion = change && isSectionRegionEdit(change) ? change : undefined
-  const connectionProjection = change && isConnectionProjectionEdit(change) ? change : undefined
-  const projection = change && typeof change === 'object' && !sectionBinding && !sectionRegion && !connectionProjection ? change : undefined
-  setSaving(typeof change === 'function' ? 'inspection' : sectionBinding ? 'section' : projection ? 'projection' : 'dimensions')
-  if (!change) setSaveFailure(undefined)
   try {
     let next: PrecisionReview
     if (typeof change === 'function') {
+      setSaving('inspection')
       const result = await change()
       if (!result) return true
       next = result
+    } else if (change) {
+      const request = decisionRequest(change)
+      const section = request.action === 'precision-section-binding-save' || request.action === 'precision-section-region-save'
+      setSaving(section ? 'section' : 'projection')
+      next = precisionReview.parse(await restoreReviewApi()?.cadDrawing({ sessionId, jobId, revision, ...request }))
+      if (!matchesReceipt(next, request)) return false
     } else {
-      const request = sectionBinding
-        ? { action: 'precision-section-binding-save', sessionId, jobId, revision, ...sectionBinding }
-        : sectionRegion
-          ? { action: 'precision-section-region-save', sessionId, jobId, revision, ...sectionRegion }
-          : connectionProjection
-            ? { action: 'precision-projection-save', sessionId, jobId, revision, ...connectionProjection }
-            : projection
-              ? { action: 'precision-view-save', sessionId, jobId, revision, ...projection }
-              : { action: 'precision-save', sessionId, jobId, revision, decisions }
-      next = precisionReview.parse(await restoreReviewApi()?.cadDrawing(request))
+      setSaving('dimensions')
+      setSaveFailure(undefined)
+      next = precisionReview.parse(await restoreReviewApi()?.cadDrawing({
+        action: 'precision-save', sessionId, jobId, revision, decisions,
+      }))
     }
     const expected = change ? review.decisions : decisions
     if (next.jobId !== jobId || next.revision < revision || !sameDecisions(next.decisions, expected)) {
       throw new Error('invalid_precision_save')
-    }
-    if (projection) {
-      const actual = next.viewDecisions?.filter(item => item.id === projection.id) ?? []
-      const cleared = projection.status === 'pending'
-      if (cleared ? actual.length !== 0 : actual.length !== 1 || actual[0]?.status !== projection.status) {
-        throw new Error('invalid_projection_save')
-      }
-    }
-    if (sectionBinding) {
-      const actual = next.sectionBindingDecisions?.find(item => item.handle === sectionBinding.handle)
-      const cleared = sectionBinding.status === 'pending'
-      if (cleared ? actual !== undefined : actual?.status !== sectionBinding.status ||
-          actual.evidenceFingerprint !== sectionBinding.evidenceFingerprint ||
-          actual.candidateIndex !== sectionBinding.candidateIndex) throw new Error('invalid_section_binding_save')
-    }
-    if (sectionRegion) {
-      const actual = next.sectionRegionDecisions?.find(item => item.regionId === sectionRegion.regionId)
-      const cleared = sectionRegion.status === 'pending'
-      if (cleared ? actual !== undefined : actual?.status !== sectionRegion.status ||
-          actual.evidenceFingerprint !== sectionRegion.evidenceFingerprint ||
-          actual.category !== sectionRegion.category || actual.candidateIndex !== sectionRegion.candidateIndex) {
-        throw new Error('invalid_section_region_save')
-      }
-    }
-    if (connectionProjection) {
-      const actual = next.projectionDecisions?.find(item => item.id === connectionProjection.id)
-      const cleared = connectionProjection.status === 'pending'
-      if (cleared ? actual !== undefined : actual?.status !== connectionProjection.status ||
-          actual.evidenceFingerprint !== connectionProjection.evidenceFingerprint) throw new Error('invalid_connection_projection_save')
     }
     setReviews(items => items.map(item => item.jobId === jobId && item.revision <= next.revision ? next : item))
     if (typeof change !== 'function' && review.inspectionItems?.length) {

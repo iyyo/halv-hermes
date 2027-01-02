@@ -1,7 +1,7 @@
 import { basename, extname, isAbsolute } from 'node:path'
 import type { CadHistoryChannel } from './cad-history-channel.ts'
 import type { PrecisionStore } from './cad-precision-store.ts'
-import { drawingFormat, reviewUploadedDwg } from './cad-local-precision.ts'
+import { drawingFormat, precisionSizeIssue, reviewUploadedDwg } from './cad-local-precision.ts'
 import { z } from 'zod'
 import { flangeChange, requestedGroup, sectionChange } from './cad-precision-contract.ts'
 import { precisionHash } from './cad-precision-evidence.ts'
@@ -25,7 +25,7 @@ function parseUpload(input: unknown): z.infer<typeof request> | { digest: string
 }
 
 export interface UploadReview {
-  parent?: (session: string, digest: string, turn: number) => ReturnType<MatchFlange>
+  parent?: (session: string, digest: string, turn: number, pdfDigest?: string) => ReturnType<MatchFlange>
   history: Pick<CadHistoryChannel, 'read'>
   progress(sessionId: string, jobId: string, reading: boolean): void
 }
@@ -48,19 +48,23 @@ export async function runUploadReview(input: unknown, sessionId: string, request
     const file = uploads.findLast(item => item.id.toLowerCase() === 'sha256:' + source.digest &&
       isAbsolute(item.path) && basename(item.path) === item.name && drawingFormat(item.name))
     if (!file) throw new Error('当前会话找不到原图。')
-    const args = [script, file.path, source.digest, sessionId, identity, store, signal] as const
-    let summary
+    let reference: { path: string; digest: string } | undefined
     if ('pdfDigest' in source) {
       const { pdfDigest } = source
       const sameTurn = uploads.filter(item => item.turn === file.turn)
       const pdf = sameTurn.find(item => item.id.toLowerCase() === 'sha256:' + pdfDigest)
       if (sameTurn.length !== 2 || !pdf || !isAbsolute(pdf.path) || basename(pdf.path) !== pdf.name ||
           extname(pdf.name).toLowerCase() !== '.pdf') throw new Error('请选择同轮上传的配套 PDF。')
-      summary = await reviewUploadedDwg(...args, undefined, file.turn, undefined, { path: pdf.path, digest: pdfDigest })
-    } else {
-      const edit = 'change' in source ? source : undefined
-      summary = await reviewUploadedDwg(...args, edit?.change, file.turn, edit?.target)
+      reference = { path: pdf.path, digest: pdfDigest }
     }
+    const issue = await precisionSizeIssue(file.path, reference?.path)
+    checkSession()
+    if (issue) return JSON.stringify({ issue })
+    const args = [script, file.path, source.digest, sessionId, identity, store, signal] as const
+    const edit = 'change' in source ? source : undefined
+    const summary = reference
+      ? await reviewUploadedDwg(...args, undefined, file.turn, undefined, reference)
+      : await reviewUploadedDwg(...args, edit?.change, file.turn, edit?.target)
     checkSession()
     return JSON.stringify(summary)
   } catch {

@@ -22,13 +22,14 @@ export interface ZoomControlsHandle {
 /**
  * Present optional fitting, fixed presets, and incremental controls.
  * @param props - committed `zoom`, optional `fit` row (omitted: no fitting row), localized labels, `visible`, optional
- *   owner `className`, an optional higher `maximum` for detail views, and zoom and activity callbacks.
+ *   owner `className`, optional trailing zoom actions, a higher `maximum` for detail views, and zoom and activity callbacks.
  * @param ref - `showZoom` displays a transient scale until `zoom` changes.
  * @returns a localized zoom toolbar.
  */
 export const ZoomControls = forwardRef<ZoomControlsHandle, {
   readonly zoom: number
   readonly maximum?: number | undefined
+  readonly children?: ReactNode
   readonly fit?: { readonly label: string; readonly selected: boolean; readonly onSelect: () => void } | undefined
   readonly className?: string | undefined
   readonly labels: DocumentZoomLabels
@@ -36,7 +37,7 @@ export const ZoomControls = forwardRef<ZoomControlsHandle, {
   readonly onZoom: (zoom: number) => void
   readonly onActiveChange: (active: boolean) => void
 }>(function ZoomControls({
-  zoom, maximum = DOCUMENT_ZOOM.maximum, fit, className, labels, visible, onZoom, onActiveChange,
+  zoom, maximum = DOCUMENT_ZOOM.maximum, children, fit, className, labels, visible, onZoom, onActiveChange,
 }, ref): ReactNode {
   const [committed, setCommitted] = useState(zoom)
   const [transient, setTransient] = useState<number>()
@@ -95,5 +96,6 @@ export const ZoomControls = forwardRef<ZoomControlsHandle, {
         <IconPlusOutlineRegular size={14} />
       </Button></span>
     </Tooltip>
+    {children}
   </div>
 })

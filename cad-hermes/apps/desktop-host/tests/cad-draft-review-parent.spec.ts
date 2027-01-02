@@ -109,3 +109,46 @@ it('再次上传 DWG 后仅查新摘要和新轮次', async () => {
   expect(await lookup()).toBeUndefined()
   expect(ipc).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ digest: next, turn: 7 }), controller.signal, session.id, 'review-parent')
 })
+
+const compare = { type: 'text', text: '对比图纸' }
+const pdf = { type: 'file', attachment: { name: '原图.PDF', attachmentId: 'sha256:' + 'B'.repeat(64) } }
+const paired = [start(4), user(dwg, pdf, compare)]
+
+it('重复核对同一 CAD 时绑定最新配套 PDF 和上传轮次，后续文字不改变来源', async () => {
+  const pdfDigest = 'c'.repeat(64)
+  const replacement = { ...pdf, attachment: { ...pdf.attachment, attachmentId: 'sha256:' + pdfDigest.toUpperCase() } }
+  const { lookup, controller, session } = setup([
+    ...paired, start(7), user(replacement, compare, dwg), start(8), user({ type: 'text', text: '再把孔数改为6' }),
+  ])
+  ipc.mockResolvedValueOnce(JSON.stringify(desktop))
+  expect(await lookup()).toMatchObject({ id: desktop.jobId })
+  expect(ipc).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ digest, turn: 7, pdfDigest }),
+    controller.signal, session.id, 'review-parent')
+})
+
+it('重新单传相同 CAD 时清除旧配套 PDF 摘要', async () => {
+  const { lookup, controller, session } = setup([...paired, start(5), user(dwg), start(6)])
+  ipc.mockResolvedValueOnce('null')
+  expect(await lookup()).toBeUndefined()
+  expect(ipc).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ digest, turn: 5 }), controller.signal, session.id, 'review-parent')
+})
+
+it('缺轮次、分消息上传、非核对指令和无效配对均不查询旧父版', async () => {
+  const same = { ...pdf, attachment: { ...pdf.attachment, attachmentId: 'sha256:' + digest } }
+  const invalid = { ...pdf, attachment: { ...pdf.attachment, attachmentId: 'bad' } }
+  const previous = [...paired, ...delivered(chat, { holeCount: 4 }), start(6)]
+  for (const events of [
+    [user(dwg, pdf, compare)],
+    [...previous, user(dwg), user(pdf, compare)],
+    [...previous, user(dwg, pdf), user(compare)],
+    [...previous, user(dwg, pdf, { type: 'text', text: '核对图纸后改孔数为6' })],
+    [...previous, user(dwg, pdf, { type: 'image' }, compare)],
+    [...previous, user(dwg, dwg, pdf, compare)],
+    [...previous, user(dwg, pdf, pdf, compare)],
+    [...previous, user(dwg, same, compare)],
+    [...previous, user(dwg, invalid, compare)],
+  ]) {
+    expect(await setup(events).lookup()).toBeUndefined()
+  }
+  expect(ipc).not.toHaveBeenCalled()
+})

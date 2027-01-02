@@ -307,6 +307,7 @@
     "apps/desktop/src/client/cad-balloon-draft.ts",
     "apps/desktop/src/client/cad-attachments.ts",
     "apps/desktop/src/client/cad-drawing-failure.ts",
+    "apps/desktop/src/client/cad-workbench-context.ts",
     "apps/desktop-host/tests/**/*.ts",
     "benchmarks/**/*.ts",
     "packages/*/*/tests/**/*.ts",

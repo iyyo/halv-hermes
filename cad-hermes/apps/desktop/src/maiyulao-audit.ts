@@ -3,7 +3,7 @@ import { basename, dirname, join } from 'node:path'
 import { z } from 'zod'
 import type { StemVersion } from './cad-part-version.ts'
 import { runKernel } from './maiyulao-kernel.ts'
-import { maiyulaoVersion } from './maiyulao-runtime.ts'
+import { desktopCadVersion } from './maiyulao-runtime.ts'
 
 const manifest = z.object({
   schemaVersion: z.literal(1),
@@ -101,9 +101,9 @@ export async function auditValveDrawing(active: string, drawing: string, progres
     const detail = spec.truncated || audit.degraded || audit.dim_anomalies_truncated || audit.drawingNotes === null
       ? '部分结果待核。' : ''
     const summary = `DWG 文件规范检查发现 ${spec.error_count} 个错误、${spec.warning_count} 个警告，尺寸异常 ${audit.dim_anomalies_total} 项。${detail}`
-    return { summary, record: { version: maiyulaoVersion, status: 'completed', ...audit } }
+    return { summary, record: { version: desktopCadVersion(), status: 'completed', ...audit } }
   } catch (error) {
     console.warn('cad_valve_audit_unavailable', error instanceof Error ? error.name : 'unknown')
-    return { summary: 'DWG 文件规范检查未完成，请单独审图。', record: { version: maiyulaoVersion, status: 'unavailable' } }
+    return { summary: 'DWG 文件规范检查未完成，请单独审图。', record: { version: desktopCadVersion(), status: 'unavailable' } }
   }
 }

@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2027-01-01-drawing-photo-original.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2027-01-01-drawing-photo-original.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2027-01-01-drawing-photo-original:
+  en: 8766c60ba73d5df9
+  zh: d2fc1e67967d5bc6
+/2027-01-01-drawing-photo-original/summary:
+  en: 8b9067bdff3b73d5
+  zh: 0fe0987b8d1eb155
+/2027-01-01-drawing-photo-original/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2027-01-01-drawing-photo-original/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2027-01-01-drawing-photo-original/compatibility:
+  en: 5d0f0f4db5ca1b4c
+  zh: b405f2921b7829e0
+/2027-01-01-drawing-photo-original/verification:
+  en: 290a1bb762c3a1f4
+  zh: fcffc3ed5a4ea1cb
+/2027-01-01-drawing-photo-original/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

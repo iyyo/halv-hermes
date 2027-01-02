@@ -1,4 +1,5 @@
 /** Validate routed manifest calls against the user's request and committed CAD deliveries. */
+import { valveRouteViolation, valveSchematics, type ValveSchematicKind } from './cad-valve-schematics.ts'
 import { matchesFlange } from './cad-draft-section-recipe.ts'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { z } from 'zod'
@@ -156,7 +157,7 @@ export async function savedDrawing(session: Session, part: '法兰' | '阀杆',
 
 /** A route is specific to one user message, including its resolved revision parent. */
 export type DrawingRequest =
-  | { route: 'ball-valve' }
+  | { route: ValveSchematicKind }
   | { route: 'manifest'; flange?: ReturnType<typeof flangeEndView> }
   | FlangeSection
   | FlangeDraft
@@ -282,9 +283,7 @@ export function drawingInstructions(request: DrawingRequest): string {
   const question = missingDrawingContext(request)
   if (question) return question + '本轮只询问，不出图，不猜测版本 ID。'
   if (request.route === 'flange-section') return sectionInstructions(request)
-  if (request.route === 'ball-valve') {
-    return '若无先前指定的尺寸或特殊要求，立即调用 halv_cad_draft({"kind":"ball-valve"})，由本机生成示意图。说明尺寸未校准。'
-  }
+  if (request.route === 'ball-valve' || request.route === 'globe-valve') return valveSchematics[request.route].instructions
   const flange = flangeParameters(request)
   if (flange) {
     let action = '按用户给定的法兰参数新绘。'
@@ -318,8 +317,9 @@ export function drawingInstructions(request: DrawingRequest): string {
  * @returns A corrective denial message, or undefined to continue normal tool policy.
  */
 export function drawingViolation(request: DrawingRequest, args: unknown): string | undefined {
-  if (request.route === 'ball-valve') return
-  if (!args || typeof args !== 'object' || !('kind' in args) || args.kind !== 'manifest') {
+  const kind = args && typeof args === 'object' && 'kind' in args ? args.kind : undefined
+  if (request.route === 'ball-valve' || request.route === 'globe-valve') return valveRouteViolation(request.route, kind)
+  if (kind !== 'manifest') {
     return '请用 manifest 保留本次绘图要求。'
   }
   if (request.route === 'manifest' && !request.flange) return

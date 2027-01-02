@@ -91,6 +91,14 @@
   }
 }
 
+:global([data-halv-cad]) .card { border-radius: 9px; }
+:global([data-halv-cad]) .hero .card { min-height: 138px; }
+:global([data-halv-cad]) .primary:not([data-sending]):not(:disabled) {
+  border-radius: 8px;
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+
 /* No-workspace trigger state: an inset 1px dashed outline marks the card as a
    workspace picker rather than a live composer. Keeping the complete stroke
    inside the rounded box prevents clipped corner pixels from reading heavier. */

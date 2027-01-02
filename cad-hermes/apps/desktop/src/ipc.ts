@@ -9,6 +9,8 @@ import type { DesktopBrowserBridge } from '@deepseek-ai/dsh-client-ui-sidebar-br
 import type { DesktopFileDrag } from '@deepseek-ai/dsh-util-file-drag'
 import type { SharedTextureClientExport } from '@deepseek-ai/dsh-shared-texture/types'
 
+export const CAD_VERSION_ARGUMENT = '--halv-cad-version='
+
 /** IPC channel names kept private to the desktop application bundle. */
 export const DESKTOP_IPC = {
   cadUsageRead: 'dsh-desktop:cad-account-usage',

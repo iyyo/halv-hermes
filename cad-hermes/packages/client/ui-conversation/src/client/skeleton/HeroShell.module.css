@@ -23,6 +23,174 @@
   overflow: visible;
 }
 
+.cad {
+  container-type: inline-size;
+  width: 100%;
+  padding-inline: var(--dsh-composer-side-clearance);
+}
+.cad .stack { position: relative; gap: 8px; }
+.cad .headline {
+  justify-content: flex-start;
+  font-size: 36px;
+  line-height: 44px;
+  color: var(--dsw-alias-brand-text);
+  font-weight: 650;
+}
+.cadTitle { margin: 8px 0 0; font-size: 24px; line-height: 32px; font-weight: 650; }
+.cadDescription { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; }
+
+.cadLinework { display: none; }
+
+@container (min-width: 610px) {
+  .cad:not(.cadHome) :is(.cadTitle, .cadDescription) { max-width: 60%; }
+  .cadLinework {
+    display: block;
+    position: absolute;
+    pointer-events: none;
+    inset: auto 0 -12px auto;
+    width: 37%;
+    aspect-ratio: 1.77;
+    background:
+      url('../assets/halv-valve-linework.png') center / contain no-repeat,
+      radial-gradient(ellipse at center, var(--dsw-alias-bg-document-preview) 0, transparent 72%);
+    opacity: 0.68;
+  }
+  :global(body[data-ds-dark-theme]) .cadLinework {
+    background-image: url('../assets/halv-valve-linework.png');
+    filter: invert(1);
+  }
+}
+
+.cadHome { box-sizing: border-box; }
+
+.cadHome .stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'brand' 'description' 'workspace';
+  align-items: center;
+  gap: 4px 16px;
+  padding-block-end: 4px;
+}
+
+.cadHome .headline {
+  grid-area: brand;
+  margin: 0;
+  column-gap: 10px;
+  row-gap: 4px;
+  font-size: clamp(30px, 5.8cqi, 36px);
+  line-height: 1.2;
+  font-weight: 500;
+  color: var(--dsw-alias-brand-text);
+}
+
+.cadHome .cadDescription {
+  grid-area: description;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.cadHomeWorkspace {
+  grid-area: workspace;
+  min-width: 0;
+  justify-self: start;
+}
+
+@container (min-width: 520px) {
+  .cadHome .stack {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'brand workspace' 'description description';
+  }
+
+  .cadHomeWorkspace {
+    max-width: min(240px, 34cqw);
+    justify-self: end;
+  }
+}
+
+.cadLinks {
+  box-sizing: border-box;
+  container: cad-home-links / inline-size;
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  padding-inline: var(--dsh-composer-side-clearance);
+}
+
+.cadShortcuts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@container cad-home-links (min-width: 560px) {
+  .cadShortcuts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+.cadShortcut {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background-color: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  text-align: start;
+  cursor: pointer;
+}
+
+.cadShortcut > svg { flex: none; }
+
+.cadShortcutLabel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.cadRecent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.cadRecent button {
+  display: inline-flex;
+  align-items: center;
+  max-width: min(100%, 220px);
+  min-height: 32px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  background-color: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .cadShortcut:hover:not(:disabled) {
+    border-color: color-mix(in srgb, currentColor 45%, var(--dsw-alias-border-l2));
+    background-color: color-mix(in srgb, var(--dsw-alias-bg-layer-1), currentColor 5%);
+  }
+
+  .cadRecent button:hover { background-color: var(--dsw-alias-interactive-bg-hover); }
+}
+
+.cadShortcut:focus-visible, .cadRecent button:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.cadShortcut:disabled { opacity: 0.6; cursor: default; }
+.cadRecent button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* figma 34:10411: fish + title, gap 10, centered; 26/32 wt500. The preview
    badge is a product addition outside that source: a mono superscript pill
    riding the title's top-right. */

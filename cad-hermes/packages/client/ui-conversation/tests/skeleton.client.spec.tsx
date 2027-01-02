@@ -388,6 +388,8 @@ function mount(
       renderSlotChain,
       renderFactorySlot,
       moveDraft,
+      openRecentSession: vi.fn(),
+      insertHomePrompt: vi.fn(),
       t,
     }
     const useFactorySlot = ((name: string, fallback: (props: never) => ReactNode) => (

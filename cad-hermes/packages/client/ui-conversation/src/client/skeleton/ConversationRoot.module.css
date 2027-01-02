@@ -751,6 +751,12 @@
   z-index: 1;
 }
 
+.cadComposerHero {
+  --dsh-composer-card-max-width: 760px;
+  gap: 12px;
+  padding-block-start: 16px;
+}
+
 .heroWorkspaceRow {
   display: flex;
   align-items: center;
@@ -761,6 +767,11 @@
      closer to the card's inner controls below; right keeps the trailing
      preset seat off the card edge. */
   padding: 0 16px 0 20px;
+}
+
+.cadHeroWorkspaceRow {
+  margin: 0;
+  padding: 0;
 }
 
 /* Plugin options share the row, pushed to its right edge. */
@@ -783,6 +794,10 @@
 .embeddedBody[data-content-phase='hero'] :where(:scope, *) .scrollBody {
   justify-content: center;
   overflow-y: auto;
+}
+
+.root[data-phase='hero'] :where(:scope, *) .scrollBody[data-cad-home] {
+  justify-content: safe center;
 }
 
 /* Settling (session replaying, hero/docked unknown): keep the composer seat

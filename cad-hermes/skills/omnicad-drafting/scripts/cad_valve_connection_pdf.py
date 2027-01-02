@@ -8,6 +8,8 @@ from pathlib import Path
 
 from pypdf import PdfReader
 from pypdf.generic import ContentStream
+from cad_connection_profile_paths import form_paths
+from cad_connection_profile_view import profile_view
 from cad_valve_connection_pdf_contours import reconstruct_hatch_contours
 from cad_valve_connection_pdf_views import (is_page_frame, is_page_frame_segment,
                                             partition_pdf_views, select_pdf_view_evidence)
@@ -26,9 +28,8 @@ def _transform(matrix, point):
     return [a * x + c * y + e, b * x + d * y + f]
 
 
-def _page_paths(page, reader):
-    paths = []
-    path = []
+def _page_paths(page, reader, *, operations=None):
+    paths, path = [], []
     matrix = (1, 0, 0, 1, 0, 0)
     stack = []
 
@@ -38,7 +39,8 @@ def _page_paths(page, reader):
             paths.append(path)
             path = []
 
-    for operands, operator in ContentStream(page.get_contents(), reader).operations:
+    instructions = ContentStream(page.get_contents(), reader).operations if operations is None else operations
+    for operands, operator in instructions:
         op = operator.decode() if isinstance(operator, bytes) else str(operator)
         if op == 'q':
             stack.append(matrix)
@@ -61,9 +63,9 @@ def _page_paths(page, reader):
             x, y, width, height = (float(value) for value in operands)
             path = [_transform(matrix, point) for point in (
                 (x, y), (x + width, y), (x + width, y + height), (x, y + height))]
-        elif op == 'h' and path and path[0] != path[-1]:
+        elif op in ('h', 's', 'b', 'b*') and path and path[0] != path[-1]:
             path.append(path[0])
-        elif op in ('S', 's', 'f', 'F', 'B', 'b', 'B*', 'b*', 'n'):
+        if op in ('S', 's', 'f', 'f*', 'F', 'B', 'b', 'B*', 'b*', 'n'):
             finish()
     finish()
     return paths
@@ -115,14 +117,17 @@ def _segment_row(start, end):
 
 def _pdf_section_paths(page, reader):
     width, height = float(page.cropbox.width), float(page.cropbox.height)
+    left, bottom = float(page.cropbox.left), float(page.cropbox.bottom)
     segments = []
     contours = []
-    for points in _page_paths(page, reader):
+    paths = _page_paths(page, reader)
+    paths.extend(form_paths(page, reader))
+    for points in paths:
         if len(points) < 2:
             continue
         bounds = _bounds(points)
         path_width, path_height = bounds[2] - bounds[0], bounds[3] - bounds[1]
-        page_frame = is_page_frame(bounds, width, height)
+        page_frame = is_page_frame([bounds[0] - left, bounds[1] - bottom, bounds[2] - left, bounds[3] - bottom], width, height)
         closed = len(points) >= 4 and hypot(points[0][0] - points[-1][0], points[0][1] - points[-1][1]) <= 1e-6
         if closed and not page_frame and path_width >= 4 and path_height >= 4:
             area = abs(_contour_area(points[:-1]))
@@ -137,8 +142,8 @@ def _pdf_section_paths(page, reader):
                 })
         for start, end in zip(points, points[1:]):
             length = hypot(end[0] - start[0], end[1] - start[1])
-            if length >= 0.05 and not is_page_frame_segment(
-                    _bounds((start, end)), width, height, length):
+            if length >= 0.05 and not page_frame and (closed or not is_page_frame_segment(
+                    _bounds([(x - left, y - bottom) for x, y in (start, end)]), width, height)):
                 segments.append(_segment_row(start, end))
     unique = {}
     for segment in segments:
@@ -180,28 +185,20 @@ def _binding_score(expected, candidate):
 
 def _expected_pdf_segment(segment, anchor, coordinate_transform=None):
     matrix = coordinate_transform or _anchor_transform(anchor)
-    def convert(point):
-        return _transform(matrix, point)
-
-    return _segment_row(convert(segment['start']), convert(segment['end']))
+    return _segment_row(_transform(matrix, segment['start']), _transform(matrix, segment['end']))
 
 
 def _expected_pdf_region(region, anchor, coordinate_transform=None):
     matrix = coordinate_transform or _anchor_transform(anchor)
-    def convert(point):
-        return _transform(matrix, point)
-
-    points = [convert(point) for point in region['points']]
+    points = [_transform(matrix, point) for point in region['points']]
     determinant = abs(matrix[0] * matrix[3] - matrix[1] * matrix[2])
     return {'bounds': _bounds(points), 'area': region['area'] * determinant}
 
 
 def _region_binding_score(expected, candidate):
     left, top, right, bottom = expected['bounds']
-    other_left, other_top, other_right, other_bottom = candidate['bounds']
     size = max(right - left, bottom - top, 1)
-    bounds_error = sum(abs(a - b) for a, b in zip(expected['bounds'],
-                                                   [other_left, other_top, other_right, other_bottom])) / (size * 4)
+    bounds_error = sum(abs(a - b) for a, b in zip(expected['bounds'], candidate['bounds'])) / (size * 4)
     area_error = abs(expected['area'] - candidate['area']) / max(expected['area'], 1)
     return bounds_error + area_error
 
@@ -214,34 +211,34 @@ def section_vector_evidence(pdf: Path, geometry: dict, anchor: dict, page_number
     if page_number > len(reader.pages):
         return None
     page = reader.pages[page_number - 1]
+    if '/Contents' not in page:
+        return None
     segments, contours = _pdf_section_paths(page, reader)
-    views = partition_pdf_views(segments, contours,
-                                (float(page.cropbox.width), float(page.cropbox.height)),
-                                anchor, geometry)
-    section_view = next((view for view in views if view['id'] == 'section-view'), None)
-    if section_view:
-        reconstructed = reconstruct_hatch_contours(segments, section_view['segmentIndices'],
-                                                   section_view['bounds'])
-        contour_start = len(contours)
+    if not segments:
+        return None
+    profile = profile_view(page, segments, contours, anchor, geometry)
+    size = (float(page.cropbox.width), float(page.cropbox.height))
+    views = partition_pdf_views(segments, contours, size, anchor, geometry, profile)
+    section_view = next(view for view in views if view['id'] == 'section-view')
+    if not profile and section_view['segmentIndices']:
+        reconstructed = reconstruct_hatch_contours(segments, section_view['segmentIndices'], section_view['bounds'])
+        section_view['contourIndices'].extend(range(len(contours), len(contours) + len(reconstructed)))
         contours.extend(reconstructed)
-        section_view['contourIndices'].extend(range(contour_start, len(contours)))
-    segments, contours, views = select_pdf_view_evidence(segments, contours, views)
+    segments, contours, views = select_pdf_view_evidence(segments, contours, views, profile=profile)
     source_segments = geometry.get('sectionView', {}).get('segments', [])
     has_section_bounds = bool(geometry.get('sectionView', {}).get('bounds'))
-    section_view = next((view for view in views if view['id'] == 'section-view'), None)
-    section_transform = section_view.get('coordinateTransform') if section_view else None
-    section_segment_indices = (section_view.get('segmentIndices', [])
-                               if section_transform and section_view and has_section_bounds else
+    section_view = next(view for view in views if view['id'] == 'section-view')
+    section_transform = section_view.get('coordinateTransform')
+    section_segment_indices = (section_view['segmentIndices'] if section_transform and (has_section_bounds or profile) else
                                list(range(len(segments))) if section_transform and source_segments else [])
-    section_contour_indices = (section_view.get('contourIndices', [])
-                               if section_transform and section_view and has_section_bounds else
+    section_contour_indices = (section_view['contourIndices'] if section_transform and (has_section_bounds or profile) else
                                list(range(len(contours))) if section_transform and geometry.get('sectionView', {}).get('regions') else [])
     bindings = []
-    for source in source_segments:
+    for ordinal, source in enumerate(source_segments):
         expected = _expected_pdf_segment(source, anchor, section_transform)
         candidates = sorted(
             ({'index': index, 'score': round(_binding_score(expected, segments[index]), 9)}
-             for index in section_segment_indices),
+             for index in ([ordinal] if profile else section_segment_indices)),
             key=lambda item: item['score'])
         candidates = [item for item in candidates if item['score'] <= 2.5][:5]
         best = candidates[0]['score'] if candidates else None
@@ -260,11 +257,11 @@ def section_vector_evidence(pdf: Path, geometry: dict, anchor: dict, page_number
             'needsConfirmation': True, 'evidenceFingerprint': fingerprint,
         })
     region_bindings = []
-    for region in geometry.get('sectionView', {}).get('regions', []):
+    for ordinal, region in enumerate(geometry.get('sectionView', {}).get('regions', [])):
         expected = _expected_pdf_region(region, anchor, section_transform)
         candidates = sorted(
             ({'index': index, 'score': round(_region_binding_score(expected, contours[index]), 9)}
-             for index in section_contour_indices),
+             for index in ([ordinal] if profile else section_contour_indices)),
             key=lambda item: item['score'])
         candidates = [item for item in candidates if item['score'] <= 1.5][:5]
         best = candidates[0]['score'] if candidates else None
@@ -294,8 +291,11 @@ def section_vector_evidence(pdf: Path, geometry: dict, anchor: dict, page_number
             'candidates': candidate_details,
             **({'category': region['category']} if region.get('category') else {}),
         })
+    if profile:
+        profile.locate(page, segments, contours, bindings, region_bindings)
     return {
         'page': page_number, 'method': 'vector-section-binding',
+        **({'previewBounds': profile.preview} if profile else {}),
         'segmentCount': len(segments), 'contourCount': len(contours),
         'segments': segments, 'closedContours': contours, 'bindings': bindings,
         'regionBindings': region_bindings[:64], 'viewPartitions': views,

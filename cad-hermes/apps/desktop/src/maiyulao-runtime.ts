@@ -1,18 +1,35 @@
-/** Verified Windows CLI cache for the desktop drawing and audit tools. */
+/** Desktop CAD engine and verified CLI cache for installations without bundled resources. */
 import { hash } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import extract from 'extract-zip'
+import { CAD_PRODUCT } from './cad-brand.ts'
 
 /** Upstream release shared by the Windows CLI and the isolated Python adapter. */
 export const maiyulaoVersion = '13.4.0'
+const sourceVersion = '14.0.0'
 const asset = `maiyulao-cad-v${maiyulaoVersion}-windows-x86_64.zip`
 const url = `https://github.com/daugf2527/maiyulao-cad/releases/download/v${maiyulaoVersion}/${asset}`
 const sha256 = '0bd060951936fa8ce079e86a6947e1fcd0e350d5b800d849c12c09cc938f8c68'
 const executableHash = 'ac654cd2b856bda2101a18d03e5d6d46ad41b0eb80f43624fc819c2c93e1a2f6'
 const executable = 'maiyulao-cad.exe'
+
+/** @returns The desktop's own build path, or undefined for standalone callers. */
+export function desktopCadEngine() {
+  if (process.platform !== 'win32' || process.arch !== 'x64') return
+  if (process.defaultApp) {
+    return join(import.meta.dirname, '..', '..', '..', 'native', 'maiyulao-cad', 'rust', 'cadpeek_rs', 'target', 'ci', executable)
+  }
+  if (process.resourcesPath) return join(process.resourcesPath, 'halv', 'maiyulao', executable)
+}
+
+/** @returns Version of the engine selected for this desktop process. */
+export function desktopCadVersion() {
+  return desktopCadEngine() ? sourceVersion : maiyulaoVersion
+}
+
 // The interactive tool allows 220 seconds. A shorter audit deadline cancels its own wait.
 const installWaitMs = 220_000
 
@@ -103,12 +120,19 @@ async function install(root: string, target: string, signal: AbortSignal) {
 }
 
 /**
- * Reuse a verified CLI or install one under a per-version writer lock.
+ * Use the application build in Electron. Standalone clients use the pinned release cache.
  * @param signal Cancels this caller's wait or download before publication.
  * @returns The verified executable path. A failed attempt releases the lock for a later retry.
  */
 export async function maiyulaoCli(signal: AbortSignal) {
   signal.throwIfAborted()
+  const bundled = desktopCadEngine()
+  if (bundled) {
+    if (!(await lstat(bundled).catch(() => undefined))?.isFile()) {
+      throw new MaiyulaoRuntimeError('MAIYULAO_EXECUTABLE', `桌面 CAD 内核缺失，请重新构建或安装 ${CAD_PRODUCT}。`)
+    }
+    return bundled
+  }
   const local = process.env.LOCALAPPDATA
   if (process.platform !== 'win32' || process.arch !== 'x64' || !local) {
     throw new MaiyulaoRuntimeError('MAIYULAO_PLATFORM', 'Maiyulao CAD 命令行导出需要 Windows x64。')

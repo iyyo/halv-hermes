@@ -1,7 +1,10 @@
 /** Translate the local DWG reader's immutable measurements into review choices. */
 import { z } from 'zod'
+import { positionGroups } from './cad-source-inspection.ts'
+import { canDraftConnection } from './cad-connection-flange.ts'
+import { partEvidence } from './cad-precision-connection-contract.ts'
 import { connectionGeometry, edgeSegments, flangeScale, matchesProjection, sourceMatches, titleEvidence, valveDimensionTable,
-  type PrecisionOption, type PrecisionRow } from './cad-precision-contract.ts'
+  type PrecisionOption, type PrecisionReview, type PrecisionRow } from './cad-precision-contract.ts'
 
 const handle = z.string().regex(/^[0-9a-f]{1,32}$/iu)
 const path = z.array(handle).max(12)
@@ -23,10 +26,14 @@ const dimension = z.object({
 })
 export const precisionHash = z.string().regex(/^[a-f0-9]{64}$/u)
 const report = z.object({
+  positionGroups: positionGroups.optional(),
+  hasBalloonReadings: z.boolean().optional(),
   flangeScale: flangeScale.optional(), conflictCount: z.int().nonnegative().optional(),
   incomplete: z.boolean().optional(), viewMatchesIncomplete: z.boolean().optional(),
   viewMatches: sourceMatches.optional(),
   tableEvidence: valveDimensionTable.optional(),
+  tableAmbiguous: z.boolean().optional(),
+  partEvidence: partEvidence.optional(),
   connectionGeometry: connectionGeometry.optional(),
   titleEvidence: titleEvidence.optional(),
   sourceSha256: precisionHash, pdfSha256: precisionHash.optional(), units: z.int().nonnegative(),
@@ -37,6 +44,7 @@ const report = z.object({
   inserts: z.array(z.object({ path, name: z.string() })).max(500),
   pdfCandidates: z.array(z.object({
     page: z.int().positive(), text: z.string(), value: z.number(),
+    outline: z.literal(true).optional(),
     originRatio: z.tuple([ratio, ratio]).optional(),
   })).max(100).optional(),
 })
@@ -83,12 +91,13 @@ function choices(item: z.infer<typeof dimension>, data: z.infer<typeof report>) 
   for (const index of item.pdfCandidateIndices ?? []) {
     const candidate = data.pdfCandidates?.[index]
     if (!candidate || !data.pdfSha256) throw new Error('PDF 候选与读图记录不匹配。')
-    options.push({ ...candidate, id: 'pdf-' + String(index), label: 'PDF 第 ' + String(candidate.page) + ' 页候选' })
+    const label = 'PDF 第 ' + String(candidate.page) + (candidate.outline ? ' 页轮廓读数' : ' 页候选')
+    options.push({ ...candidate, id: 'pdf-' + String(index), label })
   }
   return options
 }
 
-function locateMatches(data: z.infer<typeof report>) {
+function locateMatches(data: z.infer<typeof report>): PrecisionReview['viewMatches'] {
   const dimensions = data.dimensions.filter(item => item.unit === 'drawing' && item.pdfCandidateIndices?.length)
     .map(item => ({ item, link: dimensionLink(item) }))
   if (!data.pdfSha256 || !data.viewMatches) return data.viewMatches
@@ -100,7 +109,9 @@ function locateMatches(data: z.infer<typeof report>) {
       const projected = match.projections.some(view => matchesProjection(link, view))
       if (!circle && !projected) continue
       for (const index of item.pdfCandidateIndices ?? []) {
-        const value = data.pdfCandidates?.[index]?.value
+        const candidate = data.pdfCandidates?.[index]
+        if (candidate?.outline) continue
+        const value = candidate?.value
         const expected = item.type === radiusType ? match.diameter / 2 : match.diameter
         if (value !== undefined && Math.abs(value - expected) <= 1e-6) {
           occurrences.set(index, (occurrences.get(index) ?? 0) + 1)
@@ -125,6 +136,9 @@ function locateMatches(data: z.infer<typeof report>) {
 export function precisionEvidence(input: unknown) {
   const data = report.parse(input)
   const pages = data.titleEvidence?.pdfPageText
+  if (data.partEvidence && (!data.pdfSha256 || !pages?.[data.partEvidence.page - 1])) {
+    throw new Error('装配明细缺少对应的 PDF 原页，请重新读图。')
+  }
   if (pages && (!data.pdfSha256 || data.titleEvidence?.pdf.some(title => !title.page || title.page > pages.length) ||
       data.pdfCandidates?.some(candidate => candidate.page > pages.length))) throw new Error('PDF 来源或页码无效。')
   if (data.flangeScale?.pdfPageText && !data.pdfSha256) throw new Error('比例审阅缺少 PDF 来源。')
@@ -159,8 +173,12 @@ export function precisionEvidence(input: unknown) {
   } : undefined
   const scale = !incomplete && !data.titleEvidence?.incomplete && !data.dimensions.length && !data.viewMatches?.length &&
     data.conflictCount === 0 && (data.units === 0 || data.units === 1) ? data.flangeScale : undefined
-  return { rows, units, dwg: data.sourceSha256, pdf: data.pdfSha256, titles: data.titleEvidence,
-    pdfPageSizes: data.pdfPageSizes, tableEvidence: data.tableEvidence,
+  const connectionDraft = data.units === 4 && data.conflictCount === 0 && !incomplete && !rows.length &&
+    !data.viewMatches?.length && !scale && canDraftConnection(data)
+  return { rows, units, dwg: data.sourceSha256, pdf: data.pdfSha256, titles: data.titleEvidence, connectionDraft,
+    pdfPageSizes: data.pdfPageSizes, tableEvidence: data.tableEvidence, tableAmbiguous: data.tableAmbiguous,
+    partEvidence: data.partEvidence,
     connectionGeometry: data.connectionGeometry, scale, previousSectionRows,
+    positionGroups: data.positionGroups, hasBalloonReadings: data.hasBalloonReadings,
     matches: locateMatches(data), inspectionEvidence, incomplete }
 }

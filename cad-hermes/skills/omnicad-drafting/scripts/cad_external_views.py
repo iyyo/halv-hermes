@@ -1,8 +1,11 @@
 """Conservative, read-only orthographic candidates for separately inserted DWG views."""
 
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from itertools import pairwise
 from math import dist, isclose, isfinite
+from operator import itemgetter
 
 from ezdxf.document import Drawing
 from ezdxf.math import Matrix44, Vec2
@@ -78,7 +81,7 @@ def _polyline_edges(entity):
     if entity.dxftype() == 'LWPOLYLINE':
         if abs(entity.dxf.elevation) > EPS:
             return
-        vertices = list(entity.get_points('xyb'))
+        vertices = [(x, y, bulge) for x, y, _, _, bulge in entity]
     else:
         if not entity.is_2d_polyline or entity.dxf.flags & 6 or abs(entity.dxf.elevation.z) > EPS:
             return
@@ -87,41 +90,20 @@ def _polyline_edges(entity):
         raise ValueError('多段线顶点异常')
     if entity.is_closed:
         vertices.append(vertices[0])
-    for index, (start, end) in enumerate(zip(vertices, vertices[1:]), 1):
+    for index, (start, end) in enumerate(pairwise(vertices), 1):
         if start[2] == 0:
             yield start[:2], end[:2], entity.dxf.handle, index
 
 
-def _view(doc: Drawing, insert: dict) -> View | None:
+def _view(doc: Drawing, insert: dict, geometry=None) -> View | None:
+    from cad_external_model import ProjectionGeometry
+
     matrix = Matrix44(insert['localToModel'])
     mapping = planar(matrix)
     if not mapping or mapping[0] <= EPS:
         return None
     block = doc.blocks.get(insert['name'])
-    if len(block) > MAX_ENTITIES:
-        raise ValueError('视图块实体数超限')
-    circles, lines = [], []
-    for entity in block:
-        kind = entity.dxftype()
-        if kind not in ('CIRCLE', 'LINE', 'LWPOLYLINE', 'POLYLINE') or not _continuous(doc, entity):
-            continue
-        if frame_role(entity.dxf.layer):
-            continue
-        if kind in ('LWPOLYLINE', 'POLYLINE'):
-            lines.extend(_polyline_edges(entity))
-        elif kind == 'CIRCLE':
-            if not all(map(isfinite, (*entity.dxf.center, *entity.dxf.extrusion, entity.dxf.radius))):
-                raise ValueError('视图圆坐标或半径异常')
-            if (not entity.dxf.extrusion.isclose((0, 0, 1)) or abs(entity.dxf.center.z) > EPS
-                    or entity.dxf.radius <= EPS):
-                return None
-            circles.append(entity)
-        elif not all(map(isfinite, (*entity.dxf.start, *entity.dxf.end))):
-            raise ValueError('视图边坐标异常')
-        elif abs(entity.dxf.start.z) <= EPS and abs(entity.dxf.end.z) <= EPS:
-            lines.append((entity.dxf.start, entity.dxf.end, entity.dxf.handle, None))
-        if len(lines) > MAX_ENTITIES:
-            raise ValueError('视图边数超限')
+    circles, lines = (geometry or ProjectionGeometry(doc)).block(block)
     if not (circles or lines):
         return None
     return View(tuple(insert['path']), insert['name'], block.block_record_handle,
@@ -138,36 +120,50 @@ def _edges(view: View, axis: int) -> list:
     return edges
 
 
-def _outlines(edges: list, diameter: float) -> list:
+def _profile(side: View, axis: int):
     """Require one outer span, with no geometry beyond its projected sides."""
+    edges = _edges(side, axis)
     if len(edges) < 4:
-        return []
+        return None
     left = min(edge[0] for edge in edges)
     right = max(edge[0] for edge in edges)
-    if abs(right - left - diameter) > EPS:
-        return []
-    return [edge for edge in edges if abs(edge[0] - left) <= EPS or abs(edge[0] - right) <= EPS]
+    outline = [edge for edge in edges if abs(edge[0] - left) <= EPS or abs(edge[0] - right) <= EPS]
+    if len(outline) != 2:
+        return None
+    # 外轮廓沿用原顺序，只有孔边查找需要按投影坐标排序。
+    edges.sort(key=itemgetter(0))
+    bounds = min(edge[1] for edge in edges), max(edge[2] for edge in edges)
+    return edges, outline, right - left, bounds
+
+
+def _unique_edge(edges, target):
+    # 目标值两侧各取最近两条即可判重，仍按原始差值核对容差。
+    index = bisect_left(edges, target, key=itemgetter(0))
+    nearby = edges[max(0, index - 2):index + 2]
+    hits = [edge for edge in nearby if abs(edge[0] - target) <= EPS]
+    return hits[0] if len(hits) == 1 else None
 
 
 def _pair(edges: list, center: float, radius: float):
-    left = [edge for edge in edges if abs(edge[0] - (center - radius)) <= EPS]
-    right = [edge for edge in edges if abs(edge[0] - (center + radius)) <= EPS]
-    if len(left) != 1 or len(right) != 1:
+    a = _unique_edge(edges, center - radius)
+    b = _unique_edge(edges, center + radius)
+    if a is None or b is None:
         return None
-    a, b = left[0], right[0]
     if abs(a[1] - b[1]) > EPS or abs(a[2] - b[2]) > EPS:
         return None
     return [a[3], b[3]], [a[4], b[4]], a[1], a[2]
 
 
-def _match(face: View, side: View, axis: int, outer, *, section=None) -> dict:
+def _match(face: View, side: View, axis: int, outer, *, section=None, profile=None) -> dict:
     if (face.rotation != side.rotation or (not section and not isclose(face.scale, side.scale, rel_tol=1e-10))
             or abs(face.elevation - side.elevation) > EPS):
         return {}
-    edges = _edges(side, axis)
+    profile = profile or _profile(side, axis)
+    if not profile:
+        return {}
+    edges, outline, span, bounds = profile
     radius = outer.dxf.radius
-    outline = _outlines(edges, 2 * radius)
-    if len(outline) != 2:
+    if abs(span - 2 * radius) > EPS:
         return {}
     center = (outline[0][0] + outline[1][0]) / 2
     origin = outer.dxf.center
@@ -180,7 +176,7 @@ def _match(face: View, side: View, axis: int, outer, *, section=None) -> dict:
         if abs(center + offset[axis] - origin[axis]) > diameter * MAX_OFFSET_RATIO:
             return {}
         plane = origin[1 - axis] - offset[1 - axis]
-        if min(edge[1] for edge in edges) <= plane + radius and max(edge[2] for edge in edges) >= plane - radius:
+        if bounds[0] <= plane + radius and bounds[1] >= plane - radius:
             return {}
 
         # Measure separation against the registered body, not a stray line near the face.
@@ -189,9 +185,7 @@ def _match(face: View, side: View, axis: int, outer, *, section=None) -> dict:
             return {}
     matched = {}
     references = 0
-    circles = face.circles
-    if section:
-        circles = [c for c in circles if c.dxf.handle in section]
+    circles = [c for c in face.circles if c.dxf.handle in section] if section else face.circles
     for circle in circles:
         delta = circle.dxf.center[axis] - origin[axis]
         pair = _pair(edges, center + delta, circle.dxf.radius)
@@ -246,12 +240,14 @@ def projection_views(doc: Drawing, inserts: list[dict]):
     valid -= excluded
     visible = [item for item in inserts if valid.issuperset(item['path'])]
     copies, independent, enlarged = enlargements(doc, visible, EPS)
+    from cad_external_model import ProjectionGeometry, mixed_view
+    geometry = ProjectionGeometry(doc)
     views = []
     circle_count = 0
     for item in visible:
         if tuple(item['path']) in enlarged:
             continue
-        view = _view(doc, item)
+        view = _view(doc, item, geometry)
         if view is None:
             continue
         circle_count += len(view.circles)
@@ -259,8 +255,7 @@ def projection_views(doc: Drawing, inserts: list[dict]):
             raise ValueError('视图圆数量超限')
         views.append(view)
     if views:
-        from cad_external_model import mixed_view
-        direct = mixed_view(doc)
+        direct = mixed_view(doc, geometry)
         if direct and circle_count + len(direct.circles) <= MAX_CIRCLES:
             views.append(direct)
     faces = [view for view in views if len(view.circles) >= 2]
@@ -268,16 +263,25 @@ def projection_views(doc: Drawing, inserts: list[dict]):
     reserved, sections = section_projections(doc, faces, views, visible)
     candidates = defaultdict(list)
     uses = Counter()
+    eligible = []
     for face in faces:
         outer = max(face.circles, key=lambda c: c.dxf.radius)
         if any(dist(c.dxf.center, outer.dxf.center) + c.dxf.radius > outer.dxf.radius + EPS
                for c in face.circles):
             continue
-        for side in views:
-            if side is face or side.path in reserved or len(side.lines) < 4:
+        eligible.append((face, outer))
+    # 同一侧视同一轴只展开一次，匹配仍按各端视的实例变换逐一排歧。
+    for side in views:
+        if not eligible or side.path in reserved or len(side.lines) < 4:
+            continue
+        for axis in (0, 1):
+            profile = _profile(side, axis)
+            if not profile:
                 continue
-            for axis in (0, 1):
-                match = _match(face, side, axis, outer)
+            for face, outer in eligible:
+                if side is face:
+                    continue
+                match = _match(face, side, axis, outer, profile=profile)
                 if match:
                     candidates[face.path, axis].append((side.path, match))
                     uses[side.path] += 1

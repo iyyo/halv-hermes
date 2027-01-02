@@ -44,11 +44,12 @@ def configure_flange_dimension(dim: DimStyleOverride, recipe: dict, item: dict, 
     dim.update({'dimtxt': 4 * scale, 'dimasz': 3 * scale, 'dimexo': scale,
                 'dimexe': 2 * scale, 'dimgap': scale, 'dimtad': 1, 'dimdsep': ord('.'),
                 'dimdec': places, 'dimzin': 8, 'dimpost': labels.get(name, 'Ø<>')})
-    if recipe.get('taperPin') and name in ('hole-dimension', 'taper-other-dimension'):
-        # Short end diameters need the text outside both extension lines, on the free side of the view.
-        x, y = item['base']
+    if name in ('hole-dimension', 'taper-other-dimension'):
+        # Include the count and diameter prefix when checking the space between extension lines.
         label = dim['dimpost'].replace('<>', f'{measured:.{places}f}'.rstrip('0').rstrip('.'))
-        if len(label) * dim['dimtxt'] + 2 * dim['dimgap'] > measured:
+        if len(label) * dim['dimtxt'] + 2 * dim['dimgap'] >= measured:
+            x = (item['start'][0] + item['end'][0]) / 2
+            y = item['base'][1]
             clearance = dim['dimexe'] + dim['dimgap'] + dim['dimtxt'] / 2
             dim.set_location((x, y + math.copysign(clearance, y - item['start'][1])))
         return

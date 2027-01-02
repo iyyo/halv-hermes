@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest'
 import { FlangeWorkspace } from '../src/client/cad-flange-workspace.tsx'
 import { LocalCadProgress, type LocalCadApi, type LocalCadResult } from '../src/client/cad-local-progress.tsx'
 import { choose, fill } from './cad-flange-group-controls.fixture.ts'
-import { button, click, first, jobId, recipe, ticketId, workspaceApi } from './cad-flange-workspace.fixture.ts'
+import { button, click, first, jobId, openDrawingAttachments, recipe, ticketId, workspaceApi } from './cad-flange-workspace.fixture.ts'
 
 const cadDrawing = workspaceApi()
 const sessionId = 'focus'
@@ -36,6 +36,7 @@ it('完成事件按组号定位反序分度圆的首孔，修改孔组沿用目�
   cadDrawing.mockResolvedValueOnce(original)
   render(<LocalCadProgress sessionId={sessionId} />)
   act(() => { subscribe.mock.calls.at(-1)?.[0]({ ...focused, sessionId, type: 'local-completed' }) })
+  await openDrawingAttachments()
   await open('G2 通孔 1')
   expect(screen.getByText('G2 通孔 1 / 3')).toBeTruthy()
   click('修改孔组')
@@ -69,6 +70,7 @@ it('local-result 恢复稀疏组号，手选主孔后修改入口优先使用手
   vi.stubGlobal('dshDesktop', api)
   cadDrawing.mockResolvedValueOnce(child)
   render(<LocalCadProgress sessionId={sessionId} />)
+  await openDrawingAttachments()
   await open('G7 通孔 1')
   expect(cadDrawing).toHaveBeenCalledWith({ action: 'local-result', sessionId })
   click('通孔 2')
@@ -83,6 +85,7 @@ it('历史加载和版本选择分别定位，切回手选版本恢复该版选�
   vi.stubGlobal('dshDesktop', api)
   cadDrawing.mockResolvedValueOnce({ drawings: [focused, child], uploads: [] })
   render(<LocalCadProgress sessionId={sessionId} conversation={host} />)
+  await openDrawingAttachments()
   await open('G7 通孔 1')
   expect(cadDrawing).toHaveBeenCalledWith({ action: 'local-history', sessionId })
   click('G2 通孔 3')

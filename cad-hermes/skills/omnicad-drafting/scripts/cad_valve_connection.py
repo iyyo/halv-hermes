@@ -3,14 +3,14 @@
 from collections import defaultdict
 import hashlib
 import json
-from math import atan2, degrees, dist, isclose
+from math import dist, isclose
 
 from ezdxf.document import Drawing
 
 from cad_external_views import _continuous, _visible
+from cad_valve_connection_circles import EPS, connection_end, planar_circles
 
 
-EPS = 1e-6
 GEOMETRY_LAYER = 'CONNECTION_GEOMETRY_MM'
 NOTES_LAYER = 'CONNECTION_NOTES'
 ENGINEERING_KINDS = ('material', 'void', 'shaft', 'fastener', 'adjacent-part')
@@ -50,36 +50,10 @@ def _kind_candidates():
             for kind in ENGINEERING_KINDS]
 
 
-def _uniform_holes(center, circles):
-    buckets = defaultdict(list)
-    for circle in circles:
-        radius = float(circle.dxf.radius)
-        radial = dist(circle.dxf.center, center)
-        if radial <= EPS:
-            continue
-        buckets[(round(radius, 7), round(radial, 7))].append(circle)
-    candidates = []
-    for holes in buckets.values():
-        if len(holes) < 3:
-            continue
-        angles = sorted((degrees(atan2(item.dxf.center.y - center.y,
-                                      item.dxf.center.x - center.x)) % 360, item)
-                        for item in holes)
-        step = 360 / len(angles)
-        if all(isclose((angles[index][0] - angles[index - 1][0]) % 360, step,
-                       rel_tol=0, abs_tol=1e-5) for index in range(len(angles))):
-            candidates.append((len(holes), angles))
-    return max(candidates, key=lambda item: item[0], default=(0, []))[1]
-
-
 def _pitch_circle(doc, center, radial):
-    for item in doc.modelspace().query('CIRCLE'):
-        if item.dxf.layer.casefold() != NOTES_LAYER.casefold() or not _visible(doc, item):
-            continue
-        if dist(item.dxf.center, center) <= EPS and isclose(item.dxf.radius, radial,
-                                                            rel_tol=0, abs_tol=EPS):
-            return item
-    return None
+    matches = [item for item in planar_circles(doc, NOTES_LAYER)
+               if dist(item.center, center) <= EPS and abs(item.radius - radial) <= EPS]
+    return matches[0] if len(matches) == 1 else None
 
 
 def _line_evidence(doc, layer):
@@ -229,47 +203,30 @@ def connection_geometry(doc: Drawing, table=None):
     """Return one explicit connection-end candidate, or ``None`` when evidence is incomplete."""
     if doc.units != 4:
         return None
-    circles = [item for item in doc.modelspace().query('CIRCLE')
-               if item.dxf.layer.casefold() == GEOMETRY_LAYER.casefold()
-               and _visible(doc, item) and _continuous(doc, item)]
-    if len(circles) < 5:
+    candidate = connection_end(list(planar_circles(doc, GEOMETRY_LAYER, geometry=True)))
+    if candidate is None:
         return None
-    candidates = []
-    for outer in circles:
-        concentric = [item for item in circles if item is not outer and
-                      dist(item.dxf.center, outer.dxf.center) <= EPS and
-                      item.dxf.radius < outer.dxf.radius - EPS]
-        if len(concentric) != 1:
-            continue
-        holes = _uniform_holes(outer.dxf.center, [item for item in circles
-                                                  if item is not outer and item not in concentric])
-        if len(holes) < 3:
-            continue
-        candidates.append((outer, concentric[0], holes))
-    if len(candidates) != 1:
-        return None
-    outer, bore, holes = candidates[0]
-    center = outer.dxf.center
-    radial = dist(holes[0][1].dxf.center, center)
+    outer, bore, holes = candidate
+    center = outer.center
+    radial = dist(holes[0][1].center, center)
     pitch = _pitch_circle(doc, center, radial)
     hole_rows = []
     for angle, item in holes:
-        hole_rows.append({'handle': item.dxf.handle, 'center': _point(item.dxf.center),
-                          'radius': round(float(item.dxf.radius), 9),
-                          'angleDegrees': round(angle, 9)})
-    end_handles = [outer.dxf.handle, bore.dxf.handle]
+        hole_rows.append({'handle': item.handle, 'center': _point(item.center),
+                          'radius': _number(item.radius), 'angleDegrees': angle})
+    end_handles = [outer.handle, bore.handle]
     if pitch:
-        end_handles.append(pitch.dxf.handle)
+        end_handles.append(pitch.handle)
     end_handles.extend(item['handle'] for item in hole_rows)
     lines, section_bounds = _line_evidence(doc, GEOMETRY_LAYER)
     section_segments = [{'handle': item.dxf.handle, 'start': _point(item.dxf.start),
                          'end': _point(item.dxf.end)} for item in lines]
     regions = _section_regions(lines)
     dimensions = [
-        ('D', _number(2 * outer.dxf.radius), [outer.dxf.handle]),
-        ('D2', _number(2 * bore.dxf.radius), [bore.dxf.handle]),
-        ('D1', _number(2 * radial), [pitch.dxf.handle] if pitch else [item['handle'] for item in hole_rows]),
-        ('holeDiameter', _number(2 * holes[0][1].dxf.radius), [item['handle'] for item in hole_rows]),
+        ('D', _number(2 * outer.radius), [outer.handle]),
+        ('D2', _number(2 * bore.radius), [bore.handle]),
+        ('D1', _number(2 * radial), [pitch.handle] if pitch else [item['handle'] for item in hole_rows]),
+        ('holeDiameter', _number(2 * holes[0][1].radius), [item['handle'] for item in hole_rows]),
         ('holeCount', float(len(hole_rows)), [item['handle'] for item in hole_rows]),
     ]
     projection = {
@@ -278,11 +235,11 @@ def connection_geometry(doc: Drawing, table=None):
         'relation': 'orthographic', 'axis': 'x',
         'evidence': {'sourceHandles': end_handles, 'targetHandles': [item.dxf.handle for item in lines],
                      'links': [
-                         {'id': 'outer-to-section', 'relation': 'outline', 'sourceHandles': [outer.dxf.handle],
+                         {'id': 'outer-to-section', 'relation': 'outline', 'sourceHandles': [outer.handle],
                           'targetHandles': [handle for region in regions for handle in region['handles']],
                           'targetRegionIds': [region['id'] for region in regions], 'confidence': 0.82,
                           'needsConfirmation': True},
-                         {'id': 'bore-to-section', 'relation': 'bore', 'sourceHandles': [bore.dxf.handle],
+                         {'id': 'bore-to-section', 'relation': 'bore', 'sourceHandles': [bore.handle],
                           'targetHandles': [handle for region in regions for handle in region['handles']],
                           'targetRegionIds': [region['id'] for region in regions], 'confidence': 0.78,
                           'needsConfirmation': True},
@@ -298,15 +255,13 @@ def connection_geometry(doc: Drawing, table=None):
         'confidence': 0.99 if pitch else 0.93,
         'connectionEnd': {
             'id': 'connection-end-A', 'view': 'end', 'center': _point(center),
-            'bounds': _bounds([[_point(item.dxf.center)[0] + dx * item.dxf.radius,
-                                _point(item.dxf.center)[1] + dy * item.dxf.radius]
-                               for item in [outer, bore, *[row[1] for row in holes]]
-                               for dx, dy in ((-1, -1), (1, 1))]),
-            'outer': {'handle': outer.dxf.handle, 'diameter': _number(2 * outer.dxf.radius)},
-            'bore': {'handle': bore.dxf.handle, 'diameter': _number(2 * bore.dxf.radius)},
-            'pitch': {'handle': pitch.dxf.handle if pitch else None, 'diameter': _number(2 * radial),
+            'bounds': _bounds([[center.x + sign * outer.radius, center.y + sign * outer.radius]
+                               for sign in (-1, 1)]),
+            'outer': {'handle': outer.handle, 'diameter': _number(2 * outer.radius)},
+            'bore': {'handle': bore.handle, 'diameter': _number(2 * bore.radius)},
+            'pitch': {'handle': pitch.handle if pitch else None, 'diameter': _number(2 * radial),
                       'source': 'geometry' if pitch else 'hole-centres'},
-            'holeDiameter': _number(2 * holes[0][1].dxf.radius),
+            'holeDiameter': _number(2 * holes[0][1].radius),
             'holeCount': len(hole_rows), 'holes': hole_rows, 'entityHandles': end_handles,
         },
         'sectionView': {'id': 'section-view', 'view': 'section', 'layer': GEOMETRY_LAYER,

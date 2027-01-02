@@ -3,6 +3,7 @@
 
 import { useState } from 'react'
 import type { ReactNode, Ref } from 'react'
+import clsx from 'clsx'
 import {
   FISH_LOGO_PATH, FISH_LOGO_VIEWBOX, IconChevronDownOutlineRegular, IconFolderCloseRegular, IconFolderOpenRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -61,7 +62,7 @@ export function WorkspaceChip({ buttonRef, label, menuOpen = false, onClick, t }
   )
 }
 
-/** Hero chrome props. The workspace row rides the InputBar accessory hole, not here. */
+/** Hero chrome props. The CAD home header can also host the workspace selector. */
 export interface HeroShellProps {
   /** The owner's locale seat, passed down as a plain prop. */
   t: HeroTranslate
@@ -69,6 +70,8 @@ export interface HeroShellProps {
   renderSlot: ConversationContentProps['renderSlot']
   /** Text shown instead of the default headline and preview badge. */
   headline?: string | undefined
+  /** Workspace controls for the main CAD home. */
+  workspace?: ReactNode
   /** Overlay content after the stack (modals). */
   children?: ReactNode
 }
@@ -127,18 +130,30 @@ function HeroFish({ hovering }: { hovering: boolean }) {
 }
 
 /**
- * Render the hero chrome (headline only; no composer, no workspace row).
+ * Render the hero header above the resident composer.
  * @param props - see {@link HeroShellProps}.
  * @returns the centered hero element tree.
  */
-export function HeroShell({ t, renderSlot, headline, children }: HeroShellProps) {
+export function HeroShell({ t, renderSlot, headline, workspace, children }: HeroShellProps) {
   const [hovering, setHovering] = useState(false)
+  const CadBrand = workspace === undefined ? 'div' : 'h1'
+  if ('__HALV_CAD_DESKTOP__' in window) return <div className={clsx(css.root, css.cad, workspace !== undefined && css.cadHome)}>
+    <div className={css.stack}>
+      <CadBrand className={css.headline}><span data-halv-brand-mark="" aria-hidden="true" />{headline ?? document.documentElement.dataset.halvProduct}</CadBrand>
+      {workspace === undefined && <h1 className={css.cadTitle}>{t('hero.cadHeadline')}</h1>}
+      <p className={css.cadDescription}>{t('hero.cadDescription')}</p>
+      {workspace === undefined
+        ? <span className={css.cadLinework} aria-hidden="true" />
+        : <div className={css.cadHomeWorkspace}>{workspace}</div>}
+    </div>
+    {children}
+  </div>
   return (
     <div className={css.root}>
       <div className={css.stack}>
         <div className={css.headline}>
           {/* figma 34:10412: fish 34×25 leading the headline, gap 10. */}
-          {!('__HALV_CAD_DESKTOP__' in window) && <span
+          <span
             className={css.fishHitbox}
             onPointerEnter={(event) => {
               if (event.pointerType !== 'touch'
@@ -151,10 +166,10 @@ export function HeroShell({ t, renderSlot, headline, children }: HeroShellProps)
             {renderSlot('conversation.hero.brand.mark', { size: 34 }, {
               fallback: <HeroFish hovering={hovering} />,
             })}
-          </span>}
+          </span>
           <span className={css.titleGroup}>
             {/* Own element: keeps the headline text addressable apart from the badge. */}
-            <span>{headline ?? ('__HALV_CAD_DESKTOP__' in window ? 'HALV CAD' : t('hero.headline'))}</span>
+            <span>{headline ?? t('hero.headline')}</span>
             {headline === undefined && <span className={css.previewBadge}>{t('hero.preview')}</span>}
           </span>
         </div>

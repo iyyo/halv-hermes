@@ -35,15 +35,17 @@ describe('LocaleRuntime', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+    delete document.documentElement.dataset.halvProduct
   })
 
   it('brands desktop templates before interpolation and releases them on unload', () => {
     vi.stubGlobal('__HALV_CAD_DESKTOP__', true)
+    document.documentElement.dataset.halvProduct = '简栈 CAD'
     const { svc } = make()
-    const entries = { label: 'DeepSeek Harness / DSH / DeepSeek / dsh plugin / {path}' }
+    const entries = { label: 'DeepSeek Harness / DSH / HALV CAD / DeepSeek / dsh plugin / {path}' }
     const dispose = svc.register('test', 'zh', entries)
     const translate = svc.bind('test')
-    expect(translate('label', { path: 'DeepSeek/DSH.txt' })).toBe('HALV CAD / HALV CAD / HALV / halv plugin / DeepSeek/DSH.txt')
+    expect(translate('label', { path: 'DeepSeek/DSH.txt' })).toBe('简栈 CAD / 简栈 CAD / 简栈 CAD / HALV / halv plugin / DeepSeek/DSH.txt')
     dispose()
     expect(translate('label')).toBe('label')
     expect(entries.label).toContain('DeepSeek Harness')

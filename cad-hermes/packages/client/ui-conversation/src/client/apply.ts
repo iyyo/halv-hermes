@@ -368,6 +368,10 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
       hooks: {
         composerBlock: sessionId === undefined ? ABSENT_BLOCK : composerBlocks.storeFor(sessionId),
       },
+      openRecentSession: (id) => { workspaceNavigation.openSession(id) },
+      insertHomePrompt: (text) => {
+        if (sessionId !== undefined) inputHub.shell(sessionId).appendPrompt(text)
+      },
       moveDraft: (nextId) => {
         if (sessionId !== undefined && nextId !== sessionId) {
           const from = inputHub.shell(sessionId)
@@ -475,7 +479,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
   }, ConversationSessionHeader)
 
   const fileIntake = createComposerFileIntake()
-  const registerComposerBar = () => slots.register({
+  const registerComposerBar = (scope: Context, conversation: ConversationController) => scope.slots.register({
     name: 'conversation.composer.bar',
     locale: NS,
     children: inputBarChildren,
@@ -501,7 +505,6 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
           },
         }
       }
-      const conversation = concreteConversation(ctx)
       const shell = inputHub.shell(sessionId)
       const inputTriggers = inputHub.inputTriggers(sessionId)
       const bridge = hostPathBridge()
@@ -594,13 +597,17 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     yield registerConversationSession()
     yield registerHeader()
     yield registerSessionHeader()
-    yield registerComposerBar()
   })
 
   ctx.plugin(ConversationController, {
     input: inputHub,
     blocks: composerBlocks,
     maxConcurrentFileUploads: fileUploadLimit,
+  })
+  // A live layout renders newly registered slots immediately during a reload.
+  ctx.inject(['slots', 'conversation'], (scope) => {
+    const conversation = concreteConversation(scope)
+    scope.slots.inject('conversation.composer.bar', () => registerComposerBar(scope, conversation))
   })
   ctx.plugin(todoDockEntry)
   ctx.plugin(queueDockEntry)

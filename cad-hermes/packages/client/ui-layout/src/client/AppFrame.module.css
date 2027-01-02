@@ -50,6 +50,14 @@
   border-right: none;
 }
 
+:global([data-halv-cad][data-windows-titlebar]) .frame {
+  --dsh-windows-content-radius: 0px;
+}
+
+:global([data-halv-cad][data-windows-titlebar]) .sidebarCol {
+  border-inline-end: var(--dsh-hairline-width, 1px) solid var(--dsw-alias-border-l2);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .frame[data-animating] {
     transition: none;

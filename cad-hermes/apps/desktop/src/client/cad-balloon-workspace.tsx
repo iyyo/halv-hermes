@@ -21,11 +21,20 @@ import { ReportDialog } from './cad-report-dialog.tsx'
 
 const modes = [{ value: 'group', label: '按组' }, { value: 'hole', label: '逐孔' }] as const
 type Action = 'close' | 'reload' | BalloonMode | { mode: BalloonMode; operation: string }
-type Props = BalloonSession & { initialItem: string; initialPoint: string | undefined }
+type Props = BalloonSession & {
+  initialItem?: string
+  initialPoint?: string | undefined
+  onOpenChange?: (open: boolean) => void
+}
 
 /** @param props Session and selected drawing version from the current inspection. */
 export function BalloonWorkspace(props: Props) {
-  const [open, setOpen] = useState(false)
+  const [open, setVisible] = useState(false)
+  const { initialItem = '', initialPoint, onOpenChange } = props
+  const setOpen = useCallback((value: boolean) => {
+    setVisible(value)
+    onOpenChange?.(value)
+  }, [onOpenChange])
   const [operation, setOperation] = useState('')
   const [scope, setScope] = useState<MeasurementScope>()
   const [details, setDetails] = useState(false)
@@ -37,7 +46,7 @@ export function BalloonWorkspace(props: Props) {
   const sheet = draft?.source.sheet
   const items = useMemo(() => sheet ? balloonScopeItems(sheet) : [], [sheet])
   const { selection, select, setSelected, workspace, focus } = useBalloonSelection(draft?.candidates, {
-    item: props.initialItem, point: props.initialPoint,
+    item: initialItem, point: initialPoint,
   })
   const { active, point, key } = selection
   const mark = draft?.marks.find(row => row.key === key)
@@ -84,7 +93,7 @@ export function BalloonWorkspace(props: Props) {
     const nextMode = action === 'reload' ? draft?.mode : action
     const nextOperation = action === 'reload' ? operation.trim() : current?.operation
     void load(draft?.source, nextMode, nextOperation)
-  }, [draft, operation, current, load])
+  }, [draft, operation, current, load, setOpen])
   const ask = useCallback((action: Action) => {
     if (dirty) setPending(action)
     else run(action)
@@ -93,16 +102,16 @@ export function BalloonWorkspace(props: Props) {
     if (value) {
       setOperation('')
       setScope(undefined)
-      setSelected({ item: props.initialItem, point: props.initialPoint })
+      setSelected({ item: initialItem, point: initialPoint })
       setPending(undefined)
       setDetails(false)
       setOpen(true)
-    } else if (pending || busy || dirty) {
+    } else if (pending || (draft && busy) || dirty) {
       event.cancel()
       if (pending) setPending(undefined)
       else if (!busy) ask('close')
     } else setOpen(false)
-  }, [ask, pending, busy, dirty, props.initialItem, props.initialPoint, setSelected])
+  }, [ask, pending, draft, busy, dirty, initialItem, initialPoint, setSelected, setOpen])
   const confirm = useCallback(() => { if (pending) run(pending) }, [pending, run])
   const cancel = useCallback(() => {
     clearError()
@@ -121,11 +130,13 @@ export function BalloonWorkspace(props: Props) {
   const locateButton = active && mark?.center &&
     <Button size="sm" variant="outline" onClick={locate}>{enlarged ? '查看全图' : '放大选中'}</Button>
   return <Dialog.Root open={open} onOpenChange={change}>
-    <Dialog.Trigger render={<Button size="sm" variant="outline" />}>检验气泡图</Dialog.Trigger>
+    <Dialog.Trigger render={<Button size="sm" variant="outline" />}>
+      {initialItem ? '检验气泡图' : '生成气泡图'}
+    </Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Popup ref={workspace} className={`${modal.dialog} halv-flange-workspace`} data-details={details} data-selecting="false" data-select-portal="">
         <header className={modal.header}>
-          <Dialog.Close disabled={Boolean(busy)} render={<Button size="sm"
+          <Dialog.Close disabled={Boolean(draft && busy)} render={<Button size="sm"
             icon={<IconChevronLeftOutlineRegular size={16} />} />}>返回图纸</Dialog.Close>
           <Dialog.Title className={modal.title}>检验气泡图</Dialog.Title>
           <Dialog.Description className={fields.hint}>
@@ -133,11 +144,11 @@ export function BalloonWorkspace(props: Props) {
           </Dialog.Description>
           {draft?.source.sheet.part === 'flange' && <DesktopSettingsSelect<BalloonMode> label="编号方式" value={mode}
             choices={modes} onChange={ask} disabled={locked || Boolean(current && changed)} />}
-          <span className="halv-flange-toggle">
+          {draft && <span className="halv-flange-toggle">
             <Button size="sm" variant="outline" aria-expanded={details} onClick={toggle}>
               {details ? '收起清单' : '工序与清单'}
             </Button>
-          </span>
+          </span>}
           {current && <div className={fields.head}>
             <Button size="sm" disabled={!editable} onClick={reflow}>重排未锁定项</Button>
             <Button size="sm" variant={dirty || !current.revision ? 'primary' : 'outline'} disabled={!editable || Boolean(draft.issues.length) ||

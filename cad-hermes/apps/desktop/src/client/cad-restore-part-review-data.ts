@@ -15,19 +15,15 @@ const sectionLabels = { sectioned: ['Sectioned', '允许剖切'], unsectioned: [
   'not-applicable': ['N/A', '不适用'], unknown: ['Unknown', '待确认'] } as const
 const materialLabels = { material: ['Material', '材料区'], void: ['Cavity', '空腔'], unknown: ['Unknown', '待确认'] } as const
 
-function label<T extends Record<string, readonly [string, string]>>(values: T, key: keyof T, zh: boolean) {
-  const item = values[key]
-  return item[zh ? 1 : 0]
-}
-
 export function buildPartReviewRows(draft: RestoreDraft, edits: Readonly<Record<string, CadRestorePartReviewState>>, zh: boolean) {
+  const language = zh ? 1 : 0
   return buildCadRestoreParts(draft.recognition).map((part): PartReviewPart => {
     const saved = edits[part.id] ?? draft.partReviews[part.id] ?? (part.needsConfirmation ? 'needs_review' : 'accepted')
     return {
       id: part.id, name: zh ? part.name : categoryLabels[part.category][0],
-      category: label(categoryLabels, part.category, zh), view: label(viewLabels, part.view, zh),
-      sectionStatus: label(sectionLabels, part.sectionState, zh),
-      materialOrCavityStatus: label(materialLabels, part.materialState, zh),
+      category: categoryLabels[part.category][language], view: viewLabels[part.view][language],
+      sectionStatus: sectionLabels[part.sectionState][language],
+      materialOrCavityStatus: materialLabels[part.materialState][language],
       sourceCount: part.sourceEntityIds.length + part.sourceDimensionIds.length,
       confidence: part.confidence, status: saved === 'accepted' ? 'accepted' : 'pending',
     }

@@ -1,7 +1,7 @@
 /** Read-only view of the model catalog supplied to HALV CAD by the desktop Host. */
 import { useEffect, useState } from 'react'
 import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { DesktopSettingsButton, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { DesktopSettingsButton, IconLayersOutlineRegular, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ModelsSectionInjected } from './ModelsSection.tsx'
 import styles from './ModelsSection.module.css'
 
@@ -42,6 +42,7 @@ export function ManagedModelsSection({ injected }: {
       {models?.length === 0 && <p className={styles['intro']}>{t('managedEmpty')}</p>}
       {models && models.length > 0 && <ul className={styles['managedRows']}>
         {models.map(model => <li className={styles['managedRow']} key={model.id}>
+          <span className={styles['managedIcon']} aria-hidden="true"><IconLayersOutlineRegular size={16} /></span>
           <span className={styles['rowName']}>{model.name}</span>
         </li>)}
       </ul>}

@@ -16,6 +16,9 @@
       <el-table v-loading="loading" :data="rows" empty-text="暂无使用记录">
         <el-table-column prop="userName" label="用户" />
         <el-table-column prop="version" label="实际版本" />
+        <el-table-column label="调用入口" min-width="180">
+          <template #default="{ row }">{{ row.groupId ? '语义路由 · ' + row.groupId + ' · 修订 ' + row.groupRevision : '手动技能调用' }}</template>
+        </el-table-column>
         <el-table-column prop="usedAt" label="调用时间" min-width="180" />
       </el-table>
       <pagination v-show="total > 0" :total="total" v-model:page="page" v-model:limit="limit" @pagination="load" />

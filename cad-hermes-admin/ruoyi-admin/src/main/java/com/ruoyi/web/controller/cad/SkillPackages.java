@@ -149,15 +149,26 @@ public class SkillPackages
             name, id, version) > 0;
     }
 
+    @Transactional
     public boolean availability(String id, String version, boolean online)
     {
         if (!online)
-            return jdbc.update("delete from cad_skill_publication where skill_id = ? and version = ?", id, version) == 1;
-        return jdbc.update("""
+        {
+            if (!wasPublished(id, version)) return false;
+            jdbc.update("delete from cad_skill_publication where skill_id = ? and version = ?", id, version);
+            return jdbc.update("insert ignore into cad_skill_withdrawal(skill_id, version) values (?, ?)", id, version) == 1;
+        }
+        boolean changed = jdbc.update("""
             insert into cad_skill_publication(skill_id, version)
             select skill_id, version from cad_skill_package where skill_id = ? and version = ?
             on duplicate key update version = ?
             """, id, version, version) > 0;
+        if (changed)
+        {
+            jdbc.update("insert ignore into cad_skill_publication_history(skill_id, version) values (?, ?)", id, version);
+            jdbc.update("delete from cad_skill_withdrawal where skill_id = ? and version = ?", id, version);
+        }
+        return changed;
     }
 
     public byte[] download(String id, String version)
@@ -166,6 +177,38 @@ public class SkillPackages
             select p.artifact from cad_skill_package p join cad_skill_publication r
             on r.skill_id = p.skill_id and r.version = p.version where p.skill_id = ? and p.version = ?
             """, (row, index) -> row.getBytes(1), id, version).stream().findFirst().orElse(null);
+    }
+
+    public Release availableRelease(String id, String version)
+    {
+        return jdbc.query("select p.manifest, p.sha256, octet_length(p.artifact) size_bytes, "
+                + "exists(select 1 from cad_skill_publication r where r.skill_id = p.skill_id and r.version = p.version) online, p.created_at "
+                + "from cad_skill_package p where p.skill_id = ? and p.version = ? and not exists "
+                + "(select 1 from cad_skill_withdrawal w where w.skill_id = p.skill_id and w.version = p.version)",
+            (row, index) -> new Release(JSON.parseObject(row.getString("manifest"), Manifest.class),
+                row.getString("sha256"), row.getLong("size_bytes"), row.getBoolean("online"),
+                row.getObject("created_at", LocalDateTime.class)), id, version).stream().findFirst().orElse(null);
+    }
+
+    public boolean wasPublished(String id, String version)
+    {
+        Integer count = jdbc.queryForObject("select count(*) from cad_skill_publication_history where skill_id = ? and version = ?",
+            Integer.class, id, version);
+        return count != null && count > 0;
+    }
+
+    public byte[] downloadCatalogPackage(String id, String version)
+    {
+        return jdbc.query("select artifact from cad_skill_package where skill_id = ? and version = ?",
+            (row, index) -> row.getBytes(1), id, version).stream().findFirst().orElse(null);
+    }
+
+    public Manifest publishedManifest(String id, String version)
+    {
+        return jdbc.query("select p.manifest from cad_skill_package p join cad_skill_publication r "
+                + "on r.skill_id = p.skill_id and r.version = p.version where p.skill_id = ? and p.version = ?",
+            (row, index) -> JSON.parseObject(row.getString("manifest"), Manifest.class), id, version)
+            .stream().findFirst().orElse(null);
     }
 
     static String sha256(byte[] bytes)

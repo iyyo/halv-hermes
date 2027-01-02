@@ -4,7 +4,7 @@ import type { CadFileOpenResult, FileSaveResult } from '@deepseek-ai/dsh-client-
 import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import type { DesktopShortcutInput, ShortcutConfigSnapshot, ShortcutSaveResult } from '@deepseek-ai/dsh-client-shortcuts/protocol'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { DESKTOP_IPC, SCHEME, type DshDesktopProductApi, type DesktopUpdatePresentation } from './ipc.ts'
+import { CAD_VERSION_ARGUMENT, DESKTOP_IPC, SCHEME, type DshDesktopProductApi, type DesktopUpdatePresentation } from './ipc.ts'
 import { markDocumentPlatform, syncWindowFullscreen } from './preload-platform.ts'
 import { syncNativeTheme } from './preload-theme.ts'
 import { syncWindowsAppearance } from './preload-windows.ts'
@@ -97,6 +97,8 @@ function createProductApi(): DshDesktopProductApi {
 
 if (location.protocol === `${SCHEME}:` && location.hostname === 'app') {
   contextBridge.exposeInMainWorld('__HALV_CAD_DESKTOP__', true)
+  const version = process.argv.find(argument => argument.startsWith(CAD_VERSION_ARGUMENT))?.slice(CAD_VERSION_ARGUMENT.length)
+  if (process.isMainFrame && version) contextBridge.exposeInMainWorld('__HALV_CAD_VERSION__', version)
   if (process.isMainFrame) contextBridge.exposeInMainWorld('halvCadAccount', {
     read: () => ipcRenderer.invoke(DESKTOP_IPC.cadUsageRead),
     history: (query: unknown) => ipcRenderer.invoke(DESKTOP_IPC.cadUsageHistory, query),

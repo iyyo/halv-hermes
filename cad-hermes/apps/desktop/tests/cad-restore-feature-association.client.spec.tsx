@@ -33,7 +33,7 @@ it('shows Q944F feature associations and submits an edited hole-group link befor
     dimensionReviews: Object.fromEntries(q944fRecognition.dimensions.map(item => [item.id, 'accepted'])),
     entityReviews: Object.fromEntries(q944fRecognition.entities.map(item => [item.id, 'accepted'])),
   }, 'job')
-  render(<RestoreReviewForm sessionId="session" draft={draft} copy={restoreReviewCopy(true)} disabled={false} busy={undefined} submit={submit} />)
+  render(<RestoreReviewForm zh sessionId="session" draft={draft} copy={restoreReviewCopy(true)} disabled={false} busy={undefined} submit={submit} />)
   expect(screen.getByText('特征关联 · 5')).toBeTruthy()
   const group = screen.getByLabelText('特征组 pcd-a')
   fireEvent.change(group, { target: { value: 'connection-end-B' } })
@@ -54,7 +54,7 @@ it('keeps calibrated generation disabled until the connection-end association is
     dimensionReviews: Object.fromEntries(q944fRecognition.dimensions.map(item => [item.id, 'accepted'])),
     entityReviews: Object.fromEntries(q944fRecognition.entities.map(item => [item.id, 'accepted'])),
   }, 'job')
-  render(<RestoreReviewForm sessionId="session" draft={draft} copy={restoreReviewCopy(true)} disabled={false} busy={undefined} submit={submit} />)
+  render(<RestoreReviewForm zh sessionId="session" draft={draft} copy={restoreReviewCopy(true)} disabled={false} busy={undefined} submit={submit} />)
   expect(screen.getByText('还有特征关联待确认，按基准生成已暂停。可先生成估算审阅草稿。')).toBeTruthy()
   expect(screen.getByRole('combobox', { name: '选择已确认的基准尺寸' })).toHaveProperty('disabled', true)
   expect(screen.getByRole('button', { name: '按基准生成 DWG' })).toHaveProperty('disabled', true)
@@ -72,7 +72,7 @@ it('shows an unlinked diameter in the association editor and blocks both generat
     dimensionReviews: Object.fromEntries(recognition.dimensions.map(item => [item.id, 'accepted'])),
     entityReviews: Object.fromEntries(recognition.entities.map(item => [item.id, 'accepted'])),
   }, 'job')
-  render(<RestoreReviewForm sessionId="session" draft={draft} copy={restoreReviewCopy(true)} disabled={false} busy={undefined} submit={submit} />)
+  render(<RestoreReviewForm zh sessionId="session" draft={draft} copy={restoreReviewCopy(true)} disabled={false} busy={undefined} submit={submit} />)
   expect(screen.getByLabelText('标注目标 pcd-a')).toBeTruthy()
   expect(screen.getByText('直径尺寸缺少圆或孔组目标，暂不能生成 DWG。请在特征关联中补充标注目标。')).toBeTruthy()
   expect(screen.getByRole('button', { name: '按基准生成 DWG' })).toHaveProperty('disabled', true)

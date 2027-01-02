@@ -1,11 +1,13 @@
 /** Opens the local Windows activation form before the workspace starts. */
-import { BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain } from 'electron'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { CAD_LOGO, CAD_PRODUCT } from './cad-brand.ts'
 import { CadActivationRejected } from './cad-management.ts'
 
 const document = `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'">
-<title>激活 HALV CAD</title>
+<title>激活 ${CAD_PRODUCT}</title>
 <style>
   :root { color-scheme: light dark; }
   body { font: 15px system-ui, sans-serif; margin: 24px; }
@@ -14,7 +16,7 @@ const document = `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
   input { display: block; box-sizing: border-box; width: 100%; padding: 8px; margin-top: 6px; font: inherit; }
   button { font: inherit; padding: 6px 18px; }
 </style>
-<h1>激活 HALV CAD</h1>
+<h1>激活 ${CAD_PRODUCT}</h1>
 <form>
   <label>激活码<input type="password" required maxlength="47" autocomplete="off" autofocus></label>
   <p id="status" role="status">请输入管理员发放的激活码。</p>
@@ -28,6 +30,7 @@ const document = `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 export async function promptCadActivation(activate: (key: string) => Promise<void>, message: string, retry?: () => Promise<void>): Promise<boolean> {
   const window = new BrowserWindow({
     width: 460, height: 310, resizable: false, autoHideMenuBar: true, show: false,
+    icon: join(app.getAppPath(), 'renderer', CAD_LOGO),
     webPreferences: {
       sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: false,
       preload: fileURLToPath(new URL('./preload-cad-activation.cjs', import.meta.url)),
@@ -55,7 +58,7 @@ export async function promptCadActivation(activate: (key: string) => Promise<voi
         contents.send('cad-activation:message', error.message, false)
         return error.message
       }
-      return retry ? '暂时无法连接 HALV CAD 管理服务，请稍后重试。' : '激活失败。请检查网络连接和本机凭据存储后重试。'
+      return retry ? `暂时无法连接 ${CAD_PRODUCT} 管理服务，请稍后重试。` : '激活失败。请检查网络连接和本机凭据存储后重试。'
     } finally {
       pending = false
     }

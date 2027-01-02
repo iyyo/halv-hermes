@@ -4,7 +4,8 @@ import { officePackageDirectories } from '../../../scripts/libreoffice-packages.
 import { sharedTextureAddonNames, verifySharedTextureAddons } from './verify-shared-texture.mjs'
 import { X509Certificate } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { readFile, writeFile } from 'node:fs/promises'
+import { access, readFile, writeFile } from 'node:fs/promises'
+import { readAsar } from 'app-builder-lib/out/asar/asar.js'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFile } from 'node:child_process'
@@ -120,6 +121,7 @@ export function createElectronBuilderConfig(
       })
     : undefined
   const cadBridgeDll = join(APP_ROOT, 'native', 'cad-bridge', 'bin', 'Release', 'net8.0-windows', 'CadBridge.dll')
+  const maiyulao = join(APP_ROOT, '..', '..', 'native', 'maiyulao-cad')
   if (windowsSigner !== undefined) {
     installWindowsNsisBootstrapSigner({ sign: windowsSigner })
   }
@@ -142,6 +144,10 @@ export function createElectronBuilderConfig(
   const productVersion = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')).version
   const buildVersion = resolveDesktopBuildVersion(env, productVersion)
   const packaged = resolveDesktopBuildCommit(env)
+  // NSIS falls back to the package name for localized Windows product names.
+  let packageName = cadOrigin ? 'halv-cad' : 'deepseek-harness'
+  if (cadLocalTest) packageName = 'halv-cad-local'
+  if (cadManual) packageName = 'halv-cad-manual'
   return {
     appId,
     protocols: cadManual ? [] : [{ name: halvBrand ? 'HALV CAD' : 'DeepSeek Harness', schemes: ['dsh'] }],
@@ -150,7 +156,7 @@ export function createElectronBuilderConfig(
       ...(cadOrigin ? { cadHermesManagementOrigin: cadOrigin } : {}),
       ...(cadManual ? { cadHermesManagementOrigin: 'https://49.232.56.91:18443', cadHermesManualInstaller: true } : {}),
       ...(cadLocalTest ? { cadHermesLocalInstaller: true } : {}),
-      ...(halvBrand ? { productName: resolveDesktopProductName(env), author: { name: 'HALV' } } : {}),
+      ...(halvBrand ? { name: packageName, productName: resolveDesktopProductName(env), author: { name: 'HALV' } } : {}),
       dshDesktopUpdateChannel: update?.channel ?? resolveDesktopUpdateChannel(env),
       ...(policy === undefined ? {} : { dshMandatoryUpdatePolicy: policy }),
       ...buildVersion === productVersion ? {} : { version: buildVersion },
@@ -160,7 +166,7 @@ export function createElectronBuilderConfig(
     // The default copyright uses author.name; this line names the product instead.
     copyright: `Copyright © ${new Date().getFullYear()} \${productName}`,
     // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
-    artifactName: `${cadManual ? 'halv-cad-manual' : cadLocalTest ? 'halv-cad-local' : cadOrigin ? 'halv-cad' : 'deepseek-harness'}-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
+    artifactName: `${packageName}-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
     directories: { output: output.directory },
     asar: true,
     electronDist: buildPaths.electron,
@@ -205,11 +211,18 @@ export function createElectronBuilderConfig(
     asarUnpack: unpack,
     extraResources: [
       { from: buildPaths.runtime, to: 'runtime' },
-      { from: fileURLToPath(new URL('../../../skills/', import.meta.url)), to: 'halv/skills' },
+      { from: fileURLToPath(new URL('../../../skills/', import.meta.url)), to: 'halv/skills',
+        ...(packagesWindows ? {} : { filter: ['**/*', '!cad-operations/**'] }) },
       { from: fileURLToPath(new URL('../../../cad-hermes.patch.yml', import.meta.url)), to: 'halv/cad-hermes.patch.yml' },
       { from: windowsIcon, to: 'icon.png' },
       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
       ...(packagesWindows ? [{ from: windowsTrayIcon, to: 'tray.ico' }] : []),
+      ...(packagesWindows ? [
+        { from: join(maiyulao, 'rust/cadpeek_rs/target/ci/maiyulao-cad.exe'), to: 'halv/maiyulao/maiyulao-cad.exe' },
+        { from: maiyulao, to: 'halv/maiyulao/source', filter: [
+          'LICENSE', 'UPSTREAM.md', 'README.md', 'examples/**/*', 'scripts/**/*', 'rust/**/*', '!rust/cadpeek_rs/target/**/*',
+        ] },
+      ] : []),
       ...(windowsSigner === undefined ? [] : [{ from: cadBridgeDll, to: 'halv/cad-bridge/CadBridge.dll' }]),
     ],
     mac: {
@@ -257,7 +270,22 @@ export function createElectronBuilderConfig(
     afterPack: async context => {
       const { verifyDesktopRuntime } = await import('../lib/types/runtime-tree.js')
       const resourcesDir = context.packager.getResourcesDir(context.appOutDir)
-      if (packagesWindows) await bundleSolidWorksSkill(resourcesDir)
+      if (packagesWindows) {
+        const payload = JSON.parse(await readFile(join(resourcesDir, 'runtime', 'primary-runtime', 'runtime.json'), 'utf8'))
+        const wheels = JSON.parse(await readFile(new URL('./cad-operations-wheels.json', import.meta.url), 'utf8'))
+        if (wheels.some(([name, version]) => payload.pythonPackages?.[name] !== version)) {
+          throw new Error('desktop package: packaged CAD Operations runtime does not match the Windows wheel lock')
+        }
+        await readFile(join(resourcesDir, 'halv', 'skills', 'cad-operations', 'SKILL.md'))
+        const dwgTools = join(resourcesDir, 'runtime', 'primary-runtime', 'cad-operations-dwg')
+        await Promise.all(['dwg2dxf.exe', 'dxf2dwg.exe', 'dwgread.exe', 'libredwg-0.15.tar.xz'].map(name => access(join(dwgTools, name))))
+        const archive = await readAsar(join(resourcesDir, 'app.asar'))
+        const host = await archive.readFile(join('dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'index.js'))
+        if (!host.includes('halv_cad_operations')) {
+          throw new Error('desktop package: packaged Desktop Host is missing the CAD Operations bridge')
+        }
+        await bundleSolidWorksSkill(resourcesDir)
+      }
       if (resolvedPlatform === 'darwin' && update !== undefined) {
         await writeMacOSAppUpdateConfig(resourcesDir, resolveMacOSAppUpdateFeed(context.packager.config.publish),
           context.packager.appInfo.updaterCacheDirName)

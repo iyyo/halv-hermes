@@ -1,7 +1,7 @@
 /** Local Web document and authenticated HTTP forwarding for the application window. */
 import { readFile } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
-import { CAD_PRODUCT } from './cad-brand.ts'
+import { CAD_LOGO, CAD_PRODUCT } from './cad-brand.ts'
 
 const MIME: Readonly<Record<string, string>> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -35,9 +35,11 @@ export async function serveWebDocument(request: Request, root: string): Promise<
   if (pathname === '/' || pathname === '/index.html') {
     content = body.toString().replace('<head>', '<head>' + entryScripts)
     if (url.hostname === 'app') {
-      content = content.replace('<title>DSH Local Build</title>', `<title>${CAD_PRODUCT}</title>`)
+      content = content.replace('<html', `<html data-halv-cad data-halv-product="${CAD_PRODUCT}"`)
+        .replace('<title>DSH Local Build</title>', `<title>${CAD_PRODUCT}</title>`)
         .replace('name="apple-mobile-web-app-title" content="DSH"', `name="apple-mobile-web-app-title" content="${CAD_PRODUCT}"`)
         .replace(/<link rel="(?:manifest|apple-touch-icon|icon)"[^>]*>/gu, '')
+        .replace('</head>', `<link rel="icon" type="image/png" href="/${CAD_LOGO}"></head>`)
     }
   } else content = new Uint8Array(body)
   return new Response(request.method === 'HEAD' ? null : content, {

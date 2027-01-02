@@ -13,7 +13,9 @@
     </el-form-item>
   </el-form>
   <el-table v-loading="loading" :data="account?.pointsHistory ?? []" :empty-text="userId ? '暂无积分记录' : '请选择用户'">
-    <el-table-column prop="createdAt" label="时间" min-width="160" />
+    <el-table-column prop="createdAt" label="时间" min-width="180">
+      <template #default="{ row }">{{ parseTime(row.createdAt) }}</template>
+    </el-table-column>
     <el-table-column prop="description" label="说明" min-width="200" />
     <el-table-column label="积分变动" width="120">
       <template #default="{ row }">{{ row.delta > 0 ? '+' : '' }}{{ row.delta }}</template>
@@ -35,6 +37,7 @@
 <script setup>
 import { ref } from 'vue'
 import request from '@/utils/request'
+import { parseTime } from '@/utils/ruoyi'
 
 const users = ref([])
 const searching = ref(false)

@@ -5,7 +5,7 @@ import { Toast } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Toast.ts
 import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives/src/client/StateDot.tsx'
 import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { WelcomeApi } from '../welcome-api.ts'
-import { CAD_PRODUCT } from '../cad-brand.ts'
+import { CAD_LOGO, CAD_PRODUCT } from '../cad-brand.ts'
 
 type Page = 'entry' | 'key' | 'account'
 
@@ -179,7 +179,7 @@ export function Welcome({ api }: { api: WelcomeApi }) {
     <div className="titlebar" aria-hidden="true" />
     <main className="welcome" aria-labelledby={heading}>
       {m.welcomeBrand === CAD_PRODUCT
-        ? <strong className="brand cad-brand">{m.welcomeBrand}</strong>
+        ? <strong className="brand cad-brand"><img src={CAD_LOGO} alt="" />{m.welcomeBrand}</strong>
         : <img className="brand" src="assets/welcome-brand.svg" alt={m.welcomeBrand} width="472" height="40" />}
       <div id="tagline" className="tagline" hidden={page !== 'entry'}>
         <h1 id="welcome-heading"><span>{m.welcomeTaglineBefore}</span><em>{m.welcomeTaglineBrand}</em><span>{m.welcomeTaglineAfter}</span></h1>

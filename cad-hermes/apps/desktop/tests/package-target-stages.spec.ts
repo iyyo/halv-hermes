@@ -57,6 +57,7 @@ it.each(['mac-arm64', 'mac-x64', 'win-x64'] as const)('builds %s native addons b
     const native = `run build:native --arch ${invocation.target.arch}`
     expect(stages.filter(stage => stage.startsWith('run build'))).toEqual([
       mode === '--unsigned' ? 'run build --profile local' : 'run build:official', native,
+      ...(target === 'win-x64' ? ['run build:maiyulao'] : []),
     ])
     const pack = mode === '--unsigned' ? 'exec tsx apps/desktop/scripts/pack-local-packages.ts' : 'run release:pack'
     const packIndex = stages.findIndex(stage => stage.startsWith(pack))

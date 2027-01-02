@@ -107,6 +107,24 @@ it('adds the custom servers section and its add action once its Remote and the m
   expect(steps).toEqual(['stream opened', 'stream closed', 'remote unmounted'])
 })
 
+it('keeps the connectors Remote mounted while the plugin manager reloads', async () => {
+  const { ctx, remote, slots, fiber } = await bench({})
+  const installManager = () => ctx.plugin((child: Context) => {
+    child.provide('remote.pluginManager', { listBundles: vi.fn() })
+  })
+  const manager = await installManager()
+  await vi.waitFor(() => { expect(slots.entries('plugins.tab')).toHaveLength(1) })
+  await manager.dispose()
+  expect(slots.entries('plugins.tab')).toEqual([])
+  expect(remote.unmounted).not.toHaveBeenCalled()
+
+  await installManager()
+  await vi.waitFor(() => { expect(slots.entries('plugins.tab')).toHaveLength(1) })
+  expect(remote.mounted).toHaveBeenCalledOnce()
+  await fiber.dispose()
+  expect(remote.unmounted).toHaveBeenCalledOnce()
+})
+
 it('loads the browser entry through its generated Remote contribution', async () => {
   vi.doMock('@deepseek-ai/dsh-client-ui-connectors/remote', () => ({ default: contribution }))
   onTestFinished(() => { vi.doUnmock('@deepseek-ai/dsh-client-ui-connectors/remote') })

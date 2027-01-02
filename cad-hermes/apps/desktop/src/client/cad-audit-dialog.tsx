@@ -43,6 +43,10 @@ function RevisionAudit({ api, sessionId, jobId }: Props) {
   const [error, setError] = useState('')
   const [page, setPage] = useState(0)
   const [category, setCategory] = useState<Category>('all')
+  const [selected, setSelected] = useState<AuditIssue>()
+  const toggle = useCallback((issue: AuditIssue) => {
+    setSelected(current => current === issue ? undefined : issue)
+  }, [])
   const lang = document.documentElement.lang
   const labels = !lang || lang.startsWith('zh') ? auditLabels.zh : auditLabels.en
   const audit = report?.audit
@@ -61,11 +65,13 @@ function RevisionAudit({ api, sessionId, jobId }: Props) {
   const restoreFocus = useRef(false)
   const viewport = useRef<HTMLDivElement>(null)
   const filter = useCallback((value: Category) => {
+    setSelected(undefined)
     setCategory(value)
     setPage(0)
   }, [])
   const changePage = useCallback((page: number) => {
     viewport.current?.focus({ preventScroll: true })
+    setSelected(undefined)
     setPage(page)
   }, [])
   const previous = useCallback(() => { changePage(page - 1) }, [changePage, page])
@@ -82,6 +88,7 @@ function RevisionAudit({ api, sessionId, jobId }: Props) {
   }, [busy])
   const load = useCallback(async (action: Action) => {
     const attempt = ++sequence.current
+    setSelected(undefined)
     setBusy(action)
     setError('')
     try {
@@ -105,6 +112,7 @@ function RevisionAudit({ api, sessionId, jobId }: Props) {
       setReport(undefined)
       void load('audit-read')
     } else {
+      setSelected(undefined)
       restoreFocus.current = false
       sequence.current++
     }
@@ -143,7 +151,8 @@ function RevisionAudit({ api, sessionId, jobId }: Props) {
         <div className={confirmation.confirmationContent} ref={viewport} aria-busy={!!busy}
           role="region" aria-label="审图问题" tabIndex={readable ? 0 : -1}>
           {audit && <div className={description}>
-            <AuditFindings audit={audit} rows={rows} firstPage={page === 0} filtered={category !== 'all'} labels={labels} />
+            <AuditFindings audit={audit} rows={rows} firstPage={page === 0} filtered={category !== 'all'} labels={labels}
+              api={api} sessionId={sessionId} selected={selected} toggle={toggle} disabled={!!busy} />
           </div>}
         </div>
         {(pages > 1 || canRetry) && <div className={modal.footer}>

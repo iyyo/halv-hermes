@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { requestCadManagement } from './cad-management.ts'
-import { cadModelLabel } from './cad-brand.ts'
+import { cadModelLabel, CAD_PRODUCT } from './cad-brand.ts'
 
 /** @param origin - Activated management API origin.
  * @returns Host launch environment and a disposer for the local provider.
@@ -17,15 +17,15 @@ export async function startCadModelProvider(origin: URL) {
   const catalog = await requestCadManagement(origin, '/cad/desktop/models')
   const document: unknown = await catalog.json()
   if (typeof document !== 'object' || document === null || !('code' in document) || document.code !== 200 ||
-      !('data' in document) || !Array.isArray(document.data)) throw new Error('HALV CAD 模型目录响应无效')
+      !('data' in document) || !Array.isArray(document.data)) throw new Error(`${CAD_PRODUCT} 模型目录响应无效`)
   const models = document.data.map((entry: unknown) => {
     if (typeof entry !== 'object' || entry === null || !('modelKey' in entry) || typeof entry.modelKey !== 'string' ||
         !entry.modelKey.trim() || !('displayName' in entry) || typeof entry.displayName !== 'string' ||
-        !entry.displayName.trim()) throw new Error('HALV CAD 模型配置无效')
+        !entry.displayName.trim()) throw new Error(`${CAD_PRODUCT} 模型配置无效`)
     return { id: entry.modelKey, name: cadModelLabel(entry.displayName), responses: 'protocol' in entry && entry.protocol === 'responses',
       input: 'supportsImages' in entry && entry.supportsImages === true ? ['text', 'image'] : ['text'] }
   })
-  if (new Set(models.map(model => model.id)).size !== models.length) throw new Error('HALV CAD 模型标识重复')
+  if (new Set(models.map(model => model.id)).size !== models.length) throw new Error(`${CAD_PRODUCT} 模型标识重复`)
   if (models.length === 0) return undefined
 
   const token = randomBytes(32).toString('hex')
@@ -64,7 +64,7 @@ export async function startCadModelProvider(origin: URL) {
         errorType: error instanceof Error ? error.name : 'unknown', durationMs: Math.round(performance.now() - started) })
       if (response.headersSent) response.destroy()
       else if (!response.destroyed) response.writeHead(502, { 'content-type': 'application/json' }).end(JSON.stringify({
-        error: { message: '无法连接 HALV CAD 管理服务，请检查连接后重试。' },
+        error: { message: `无法连接 ${CAD_PRODUCT} 管理服务，请检查连接后重试。` },
       }))
     })
   })
@@ -80,7 +80,7 @@ export async function startCadModelProvider(origin: URL) {
       server.listen(0, '127.0.0.1', resolve)
     })
     const address = server.address()
-    if (address === null || typeof address === 'string') throw new Error('HALV CAD 模型代理启动失败')
+  if (address === null || typeof address === 'string') throw new Error(`${CAD_PRODUCT} 模型代理启动失败`)
     const patch = join(directory, 'managed-models.yml')
     const providers = Object.fromEntries([false, true].flatMap(responses => {
       const entries = models.filter(model => model.responses === responses)
@@ -89,7 +89,7 @@ export async function startCadModelProvider(origin: URL) {
           ...(responses ? { reasoningEfforts: { off: 'low', low: 'low', medium: 'medium', high: 'high' } } : {}),
         }))
       return entries.length === 0 ? [] : [[responses ? 'halv-responses' : 'halv-managed', {
-        displayName: 'HALV CAD', api: responses ? 'openai-responses' : 'openai-completions',
+        displayName: CAD_PRODUCT, api: responses ? 'openai-responses' : 'openai-completions',
         apiKeyEnv: 'HALV_DESKTOP_MODEL_TOKEN', baseURL: `http://127.0.0.1:${address.port}/v1`, models: entries,
       }]]
     }))

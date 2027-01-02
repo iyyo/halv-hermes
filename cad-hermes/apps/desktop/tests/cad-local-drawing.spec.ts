@@ -5,6 +5,29 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 vi.mock('../src/cad-request-log.ts', () => ({ logCadRequest: vi.fn() }))
 import { createLocalCadChannel, localDrawingName, parseLocalDrawing } from '../src/cad-local-drawing.ts'
+import { drawingInputHash } from '../src/cad-drawing-replay.ts'
+
+it.each([
+  { origin: 'a'.repeat(64), other: 'b'.repeat(64) },
+  { origin: 'a'.repeat(64), other: undefined },
+  { origin: undefined, other: 'b'.repeat(64) },
+])('在途绘图与已完成回执使用相同的原图来源校验 %#', async ({ origin, other }) => {
+  const input = JSON.stringify({ version: 1, units: 'mm', entities: [{ type: 'circle', center: [0, 0], radius: 70 }] })
+  const receipt = { dwgPath: 'part.dwg', inputHash: drawingInputHash(parseLocalDrawing(input), {}), reviewOrigin: origin }
+  const readResult = vi.fn().mockResolvedValue(receipt)
+  const channel = createLocalCadChannel(tmpdir(), 'test.py', vi.fn(), vi.fn(),
+    undefined, undefined, undefined, undefined, undefined, undefined, readResult)
+  const draw = (reviewOrigin?: string) => channel.draw(input, 'cad-session', '2ab08a91-cd33-483e-a768-d720a8263c61',
+    undefined, reviewOrigin === undefined ? undefined : { reviewOrigin })
+
+  const first = draw(origin)
+  const conflict = draw(other)
+  expect(draw(origin)).toBe(first)
+  await expect(conflict).rejects.toThrow('请核对原图及重建请求。')
+  await expect(first).resolves.toBe(receipt)
+  expect(readResult).toHaveBeenCalledTimes(1)
+  await expect(draw(other)).rejects.toThrow('请核对原图及重建请求。')
+})
 
 it('publishes a verified vector restore result once without starting the drawing writer', async () => {
   const root = await mkdtemp(join(tmpdir(), 'halv-restore-channel-'))

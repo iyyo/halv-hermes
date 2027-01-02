@@ -38,7 +38,7 @@ function legacyDrawing(version: FlangeVersion) {
   const note = manifest.entities.find(item => item.id === noteId)
   const requirement = manifest.requirements.find(item => item.id === 'countersink-angle')
   if (note?.type !== 'text' || !requirement) throw new Error('Missing countersink callout')
-  note.id = angleId
+  manifest.entities = manifest.entities.map(item => item === note ? { ...note, id: angleId } : item)
   requirement.entities = requirement.entities.filter(id => id !== noteId)
   return parseLocalDrawing(JSON.stringify(manifest))
 }

@@ -1,6 +1,7 @@
 /** Shared renderer contract for read-only source evidence and explicit user decisions. */
 import { z } from 'zod'
-import { connectionGeometry, projectionDecision, sectionBindingDecision, sectionRegionDecision } from './cad-precision-connection-contract.ts'
+import { positionGroups } from './cad-source-inspection.ts'
+import { connectionGeometry, partEvidence, projectionDecision, sectionBindingDecision, sectionRegionDecision } from './cad-precision-connection-contract.ts'
 export { connectionGeometry, projectionCandidateId, projectionDecision, sectionBindingDecision, sectionRegionDecision } from './cad-precision-connection-contract.ts'
 export type { ProjectionCandidate, SectionRegionCategory } from './cad-precision-connection-contract.ts'
 
@@ -14,17 +15,23 @@ export const titleEvidence = z.object({
   dwg: z.array(z.object({ ...titleField, handle: id })),
   pdf: z.array(z.object({ ...titleField, page: z.int().positive() })),
 })
+const tableLocation = {
+  originRatio: z.tuple([ratio, ratio]).optional(),
+  bboxRatio: z.tuple([ratio, ratio, ratio, ratio]).refine(([x, y, width, height]) =>
+    width > 0 && height > 0 && x + width <= 1 && y + height <= 1).optional(),
+}
 const valveDimensionField = z.strictObject({
   name: z.enum(['DN', 'L', 'L2', 'D', 'D1', 'D2', 'b', 'f']), value: z.number().positive(), text: id,
-  originRatio: z.tuple([ratio, ratio]).optional(),
+  ...tableLocation,
 })
 export const valveDimensionTable = z.strictObject({
   page: z.int().positive(), title: id, units: z.literal('mm'), fields: z.array(valveDimensionField).length(8),
   holePattern: z.strictObject({ count: z.int().positive(), diameter: z.number().positive(), text: id,
-    originRatio: z.tuple([ratio, ratio]).optional() }),
+    ...tableLocation }),
 })
 const precisionOption = z.object({
   id, label: id, value: z.number(), text: id, page: z.int().positive().optional(),
+  outline: z.literal(true).optional(),
   pdfBlocked: z.boolean().optional(),
   originRatio: z.tuple([ratio, ratio]).optional(),
 })
@@ -63,7 +70,7 @@ function uniform({ holes }: z.infer<typeof sourceGroup>) {
   const first = holes[0]
   return !!first && holes.every((hole, index) => Math.abs(hole.angleDegrees - first.angleDegrees - step * index) < 1e-5)
 }
-const flangeCandidate = z.strictObject({
+export const flangeCandidate = z.strictObject({
   insertPath: z.array(handle).max(12), outerHandle: handle, boreHandle: handle,
   outerDiameter: diameter, boreDiameter: diameter, ...sourceGroup.shape,
   additionalGroups: z.array(sourceGroup).min(1).max(7).optional(),
@@ -213,8 +220,16 @@ export const flangeScale = z.strictObject({
 })
 
 export const precisionReview = z.object({
+  connectionDraft: z.literal(true).optional(),
+  balloonSource: z.strictObject({
+    id: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
+    name: z.string().max(512).regex(/^[^/\\\p{Cc}]+\.(?:dwg|dxf)$/iu),
+    groups: positionGroups,
+  }).optional(),
   flangeScale: flangeScale.optional(),
   tableEvidence: valveDimensionTable.optional(),
+  tableAmbiguous: z.boolean().optional(),
+  partEvidence: partEvidence.optional(),
   connectionGeometry: connectionGeometry.optional(),
   sectionBindingDecisions: z.array(sectionBindingDecision).max(2000).optional(),
   sectionRegionDecisions: z.array(sectionRegionDecision).max(64).optional(),
@@ -230,11 +245,13 @@ export const precisionReview = z.object({
   titleEvidence: titleEvidence.optional(),
   jobId: id, name: id, units: id, revision: z.int().positive(),
   rows: z.array(precisionRow).max(200), decisions: z.array(precisionDecision).max(200),
-}).refine(review => review.flangeScale
-  ? !review.rows.length && !review.viewMatches?.length && !review.rebuild && !review.inspectionItems?.length &&
-    !review.connectionGeometry
-  : review.rows.length > 0 || !!review.viewMatches?.length || !!review.rebuild ||
-    !!review.connectionGeometry || (!!review.titleEvidence?.pdfPageText && !review.inspectionItems?.length && !review.decisions.length))
+}).refine(review => !review.partEvidence || review.titleEvidence?.pdfPageText?.[review.partEvidence.page - 1] === true)
+  .refine(review => review.flangeScale
+    ? !review.rows.length && !review.viewMatches?.length && !review.rebuild && !review.inspectionItems?.length &&
+      !review.connectionGeometry
+    : review.rows.length > 0 || !!review.viewMatches?.length || !!review.rebuild ||
+      !!review.connectionGeometry || (!!(review.titleEvidence?.pdfPageText || review.balloonSource) &&
+        !review.inspectionItems?.length && !review.decisions.length))
 
 export type PrecisionReview = z.infer<typeof precisionReview>
 export type SectionBindingDecision = z.infer<typeof sectionBindingDecision>

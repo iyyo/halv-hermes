@@ -2,25 +2,18 @@
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type { Parent } from './cad-draft-parameters.ts'
+import { drawingUpload, pairedReview } from './cad-draft-pair.ts'
 import { cadDraftToolName } from './cad-draft-tool.ts'
 import { cadVectorRestoreToolName } from './cad-vector-restore.ts'
 
-export type ReviewSource = { digest: string; turn: number }
+export { attachmentDigest, drawingUpload } from './cad-draft-pair.ts'
+export type ReviewSource = { digest: string; turn: number; pdfDigest?: string }
 
-export function attachmentDigest(id: string) {
-  return /^sha256:([a-fA-F0-9]{64})$/u.exec(id)?.[1]?.toLowerCase()
-}
-
-/** Keep invalid CAD uploads on the guarded route, but bind only one original attachment. */
-export function drawingUpload(content: UserMessage['content']): { format: 'dwg' | 'dxf'; digest: string | undefined } | undefined {
-  const attachments = content.filter(block => block.type !== 'text')
-  for (const file of attachments) {
-    if (file.type !== 'file' || !('attachment' in file)) continue
-    const format = /\.(dwg|dxf)$/iu.exec(file.attachment.name)?.[1]?.toLowerCase()
-    if (format !== 'dwg' && format !== 'dxf') continue
-    const digest = attachments.length === 1 ? attachmentDigest(file.attachment.attachmentId) : undefined
-    return { format, digest }
-  }
+function reviewSource(content: UserMessage['content'], turn: number): ReviewSource | undefined {
+  const pair = pairedReview(content)?.pair
+  if (pair) return { digest: pair.digest, turn, pdfDigest: pair.pdfDigest }
+  const digest = drawingUpload(content)?.digest
+  if (digest) return { digest, turn }
 }
 
 /**
@@ -40,8 +33,7 @@ export function drawingHistory(events: readonly SessionEvent[], part: '法兰' |
     if (event.type === 'turn/start') turn = event.data.turn
     if (event.type === 'user/message' && event.data.source.kind === 'user'
       && event.data.content.some(block => block.type === 'file' || block.type === 'image')) {
-      const digest = part === '法兰' ? drawingUpload(event.data.content)?.digest : undefined
-      source = digest && turn !== undefined ? { digest, turn } : undefined
+      source = part === '法兰' && turn !== undefined ? reviewSource(event.data.content, turn) : undefined
       delivery = undefined
       calls.clear()
       versionsById.clear()

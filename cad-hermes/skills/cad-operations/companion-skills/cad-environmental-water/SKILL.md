@@ -1,0 +1,46 @@
+---
+name: cad-environmental-water
+description: Draft or review wastewater treatment plant (WWTP) drawings and run basin storm simulations. 用于污水处理厂水力及污泥高程图、厂区给排水管综碰撞审查与自动避让、检查井坐标表、管底标高优化、阀门井大样、暴雨溢流与调蓄分析。
+---
+
+# 污水厂制图与复核
+
+**默认交付检查。** 每次交付新绘、转绘或修改的 DXF / DWG，自动检查可选写入字段。没有本次结果时用 `cad-skill clean-copy 成图.dwg --check-only --json`，存在待处理字段时用 `--out 新交付目录` 生成副本并重新核验。无需用户另提要求。核对原生尺寸数量、自动读数和文字覆盖，保留原件、图纸时间和审计记录。
+
+**自动规划工时。** 每次新绘、转绘、套框或修订时直接开始，默认不询问创建时间或累计绘制时长。按本次图幅、视图、主体几何、尺寸和复杂细节估算工时，局改按修改项评估。多图逐张估算后汇总，重试不重复累计。缺少图幅等信息时注明估算依据，不因工时信息不全而暂停绘图。
+
+使用本次报告中的 `drawing_time_plan`。需要提前规划时用 `cad-skill plan-time --sheet A3 --views 3 --geometry 80 --dimensions 12 --details 2 --json`，按已知条件替换示例值。报告未提供工时计划时，自动对各张最终图运行 `cad-skill plan-time 图纸.dxf --json`，同一图纸的 DXF 和 DWG 只计一次。估算仅供排期，不写入图纸的实际编辑时长。默认保留文件真实时间，仅在用户明确指定时对本次工作副本使用 `--created-at` 或 `--drawing-duration`。
+
+先区分已有图纸和新方案。已有 DXF 或 DWG 需局部改管、改井或改标注时，按 [存量图修订与验收](../cad-revision-and-acceptance/SKILL.md) 建立基线、圈定对象、对照改前改后。给定参数从零出图或做方案比较时，按下表选择模式。室内热水供暖和天正建筑底图转到 [暖通](../cad-hvac-heating/SKILL.md)。
+
+## 选择任务
+
+运行 `cad-skill generate-wwtp --mode <模式> --spec <项目.json> --json`。前四种出图模式还需要 `--out <目录>`。MCP 使用 `cad_generate_wwtp`，HTTP 使用 `POST /api/v1/environmental/generate`，两者都把模式中的短横线换成下划线，并把项目参数放在 `spec` 中。
+
+| 目标 | CLI 模式 | 重点核对 |
+| --- | --- | --- |
+| 水力与污泥流程高程图 | `hydraulic-profile`（默认） | [高程参数样例](../../examples/wwtp_hydraulic_spec.json)中的规模、工艺单元、水位、池底、提升点与受纳洪水位。输出 DXF、PNG 和水力审查报告。 |
+| 厂区管综平面与检查井表 | `yard-piping` | [管综样例](../../examples/wwtp_yard_spec.json)中的构筑物、管线起终点、管底标高与管径。将图上 `CLASH` 层编号与 `clash_audit.issues[].marker` 对照。 |
+| 绕开障碍物并复核 | `auto-route-yard` | 比较 `before_clash_count`、`after_clash_count`、新增弯井和 `resolved_pipes`，核对端点与坡度后再采用方案。 |
+| 阀门井平剖面 | `valve-vault` | 用 `--dn-mm 800` 指定公称直径。MCP 和 HTTP 使用顶层 `dn_mm`。 |
+| 求解管底标高 | `lp-inverts` | 检查覆土上下限、固定端点标高、坡度及交叉关系。只有求解通过的表格才能作为优化结果引用。 |
+| 暴雨调蓄演算 | `storm-routing` | 输入进水过程 `inflow_m3_s`、外水位 `receiving_stage_m` 和时间步长 `time_step_min`。分别报告首次溢流和超高不足的池体。 |
+| 比较调蓄和排放方案 | `optimize-storm` | 核对暴雨、潮位及候选方案边界。无可行方案时说明限制条件，区分备选结果与可行设计。 |
+
+## 从碰撞审查到避让建议
+
+用同一份管综参数分别运行两次，保留两张图。样例故意让 DN500 污水管穿过水池。第一次应返回 1，并在图上标记 C01。第二次从原端点绕行，检查两端井位和复核结果。
+
+```sh
+cad-skill generate-wwtp --mode yard-piping --spec examples/wwtp_yard_spec.json --out output/before --json
+cad-skill generate-wwtp --mode auto-route-yard --spec examples/wwtp_yard_spec.json --out output/proposal --json
+```
+
+- 坐标、管底标高和池体尺寸用米，公称直径 `dn_mm` 用毫米。矩形水池以左下角为基点。每段管线要有唯一编号，按流向填写 `x1_m/y1_m/z1_invert_m` 和 `x2_m/y2_m/z2_invert_m`。
+- 保持两端平面坐标时设 `preserve_endpoint_xy: true`。若标高也固定，设 `elevation_solver: "lp"`，在管段填写 `fixed_z1_m`、`fixed_z2_m`。无法满足条件时保留问题清单，避免替用户放宽约束。
+- 模板参数仅供演示。项目交付应标明未确认的水位、覆土、净距或降雨边界。水位显示精度可按[项目偏好](../../references/learning-and-preferences.md)复用，单图要求可用 `--notes "这次水位保留三位小数"`，不改变输入水位。
+
+## 判断结果
+
+- 分开报告稳态校核 `steady_state_status` 和交付包 `status`。出现 `failed`、`partial`、`infeasible` 或 `pending_confirmation` 时列出原因，生成的图仅供复核。
+- 演算完成仍可能发生溢流或超高不足。查看 `overall_passed`、`first_overflow` 和 `freeboard_warnings`。串联池体演算的适用范围限于给定边界。全城排水管网、地表积水和节点回水问题需另建水动力模型。

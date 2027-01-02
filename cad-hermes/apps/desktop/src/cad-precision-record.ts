@@ -12,7 +12,9 @@ import { projectionIds } from './cad-precision-inspection.ts'
 
 export function reviewId(scope: string, dwg: string, pdf: string | undefined, rows: PrecisionReview['rows'],
   rebuild?: PrecisionReview['rebuild'], scale?: PrecisionReview['flangeScale']) {
-  return digest(JSON.stringify([scope, dwg, pdf, rows, ...(rebuild ? [rebuild] : []), ...(scale ? [scale] : [])]))
+  // Read-only PDF locations can be added on a rescan without orphaning saved decisions.
+  const evidence = rows.map(row => ({ ...row, options: row.options.filter(option => !option.outline) }))
+  return digest(JSON.stringify([scope, dwg, pdf, evidence, ...(rebuild ? [rebuild] : []), ...(scale ? [scale] : [])]))
 }
 
 const record = z.object({
@@ -42,6 +44,7 @@ export function verify(review: PrecisionReview, decisions: PrecisionDecision[], 
       if (decision.value <= 0 || !decision.reason) throw new Error('请填写正数和更正依据。')
     } else {
       if (!option || option.value !== decision.value) throw new Error('所选依据与原图读数不符，请重新核对。')
+      if (option.outline) throw new Error('PDF 轮廓读数仅供定位，请核对原图后选择其他依据。')
       if (saving && option.page) {
         const previous = review.decisions.find(item => item.id === decision.id)
         if (isDeepStrictEqual(previous, decision)) continue
@@ -148,6 +151,21 @@ export async function write(path: string, data: RecordData) {
   await writeFileAtomic(path, JSON.stringify(data), { mode: 0o600, dirMode: 0o700 })
 }
 
+/** Connection drafts always use the empty-row identity of this exact CAD/PDF pair. */
+export async function revokeConnectionDraft(folder: string, scope: string, dwg: string, pdf: string | undefined,
+  keep: string, check: () => void) {
+  const id = reviewId(scope, dwg, pdf, [])
+  if (id === keep) return
+  const path = join(folder, id + '.json')
+  await withFileLock(path, async () => {
+    const data = await read(path, scope, id)
+    if (!data?.review.connectionDraft || data.retired) return
+    check()
+    const review = { ...data.review, connectionDraft: undefined, revision: data.review.revision + 1 }
+    await write(path, { ...data, review })
+  })
+}
+
 /** A later instruction for the same attachment supersedes even an unconfirmed valid target. */
 export async function retireRebuilds(folder: string, scope: string, dwg: string, keep: string, check: () => void) {
   let retired = false
@@ -168,7 +186,7 @@ export async function retireRebuilds(folder: string, scope: string, dwg: string,
   return retired
 }
 
-export async function originalPdf(data: RecordData) {
+export async function originalPdf(data: Pick<RecordData, 'pdf' | 'pdfPath'>) {
   if (!data.pdfPath || !data.pdf) throw new Error('原 PDF 不可用。')
   const file = await open(data.pdfPath, 'r').catch(() => { throw new Error('原 PDF 已移走，请重新选择图纸。') })
   try {

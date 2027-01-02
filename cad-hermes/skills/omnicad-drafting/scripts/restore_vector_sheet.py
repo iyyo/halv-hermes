@@ -4,7 +4,7 @@ import argparse
 from bisect import bisect_right
 import json
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 from hashlib import sha256
 from pathlib import Path
 
@@ -140,6 +140,50 @@ def branch_width(x, y, linear):
     return linear + weight * (corrected - linear)
 
 
+def _sideways_title_block(vectors, width: float, height: float) -> bool:
+    """Recognize a clockwise plot only when binding margin and title grid agree."""
+    if width >= height:
+        return False
+    horizontal = set()
+    vertical = set()
+    for paths, fill, _ in vectors:
+        if fill:
+            continue
+        for path in paths:
+            for (x1, y1), (x2, y2) in zip(path, path[1:]):
+                if y1 == y2:
+                    horizontal.add((min(x1, x2), max(x1, x2), y1))
+                elif x1 == x2:
+                    vertical.add((min(y1, y2), max(y1, y2), x1))
+
+    # In PDF coordinates the wide binding margin is at the top, and the
+    # title block runs up the left edge from the inner frame's bottom corner.
+    rails = [(low, high, x) for low, high, x in vertical
+             if high - low > 0.8 * height and x < 0.1 * width]
+    if not rails:
+        return False
+    bottom, top, left = max(rails, key=lambda rail: rail[2])
+    right = max(x for low, high, x in vertical if (low, high) == (bottom, top))
+    if right - left < 0.8 * width or height - top < 1.6 * max(bottom, left, width - right):
+        return False
+    if (left, right, top) not in horizontal or (left, right, bottom) not in horizontal:
+        return False
+
+    # Require a long, narrow ruled box with multiple full-width divisions.
+    divisions = defaultdict(list)
+    for start, end, y in sorted(horizontal):
+        if start == left and y > bottom:
+            divisions[end].append(y)
+    for low, high, x in vertical:
+        if low != bottom or not 0.07 * width <= x - left <= 0.3 * width:
+            continue
+        if not 0.2 * height <= high - low <= 0.7 * height or high - low < 2 * (x - left):
+            continue
+        if (left, x, high) in horizontal and bisect_right(divisions[x], high) >= 3:
+            return True
+    return False
+
+
 def restore(source: Path, target: Path, review_ball: bool = False) -> None:
     calibrated = sha256(source.read_bytes()).hexdigest() == CALIBRATED_SOURCE
     if review_ball and not calibrated:
@@ -154,6 +198,8 @@ def restore(source: Path, target: Path, review_ball: bool = False) -> None:
         print(json.dumps({"mode": "unsupported"}))
         return
     rotate = calibrated or sum(item.angle == -90 for item in texts) > len(texts) / 2
+    if not texts and not calibrated:
+        rotate = _sideways_title_block(vectors, page_width, page_height)
     if rotate:
         width_mm, height_mm = height_mm, width_mm
     doc = ezdxf.new("R2018", units=4)

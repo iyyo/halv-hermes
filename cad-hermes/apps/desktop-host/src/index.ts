@@ -14,6 +14,7 @@ import { cadDraftToolName, drawingSkillEnabled, registerCadDraftTool } from './c
 import { installDrawingRoute } from './cad-draft-routing.ts'
 import { maiyulaoCadToolName, registerMaiyulaoCadTool } from './maiyulao-cad-tool.ts'
 import { parametricModelingToolName, registerParametricModelingTool } from './parametric-modeling-tool.ts'
+import { cadOperationsToolName, registerCadOperationsTool } from './cad-operations-tool.ts'
 import { registerLocalDrawingFiles, watchDrawingPreviews } from './cad-local-files.ts'
 import { installCadHistory } from './cad-history.ts'
 import { registerAttachmentImport } from './import-attachment.ts'
@@ -30,6 +31,8 @@ import EnvironmentRegistry from '@deepseek-ai/dsh-environment'
 import * as ToolEnvironment from '@deepseek-ai/dsh-tool-environment'
 import { registerCadRemoteEnvironments } from './remote-environment.ts'
 import { installSkillUsage } from './skill-usage.ts'
+import { registerCadSkillRouter } from './cad-skill-router.ts'
+import { requestCadSkillRouteSync } from './cad-skill-route-sync.ts'
 import { installChatArchive } from './chat-archive.ts'
 import { installAttachmentArchive } from './attachment-archive.ts'
 
@@ -59,7 +62,9 @@ async function main(): Promise<void> {
   }
   delete process.env.HALV_DESKTOP_ISOLATED
   if (management) installSkillUsage(management, authentication.signal)
+  const cadOperationsRoot = process.platform === 'win32' ? process.env.HALV_DESKTOP_CAD_OPERATIONS_ROOT : undefined
   process.env.HALV_DESKTOP_MANAGED_HOST_TOOLS = [management !== undefined || cadDraftToken ? cadDraftToolName : '',
+    ...(cadOperationsRoot ? [cadOperationsToolName] : []),
     ...(management !== undefined ? [maiyulaoCadToolName, parametricModelingToolName, 'halv_read_cad_pdf', cadVectorRestoreToolName, cadRestoreDraftToolName] : [])].filter(Boolean).join(',')
   if (management !== undefined) {
     process.env.HALV_DESKTOP_ISOLATED = '1'
@@ -193,11 +198,17 @@ async function main(): Promise<void> {
   if (management !== undefined || cadDraftToken) registerCadDraftTool(ctx, management === undefined ? cadDraftToken : undefined)
   if (management !== undefined) registerMaiyulaoCadTool(ctx)
   if (management !== undefined) registerParametricModelingTool(ctx)
+  if (cadOperationsRoot) registerCadOperationsTool(ctx, cadOperationsRoot, process.env.DSH_PRIMARY_RUNTIME)
   registerAttachmentImport(ctx)
   if (management !== undefined) {
     installDrawingRoute(ctx)
     registerCadVectorRestore(ctx)
     registerCadRestoreDraftTool(ctx)
+    registerCadSkillRouter(ctx, {
+      management, signal: authentication.signal, skillsRoot: process.env.HALV_DESKTOP_SKILL_ROUTE_SKILLS,
+      hostTools: new Set(process.env.HALV_DESKTOP_MANAGED_HOST_TOOLS?.split(',').filter(Boolean)),
+      sync: () => requestCadSkillRouteSync(authentication.signal),
+    })
     const drawingTools = new Set(['halv_read_cad_pdf', cadVectorRestoreToolName, cadRestoreDraftToolName])
     ctx.on('tools/pre-execute', async (exec, next) => {
       if (drawingTools.has(exec.name) && !await drawingSkillEnabled(exec.name)) {

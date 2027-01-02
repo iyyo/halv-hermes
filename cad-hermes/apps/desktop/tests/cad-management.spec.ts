@@ -213,7 +213,7 @@ it('retries the saved code when access verification times out', async () => {
       return true
     })
     expect(await authorizeCadDesktop(prompt)).toBe(true)
-    expect(prompt).toHaveBeenCalledWith(expect.any(Function), '无法连接 HALV CAD 管理服务。请检查连接后重试。', expect.any(Function))
+    expect(prompt).toHaveBeenCalledWith(expect.any(Function), '无法连接 简栈 CAD 管理服务。请检查连接后重试。', expect.any(Function))
     expect(fetch.mock.calls[0]?.[0].pathname).toBe('/cad/desktop/access')
     expect(fetch.mock.calls[1]?.[0].pathname).toBe('/cad/desktop/access')
   } finally {

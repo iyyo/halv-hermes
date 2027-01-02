@@ -6,6 +6,10 @@ import { createLocalCadChannel } from '../src/cad-local-drawing.ts'
 import { reviewUploadedDwg } from '../src/cad-local-precision.ts'
 import { PrecisionStore } from '../src/cad-precision-store.ts'
 
+const fileStat = vi.hoisted(() => vi.fn(async (_path: string) => ({ size: 1024, isFile: () => true })))
+vi.mock('node:fs/promises', async original => ({
+  ...await original<typeof import('node:fs/promises')>(), stat: fileStat,
+}))
 vi.mock(import('../src/cad-local-precision.ts'), async original => ({
   ...await original(), reviewUploadedDwg: vi.fn(),
 }))
@@ -13,6 +17,10 @@ vi.mock('../src/cad-request-log.ts', () => ({ logCadRequest: vi.fn() }))
 const digest = 'ab'.repeat(32)
 const sessionId = 'current'
 const file = { id: 'sha256:' + digest, name: '原图.DWG', path: join(tmpdir(), 'private', '原图.DWG'), turn: 1 }
+const mib = 1024 * 1024
+const pdfDigest = 'bc'.repeat(32)
+const pdf = { turn: file.turn, name: '核对.PDF', id: 'sha256:' + pdfDigest, path: join(tmpdir(), '核对.PDF') }
+const pair = JSON.stringify({ digest, pdfDigest })
 const summary = { panel: 'views', dimensions: 0, conflicts: 0, pending: 0, views: 3, incomplete: false } as const
 const owner = vi.fn(() => 'one')
 const store = new PrecisionStore(tmpdir(), owner, vi.fn())
@@ -50,24 +58,60 @@ it('reads only the committed DWG with matching digest and returns the summary wi
 })
 
 it('reads the exact CAD and PDF from one turn in either attachment order', async () => {
-  const pdfDigest = 'bc'.repeat(32)
-  const pdf = { turn: file.turn, name: '核对.PDF', id: 'sha256:' + pdfDigest, path: join(tmpdir(), '核对.PDF') }
-  const input = JSON.stringify({ digest, pdfDigest })
   for (const uploads of [[file], [file, { ...pdf, turn: 2 }], [file, pdf, pdf], [file, { ...pdf, name: '别名.pdf' }],
     [file, { ...pdf, name: '伪装.dwg', path: join(tmpdir(), '伪装.dwg') }]]) {
     read.mockResolvedValueOnce({ uploads, drawings: [] })
-    expect(await start(input).result).toHaveProperty('error')
+    expect(await start(pair).result).toHaveProperty('error')
   }
   expect(await start(JSON.stringify({ digest, pdfDigest, change: { holeCount: 8 } })).result).toHaveProperty('error')
   expect(await start(JSON.stringify({ digest, pdfDigest: digest })).result).toHaveProperty('error')
+  expect(fileStat).not.toHaveBeenCalled()
   expect(reviewUploadedDwg).not.toHaveBeenCalled()
   for (const uploads of [[pdf, file], [file, pdf]]) {
     read.mockResolvedValueOnce({ uploads, drawings: [] })
-    expect(await start(input).result).toHaveProperty('value', JSON.stringify(summary))
+    fileStat.mockResolvedValueOnce({ size: 128 * mib, isFile: () => true })
+      .mockResolvedValueOnce({ size: 32 * mib, isFile: () => true })
+    expect(await start(pair).result).toHaveProperty('value', JSON.stringify(summary))
     expect(reviewUploadedDwg).toHaveBeenLastCalledWith('script', file.path, digest, sessionId, 'one', store,
       expect.any(AbortSignal), undefined, file.turn, undefined, { path: pdf.path, digest: pdfDigest })
   }
   expect(write).not.toHaveBeenCalled()
+})
+
+it.each(['DWG', 'DXF'])('已核实的 %s 超过 128 MiB 只返回 cad-too-large 并结束进度', async (format) => {
+  const name = '保密图.' + format
+  const drawing = { ...file, name, path: join(tmpdir(), 'private', name) }
+  read.mockResolvedValueOnce({ uploads: [drawing], drawings: [] })
+  fileStat.mockResolvedValueOnce({ size: 128 * mib + 1, isFile: () => true })
+  const { result, requestId } = start(JSON.stringify({ digest, change: { holeCount: 6 } }))
+  expect(await result).toEqual({ type: 'halv-cad-local', requestId, value: JSON.stringify({ issue: 'cad-too-large' }) })
+  expect(fileStat).toHaveBeenCalledExactlyOnceWith(drawing.path)
+  expect(progress.mock.calls).toEqual([[sessionId, requestId, true], [sessionId, requestId, false]])
+  expect(reviewUploadedDwg).not.toHaveBeenCalled()
+})
+
+it('同轮配套 PDF 超过 32 MiB 只返回 pdf-too-large', async () => {
+  read.mockResolvedValueOnce({ uploads: [pdf, file], drawings: [] })
+  fileStat.mockResolvedValueOnce({ size: mib + 1, isFile: () => true })
+    .mockResolvedValueOnce({ size: 32 * mib + 1, isFile: () => true })
+  const { result, requestId } = start(pair)
+  expect(await result).toEqual({ type: 'halv-cad-local', requestId, value: JSON.stringify({ issue: 'pdf-too-large' }) })
+  expect(fileStat.mock.calls).toEqual([[file.path], [pdf.path]])
+  expect(reviewUploadedDwg).not.toHaveBeenCalled()
+  expect(progress).toHaveBeenLastCalledWith(sessionId, requestId, false)
+})
+
+it('文件检查异常保持脱敏错误，检查期间取消优先于超限回执', async () => {
+  fileStat.mockRejectedValueOnce(new Error('cad-too-large: ' + file.path))
+  expect(await start().result).toHaveProperty('error', '无法核对上传的图纸，请重新上传原图后重试。')
+  const pending = start()
+  fileStat.mockImplementationOnce(async () => {
+    pending.receive({ type: 'halv-cad-review-cancel', requestId: pending.requestId })
+    return { size: 128 * mib + 1, isFile: () => true }
+  })
+  expect(await pending.result).toHaveProperty('error', '原图审阅已停止，请在原会话重试。')
+  expect(reviewUploadedDwg).not.toHaveBeenCalled()
+  expect(progress).toHaveBeenLastCalledWith(sessionId, pending.requestId, false)
 })
 
 it('binds a DXF edit to its committed file and turn', async () => {

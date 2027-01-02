@@ -1,5 +1,6 @@
 /** Isolated form handler for the local activation window. */
 import { ipcRenderer } from 'electron'
+import { CAD_PRODUCT } from './cad-brand.ts'
 
 window.addEventListener('DOMContentLoaded', () => {
   const form = document.querySelector('form')
@@ -13,9 +14,9 @@ window.addEventListener('DOMContentLoaded', () => {
     input.closest('label')?.toggleAttribute('hidden', retry)
     input.required = !retry
     button.textContent = retry ? '重试连接' : '激活'
-    document.title = retry ? 'HALV CAD 连接管理服务' : '激活 HALV CAD'
+    document.title = retry ? `${CAD_PRODUCT} 连接管理服务` : `激活 ${CAD_PRODUCT}`
     const heading = document.querySelector('h1')
-    if (heading) heading.textContent = retry ? '管理服务暂时不可用' : '激活 HALV CAD'
+    if (heading) heading.textContent = retry ? '管理服务暂时不可用' : `激活 ${CAD_PRODUCT}`
     status.textContent = message
   })
   form.addEventListener('submit', event => {

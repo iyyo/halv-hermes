@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { LocalCadProgress, type LocalCadApi } from '../src/client/cad-local-progress.tsx'
-import { button, click, jobId, ticketId, workspaceApi } from './cad-flange-workspace.fixture.ts'
+import { button, click, jobId, openDrawingAttachments, ticketId, workspaceApi } from './cad-flange-workspace.fixture.ts'
 
 const cadDrawing = workspaceApi()
 const sessionId = 'pdf-delivery'
@@ -38,6 +38,7 @@ it.each([
 ])('仅缺少 PDF 且明确允许补出时提供重试入口，排除 $summary', async (drawing) => {
   cadDrawing.mockResolvedValueOnce(drawing)
   mount()
+  await openDrawingAttachments()
   await screen.findByText(drawing.summary)
   expect(screen.queryByRole('button', { name: '重试 PDF' })).toBeNull()
   expect(button('下载 DWG 源文件')).toHaveProperty('disabled', false)
@@ -48,6 +49,7 @@ it('完成事件允许单独补出 PDF，防止重复请求并保留 DWG 下载�
   cadDrawing.mockResolvedValueOnce(undefined).mockReturnValueOnce(pending.promise)
   const complete = mount()
   complete(missing)
+  await openDrawingAttachments()
   const label = button('重试 PDF').querySelector('[aria-live="polite"]')
   click('重试 PDF')
   expect(cadDrawing).toHaveBeenLastCalledWith(retry)
@@ -82,6 +84,7 @@ it('切换附件再返回仍防重，迟到成功刷新历史并保持当前版�
     .mockReturnValueOnce(pending.promise)
     .mockResolvedValueOnce({ drawings: [ready, other], uploads: [] })
   mount(host)
+  await openDrawingAttachments()
   fireEvent.click(await screen.findByRole('button', { name: '上一个附件' }))
   click('重试 PDF')
   expect(cadDrawing).toHaveBeenLastCalledWith(retry)
@@ -106,6 +109,7 @@ it.each(['success', 'failure'])('新图完成后旧版 PDF 的迟到结果 %s �
   const pending = Promise.withResolvers<unknown>()
   cadDrawing.mockResolvedValueOnce(missing).mockReturnValueOnce(pending.promise)
   const complete = mount()
+  await openDrawingAttachments()
   fireEvent.click(await screen.findByRole('button', { name: '重试 PDF' }))
   complete(other)
   await act(async () => {

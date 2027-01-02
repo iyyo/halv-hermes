@@ -1,5 +1,5 @@
 /** Original dimension evidence and the user's independent correction. */
-import { useCallback, useState, type ChangeEvent } from 'react'
+import { useCallback, useId, useState, type ChangeEvent } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 import { Input } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Input.tsx'
 import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives/src/client/StateDot.tsx'
@@ -57,15 +57,18 @@ function Evidence({ option, row, zh, locate }: {
   locate: (focus: ReturnType<typeof location>) => void
 }) {
   const show = useCallback(() => { locate(location(option)) }, [locate, option])
+  const sourceId = useId()
+  const readOnly = blocked(row, option)
   const { unit } = row
   const value = display(option.value)
   const original = option.text !== value && option.text !== String(option.value)
   return <div className="halv-restore-field">
-    <p className={fields.hint}>{option.label}{option.page && original && <> · <span>{option.text}</span></>}</p>
-    {option.page ? <Button size="sm" variant="outline" onClick={show}>
+    <p id={sourceId} className={fields.hint}>{option.label}{option.page && original && <> · <span>{option.text}</span></>}</p>
+    {option.page ? <Button size="sm" variant="outline" onClick={show}
+      aria-describedby={readOnly ? `${sourceId} ${sourceId}-status` : sourceId}>
       {zh ? '定位' : 'Locate'} · {value} {unit}
     </Button> : <span className={fields.label}>{original ? option.text : value} {unit}</span>}
-    {blocked(row, option) && <p className={fields.hint}>{zh ? '仅可定位' : 'Preview only'}</p>}
+    {readOnly && <p id={sourceId + '-status'} className={fields.hint}>{zh ? '仅可定位' : 'Preview only'}</p>}
   </div>
 }
 

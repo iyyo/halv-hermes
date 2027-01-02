@@ -1,5 +1,7 @@
 /** Environment variable that supplies the Electron application identifier. */
 export const DESKTOP_APP_ID_ENV: 'DSH_DESKTOP_APP_ID'
+/** Public HALV CAD release version. */
+export const HALV_CAD_VERSION: string
 
 /**
  * Resolve the name used by the installer and packaged application executable.

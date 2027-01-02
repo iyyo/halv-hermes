@@ -123,12 +123,12 @@ async function bench(call: ConnectionHandle['rpc']['call'], beforeMount?: (ctx: 
   onTestFinished(disposeRoot)
   const locale = new LocaleRuntime(ctx)
   locale.setLocale('zh')
-  ctx.provide('locale', locale)
+  const withdrawLocale = ctx.provide('locale', locale)
   slots.installLocale(locale)
   await beforeMount?.(ctx)
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
-  return { ctx, slots, locale, fiber, close }
+  return { ctx, slots, locale, fiber, close, withdrawLocale }
 }
 
 describe('remote connection settings registration', () => {
@@ -136,10 +136,13 @@ describe('remote connection settings registration', () => {
     vi.stubGlobal('dshDesktop', { protocolVersion: 1 })
     onTestFinished(() => { vi.unstubAllGlobals() })
     const call = vi.fn<ConnectionHandle['rpc']['call']>()
-    const { ctx, slots } = await bench(call)
+    const { ctx, slots, fiber, withdrawLocale } = await bench(call)
     expect(slots.entries('settings.section')).toHaveLength(0)
     expect(slots.entries('shell.overlay')).toHaveLength(0)
     expect(call).not.toHaveBeenCalled()
+    expect(ctx.get('remote.remoteConnection')).toBeDefined()
+    withdrawLocale()
+    await fiber.await()
     expect(ctx.get('remote.remoteConnection')).toBeDefined()
   })
 

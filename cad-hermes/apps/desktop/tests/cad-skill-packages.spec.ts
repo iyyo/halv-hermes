@@ -19,6 +19,38 @@ it('exposes six business skills for the eleven published packages and keeps exte
   expect(rows[1]?.aliases).toEqual(['engineering-drawing'])
 })
 
+it('offers bundled CAD Operations beside the server catalog and persists its switch', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'halv-bundled-skills-'))
+  try {
+    const origin = new URL('https://halv.example')
+    const flag = join(root, 'drawing-disabled')
+    const catalogResponse = vi.mocked(requestCadManagement).mockImplementation(async () => Response.json([]))
+    const packages = new CadSkillPackages(root, '0.0.2', '2.18.1')
+    const cadOperations = { skillId: 'cad-operations', builtin: true, version: '2.18.1' }
+    expect(await packages.catalog(origin, flag)).toContainEqual(expect.objectContaining({ ...cadOperations, enabled: true }))
+    await packages.catalog(origin, flag, { id: 'cad-operations', enabled: false })
+
+    const reopened = new CadSkillPackages(root, '0.0.2', '2.18.1')
+    expect(await reopened.catalog(origin, flag)).toContainEqual(expect.objectContaining({ ...cadOperations, enabled: false }))
+    expect(await reopened.catalog(origin, flag, { id: 'cad-operations', enabled: true }))
+      .toContainEqual(expect.objectContaining({ ...cadOperations, enabled: true }))
+    expect(await new CadSkillPackages(root, '0.0.2').catalog(origin, flag))
+      .not.toContainEqual(expect.objectContaining(cadOperations))
+
+    const manifest = {
+      schemaVersion: 1, skillId: 'cad-operations', version: '2.18.1', name: '受管 CAD Operations',
+      minClientVersion: '0.0.2', entry: 'SKILL.md', description: '', runtime: { kind: 'host-tool', tools: ['halv_cad_operations'] },
+    }
+    catalogResponse.mockResolvedValueOnce(Response.json([{ manifest, sha256: 'a'.repeat(64), sizeBytes: 1 }]))
+    const managed = await reopened.catalog(origin, flag)
+    expect(managed.filter(row => row.skillId === manifest.skillId))
+      .toMatchObject([{ name: manifest.name, enabled: false }])
+    expect(await reopened.catalog(origin, flag)).not.toContainEqual(expect.objectContaining({ skillId: manifest.skillId }))
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 15000)
+
 it('keeps mixed preferences, rolls back failed additions, and toggles the group through any published id', async () => {
   const root = await mkdtemp(join(tmpdir(), 'halv-group-'))
   try {
@@ -99,6 +131,47 @@ it('uses the published modeling name and removes the installed skill on withdraw
     expect(await packages.refresh(origin)).toMatchObject([{ enabled: true }])
     expect(await packages.refresh(origin, { id: manifest.skillId, enabled: false })).toMatchObject([{ enabled: false }])
     expect(await readdir(packages.active)).toEqual([])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 15000)
+
+it('installs the group-pinned route version separately from the normal skill version', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'halv-route-packages-'))
+  const id = 'route-skill'
+  const makeRelease = (version: string, body: string) => {
+    const manifest = { schemaVersion: 1, skillId: id, version, name: 'Route skill', description: body,
+      minClientVersion: '1.0.0', entry: 'SKILL.md', runtime: { kind: 'instructions', tools: [] } }
+    const bytes = Buffer.from(zipSync({ 'SKILL.md': strToU8(body), 'skill.json': strToU8(JSON.stringify(manifest)) }))
+    return { manifest, bytes, sha256: createHash('sha256').update(bytes).digest('hex'), sizeBytes: bytes.length }
+  }
+  const pinned = makeRelease('1.0.0', 'Pinned route instructions')
+  const current = makeRelease('1.1.0', 'Current menu instructions')
+  const origin = new URL('https://halv.example')
+  let published = true
+  const routeCatalog = () => ({ schemaVersion: 1, catalogRevision: 'catalog-aaaaaaaaaaaaaaaaaaaaaaaa', groups: published ? [{
+    automaticRouting: true,
+    members: [{ skillId: id, version: pinned.manifest.version, routeDescription: 'Read a CAD drawing', automaticRouting: true,
+      manifest: pinned.manifest, sha256: pinned.sha256, sizeBytes: pinned.sizeBytes }],
+  }] : [] })
+  vi.mocked(requestCadManagement).mockImplementation(async (_origin, path) => {
+    if (path === '/cad/desktop/skill-packages') return Response.json([current])
+    if (path === '/cad/desktop/skill-catalog') return Response.json(routeCatalog())
+    if (path.endsWith('/' + pinned.manifest.version)) return new Response(pinned.bytes)
+    return new Response(current.bytes)
+  })
+  try {
+    const packages = new CadSkillPackages(root, '1.1.0')
+    await packages.refresh(origin, { id, enabled: true })
+    expect(await readFile(join(packages.active, id, 'SKILL.md'), 'utf8')).toBe('Current menu instructions')
+    expect(await readFile(join(packages.routeActive, id, pinned.manifest.version, 'SKILL.md'), 'utf8'))
+      .toBe('Pinned route instructions')
+    published = false
+    await packages.refresh(origin)
+    expect(await readdir(packages.routeActive)).toEqual([])
+    published = true
+    await packages.refresh(origin, { id, enabled: false })
+    expect(await readdir(packages.routeActive)).toEqual([])
   } finally {
     await rm(root, { recursive: true, force: true })
   }

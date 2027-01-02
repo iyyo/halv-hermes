@@ -41,6 +41,14 @@ function select(name: string) {
   return screen.getByRole('combobox', { name })
 }
 
+it('边线段号变化后旧投影 ID 不计入核对进度，其他有效决定仍回显', async () => {
+  const stale = { ...different, id: projectionId(match, { ...left, edgeSegments: [null, 1] }) }
+  await open({ ...source, viewDecisions: [same, stale] })
+  expect(screen.getByText('已核对 1/2')).toBeTruthy()
+  expect(select(frontLabel).textContent).toBe('同一特性')
+  expect(select(leftLabel).textContent).toBe('待核对')
+})
+
 it.each([undefined, 1, 3])('独立剖面展示剖切依据并单独保存，原始段号 %s', async (cutSegment) => {
   const section: Match['projections'][number] = {
     insertPath: ['2A'], viewName: 'CutView', axis: 'x', edgeHandles: ['41', '42'],

@@ -78,6 +78,7 @@ async function launchElectron(): Promise<void> {
   })
   const environment: NodeJS.ProcessEnv = {
     ...process.env,
+    HALV_DESKTOP_BRAND: '1',
     HALV_DESKTOP_SKILL_PATCH: join(REPOSITORY_ROOT, 'cad-hermes.patch.yml'),
     HALV_DESKTOP_SKILL_DIR: join(REPOSITORY_ROOT, 'skills'),
     DSH_HOME: home,
@@ -105,6 +106,10 @@ async function launchElectron(): Promise<void> {
 
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: { 'skip-build': { type: 'boolean', default: false } } })
+  const cad = join(REPOSITORY_ROOT, 'native', 'maiyulao-cad', 'rust', 'cadpeek_rs', 'target', 'ci', 'maiyulao-cad.exe')
+  if (process.platform === 'win32' && process.arch === 'x64' && (!values['skip-build'] || !existsSync(cad))) {
+    await runPackageScript('build:maiyulao', APP_ROOT)
+  }
   if (!values['skip-build']) {
     await runPackageScript('build:artifacts', REPOSITORY_ROOT)
     await runPackageScript('build', APP_ROOT)

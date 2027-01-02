@@ -70,6 +70,16 @@ export function patternRecessQuestions(group: {
   return counterboreQuestions(group.counterbore, group.holeDiameter ?? 0, thickness).map(key => labels[key])
 }
 
+/** A diameter edit requires an existing cylindrical recess and inherits its face and depth. */
+export function revisedCounterboreDiameter(body: string, target?: FlangeChanges['target']): FlangeChanges | undefined {
+  const match = /^(?:圆柱形?|柱形)?沉孔的?(?:直径|大径|孔径)(?:修改|更改|改|调整|换|设)(?:成|为|到|至)[ØΦ⌀∅]?(\d+(?:\.\d+)?)(?:mm|毫米)?$/iu.exec(body)
+  if (!match) return
+  const diameter = Number(match[1])
+  if (!(diameter > 0 && diameter <= 1e6)) return { recessIssue: '请确认圆柱沉孔大径（mm）。' }
+  if (target?.id === 'g1' && target.ordinal <= 1) target = { ordinal: 1, id: '' }
+  return { counterbore: { diameter }, previousRecess: '圆柱沉孔', ...target && { target } }
+}
+
 /** @param body - Edit stripped of its additional group selector. @returns An explicit recess change or removal. */
 export function revisedGroupRecess(body: string): FlangeChanges | undefined {
   if (/^(?:改为|改成|恢复为|换成|切换为)通孔$/u.test(body)) return { switchHole: true, throughOnly: true }

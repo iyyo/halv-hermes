@@ -1,7 +1,7 @@
 import { basename, join } from 'node:path'
 import { z } from 'zod'
 import { precisionHash } from './cad-precision-evidence.ts'
-import { blockedPage, connectionPdfPage } from './cad-precision-pair.ts'
+import { connectionPdfMatches, connectionPdfPage } from './cad-precision-pair.ts'
 import { connectionGeometryToRecognition } from './cad-connection-recognition.ts'
 import { precisionImage } from './cad-precision-image.ts'
 import { digest, originalPdf, read } from './cad-precision-record.ts'
@@ -24,14 +24,19 @@ export async function createConnectionRestore(directory: string, scopeOf: Scope,
   const geometry = data.review.connectionGeometry
   if (!geometry) throw new Error('当前图纸没有连接端识别依据。')
   if (!data.pdf || !data.pdfPath) throw new Error('连接端识别稿需要配套 PDF，请重新上传同版 PDF。')
-  const pageNumber = connectionPdfPage(data.review)
-  if (blockedPage(data.review.titleEvidence, pageNumber) || !data.review.titleEvidence?.pdfPageText?.[pageNumber - 1]) {
+  if (!connectionPdfMatches(data.review)) {
     throw new Error('连接端识别稿需要图号和版次一致的同版 PDF，请重新上传。')
   }
+  const pageNumber = connectionPdfPage(data.review)
   const pageSize = data.pdfPageSizes?.find(item => item.page === pageNumber)
   if (!pageSize) throw new Error('原 PDF 页面尺寸不可用，请重新读图。')
   const pdf = await originalPdf(data)
-  const image = await precisionImage(pdf, pageNumber)
+  const image = geometry.pageAnchor
+    ? await precisionImage(pdf, pageNumber, true)
+    : await precisionImage(pdf, pageNumber)
+  if (geometry.pageAnchor && !image.frame) {
+    throw new Error('无法核实原 PDF 的裁切范围和旋转角，请重新读取图纸。')
+  }
   const section = geometry.sectionView.bounds
   const right = Math.max(geometry.connectionEnd.bounds[2], section?.[2] ?? 0, 1)
   const bottom = Math.max(geometry.connectionEnd.bounds[3], section?.[3] ?? 0, 1)
@@ -55,7 +60,7 @@ export async function createConnectionRestore(directory: string, scopeOf: Scope,
     height: image.height,
   }
   const recognition = connectionGeometryToRecognition(geometry, {
-    sourceFile, page, coordinateScale: fit * imageScale, pdfPageSize: pageSize,
+    sourceFile, page, coordinateScale: fit * imageScale, pdfPageSize: image.frame ?? pageSize,
     sectionBindingDecisions: data.review.sectionBindingDecisions,
     sectionRegionDecisions: data.review.sectionRegionDecisions,
     projectionDecisions: data.review.projectionDecisions,

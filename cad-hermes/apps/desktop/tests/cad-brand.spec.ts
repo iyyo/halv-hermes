@@ -5,8 +5,9 @@ import { resolveDesktopLocale, resolveDesktopStartupLocale } from '../src/locale
 it.each(['zh-CN', 'en', 'ja', 'es', 'fr', 'de', 'ru', 'pt'])('brands every shell message for %s', language => {
   const source = resolveDesktopLocale(language)
   const { messages } = cadLocale(resolveDesktopStartupLocale(null, [language]))
-  expect(messages.aboutMenu).toContain('HALV CAD')
-  expect(messages.aboutProduct).toBe('HALV CAD')
+  expect(messages.aboutMenu).toContain('简栈 CAD')
+  expect(messages.aboutProduct).toBe('简栈 CAD')
+  expect(messages.cadManualUpdateDetail).toContain('简栈 CAD')
   expect(messages.cliCommandMenu).toContain('halv')
   expect(messages.cliCommandNewTerminal).toContain('halv --version')
   expect(Object.values(messages).join('\n')).not.toMatch(/deep\s*seek|harness|\bdsh\b/iu)

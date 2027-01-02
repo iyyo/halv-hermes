@@ -454,6 +454,10 @@
   gap: 2px;
 }
 
+[data-cad-brand] [data-halv-brand-mark] { font-size: 20px; }
+
+[data-cad-brand] .brandIdentity { gap: 6px; }
+
 [data-cad-brand] :is(.localBuildTitle, .fallbackBrandName) {
   font-size: 15px;
   font-weight: 600;
@@ -508,6 +512,33 @@
   line-height: 22px;
   cursor: pointer;
   overflow: hidden;
+}
+
+:global([data-halv-cad]) .root:not(.collapsed) .newSession {
+  border-color: transparent;
+}
+
+:global([data-halv-cad] body:not([data-ds-dark-theme])) .root:not(.collapsed) .newSession {
+  background: transparent;
+}
+
+:global([data-halv-cad] body:not([data-ds-dark-theme])) .root:not(.collapsed) .newSessionContent {
+  justify-content: flex-start;
+}
+
+:global([data-halv-cad] body[data-ds-dark-theme]) .root:not(.collapsed) .newSession {
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+
+@media (hover: hover) {
+  :global([data-halv-cad] body:not([data-ds-dark-theme])) .root:not(.collapsed) .newSession:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+
+  :global([data-halv-cad] body[data-ds-dark-theme]) .root:not(.collapsed) .newSession:hover {
+    background: var(--dsw-alias-button-primary-hover);
+  }
 }
 
 @media (hover: hover) {

@@ -21,6 +21,7 @@ import { FlangeEdit, useFlangeEdits } from './cad-flange-edit.tsx'
 import { FlangeFeedback } from './cad-flange-feedback.tsx'
 import { FlangeHistory } from './cad-flange-history.tsx'
 import { InspectionPanel } from './cad-inspection-panel.tsx'
+import { CadInspectionBrand } from './cad-inspection-brand.tsx'
 import { FlangeRating, useFlangeRating } from './cad-flange-rating.tsx'
 import { FlangeRegion, FlangeRegionBar } from './cad-flange-region.tsx'
 import { flangeRegionCopy } from './cad-flange-region-copy.ts'
@@ -115,6 +116,7 @@ export function FlangeWorkspace({ api, sessionId, initial, versions, status }: P
     <Dialog.Portal>
       <Dialog.Popup className={`${modal.dialog} halv-flange-workspace`} data-details={details} data-selecting={selecting} data-select-portal="">
         <header className={modal.header}>
+          <CadInspectionBrand />
           <Dialog.Close render={<Button size="sm" icon={<IconChevronLeftOutlineRegular size={16} />} />}>返回会话</Dialog.Close>
           <Dialog.Title className={modal.title}>
             {recipe.kind === 'blind' ? '盲法兰端视图' : '法兰端视图'}{recipe.thickness ? '与 A-A 全剖' : ''}

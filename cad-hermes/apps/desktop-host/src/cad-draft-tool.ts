@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import { requestLocalCad } from './cad-local-request.ts'
-import { ballValveSchematic } from './cad-ball-valve.ts'
+import { valveSchematics } from './cad-valve-schematics.ts'
 import { registerLocalDrawingResult } from './cad-local-files.ts'
 import { defineTool, EnvironmentUnavailableError, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { EnvironmentFiles } from '@deepseek-ai/dsh-fs-env'
@@ -72,8 +72,8 @@ export function registerCadDraftTool(ctx: Context, token?: string): void {
     description: '按用户明确尺寸新绘图或基于本会话已保存的法兰、阀杆版本改图，交付 DWG 源文件和 PDF。矢量单页 PDF 还原使用 halv_restore_cad_pdf。扫描 PDF 先用 halv_read_cad_pdf 识读，图片使用会话图像，再用 halv_prepare_cad_restore 保存识别稿，让用户通过会话中的确认区生成。用户只询问 PDF 内容或尺寸时使用 halv_read_cad_pdf。本工具 kind=manifest 接收 flange、stem 参数或完整图元清单。expected 须与线性标注的轴向投影长度（mm）、半径标注的目标半径（mm）或三点角度标注的全角（度）一致。关键尺寸没有可信基准时，结果须标明模型尺寸未校准。按工具返回的实际文件提供全部可点击链接，不调用 AutoCAD 打开图纸。桌面宿主负责本机绘制，工具可从隔离会话调用。用户同意法兰样例时传 kind=sample。只有明确要求 DXF ZIP 时使用 destination=archive。',
     environment: 'bound',
     parameters: {
-      kind: { type: 'string', required: true, enum: ['sample', 'ball-valve', 'manifest', 'recipe', 'inspect', 'rebuild'], description: [
-        'ball-valve 仅用于未指定尺寸、型号及特殊要求的手动法兰球阀二维示意，省略 input。sample 为内置法兰样例，manifest 为零件参数或图元清单，recipe 仅用于 DXF ZIP。',
+      kind: { type: 'string', required: true, enum: ['sample', 'ball-valve', 'globe-valve', 'manifest', 'recipe', 'inspect', 'rebuild'], description: [
+        '未指定尺寸、型号及特殊要求的二维示意：截止阀用 globe-valve，球阀用 ball-valve，均省略 input。sample 为内置法兰样例，manifest 为零件参数或图元清单，recipe 仅用于 DXF ZIP。',
         'inspect 在本机选择一份 DWG 或 DXF 进行只读分析，可附选一张 PDF。根据 precisionReview 列出差异项的块、句柄、实体尺寸、原生测量值、显示文字和 PDF 页码候选。',
         'flangeScale 为待核的端视图比例，孔数取 holeHandles 数量。侧视图仅用 side.scale。逐项以 raw ÷ 对应比例核对英寸标注 value，保留不同读数及标注精度。引导在“原图审阅”逐页对照 PDF 图签，禁止直接改图或检验。',
         '按 viewMatches 中每条投影和独立详图 detail 各自的 reviewStatus 区分人工核对结果，same 表示同一特性，different 表示已排除，pending 或缺失表示待核对。详图 scale 为显示倍率，直径用源圆 diameter。关联仅限当前图纸的几何位置。禁止凭投影或同值确认尺寸、自动合并气泡或生成检验结论。',
@@ -158,7 +158,7 @@ export function registerCadDraftTool(ctx: Context, token?: string): void {
         '{"id":"hatch-1","type":"hatch","points":[[0,0],[10,0],[10,5],[0,5]],"layer":"HATCH","source":"剖面材料区"}，'
         + '每个材料区单独提供简单多边形，孔腔留空。剖视轮廓用 SECTION，通孔用 HOLES，圆柱沉孔圈用 COUNTERBORE，锥形沉孔圈用 COUNTERSINK。',
         '{"type":"spline","points":[[0,0],[50,100],[100,0]]}，至少三个点。',
-        '{"type":"text","insert":[0,60],"text":"法兰","height":5}',
+        '{"type":"text","insert":[0,60],"text":"法兰","height":5}。每个文字图元均须单独提供大于零的 height，整图标注样式 dimtxt 不替代文字字高。',
         '{"type":"linear_dimension","start":[0,0],"end":[100,0],"base":[50,-20],"angle":0,"expected":100}，expected 只填写已确认尺寸。angle 默认 0，竖向标注填 90。',
         '直径标注使用 diameter_dimension，targetId 关联本图圆或孔组图元，start/end 跨过标注对象，center 为两端中点，expected 为已确认的直径值。',
         '本机 CAD 通用清单的三点角度标注示例（正面锥形沉孔）：'
@@ -201,10 +201,11 @@ export function registerCadDraftTool(ctx: Context, token?: string): void {
     },
     async execute({ kind, input, destination }, exec) {
       if (!await drawingSkillEnabled()) throw new ToolContextUnavailableError('请在技能页启用工程制图与识读。')
-      if (kind === 'ball-valve') {
-        if (destination === 'archive' || input?.trim()) throw new ToolArgsError(['球阀示意只需 kind，有指定尺寸请用 manifest。'])
-        const result = await requestLocalCad(ballValveSchematic(), exec.signal, exec.agent?.session.id ?? '')
-        return registerLocalDrawingResult(ctx, '手动法兰球阀开启状态，纵剖及端视示意，模型尺寸未校准。\n' + result)
+      if (kind === 'ball-valve' || kind === 'globe-valve') {
+        const schematic = valveSchematics[kind]
+        if (destination === 'archive' || input?.trim()) throw new ToolArgsError([`${schematic.name}示意只需 kind，有指定尺寸请用 manifest。`])
+        const result = await requestLocalCad(schematic.draw(), exec.signal, exec.agent?.session.id ?? '')
+        return registerLocalDrawingResult(ctx, schematic.summary + '\n' + result)
       }
       if (kind === 'inspect' || kind === 'rebuild') {
         if (destination === 'archive' || input !== undefined) throw new ToolArgsError(['选取本机图纸时只需提供 kind。'])

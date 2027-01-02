@@ -291,7 +291,7 @@ it('连接端候选已建立时明确标出通用视图识别未完成', async (
   await openConnection([true])
   expect(screen.getByText('通用视图识别未完成')).toBeTruthy()
   expect(screen.getByText('连接端候选已建立')).toBeTruthy()
-  expect(screen.getByText('当前仅有连接端候选，可先审阅连接端候选。')).toBeTruthy()
+  expect(screen.getByText('可先核对连接端的圆径和孔位。')).toBeTruthy()
 })
 
 it('逐段确认只允许唯一候选，保存失败保留重试入口', async () => {

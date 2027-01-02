@@ -1,0 +1,41 @@
+/* HALV CAD desktop light palette. Dark mode keeps the standard dark surfaces. */
+html[data-halv-cad] body:not([data-ds-dark-theme]) {
+  --halv-selection: #ededee;
+  --halv-ink: #181a1c;
+  --halv-paper: #fff;
+  --dsh-font-family-text-default: 'Noto Sans CJK SC', 'Microsoft YaHei UI', 'PingFang SC', 'Segoe UI', sans-serif;
+
+  --dsw-alias-bg-document-preview: var(--dsw-static-neutral-100);
+  --dsw-alias-bg-module-platform: var(--dsw-static-neutral-100);
+  --dsw-alias-brand-primary: var(--halv-ink);
+  --dsw-alias-brand-text: var(--halv-ink);
+  --dsw-alias-button-primary-hover: var(--dsw-static-neutral-800);
+  --dsw-alias-button-primary-dimmed: var(--halv-selection);
+  --dsw-alias-button-ghost-active-fill: var(--halv-selection);
+  --dsw-alias-button-ghost-active-hover: var(--dsw-static-neutral-200);
+  --dsw-alias-interactive-bg-active: var(--halv-selection);
+  --dsw-alias-interactive-bg-hover: rgb(0 0 0 / 6%);
+  --dsw-alias-interactive-bg-hover-accent: var(--halv-selection);
+  --dsw-alias-interactive-bg-hover-solid: var(--dsw-static-neutral-100);
+  --dsw-alias-label-primary: var(--halv-ink);
+  --dsw-alias-label-secondary: var(--dsw-static-neutral-600);
+  --dsw-alias-label-tertiary: var(--dsw-static-neutral-550);
+  --dsw-alias-state-warn-label: #925d13;
+  --dsw-alias-state-warn-tertiary: #fcf0dc;
+  --dsw-specific-bubble: #e8f3fe;
+  --dsw-specific-selector: var(--dsw-static-neutral-100);
+  --dsw-specific-sidebar-fill: var(--dsw-static-neutral-50);
+  --dsw-specific-sidebar-nav-item-active: var(--halv-selection);
+  --dsw-specific-sidebar-nav-item-active-accent: var(--halv-selection);
+  --dsw-mask-blur: none;
+}
+
+[data-halv-brand-mark] {
+  display: inline-block;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  background: url('/jianzhan-logo.png') center / 136% no-repeat;
+}
+
+body[data-ds-dark-theme] [data-halv-brand-mark] { filter: invert(1); }

@@ -21,7 +21,8 @@ type InvokeEvent = { sender?: unknown; senderFrame: { url: string } }
 type InvokeHandler = (event: InvokeEvent, ...args: unknown[]) => unknown
 
 const cadActivation = vi.hoisted(() => vi.fn<() => Promise<boolean>>())
-vi.mock('../src/cad-management.ts', () => ({
+vi.mock('../src/cad-management.ts', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/cad-management.ts')>(),
   authorizeCadDesktop: cadActivation,
   cadManagementAccess: async () => undefined,
   cadManagementOrigin: () => undefined,
@@ -1476,22 +1477,25 @@ describe('desktop main startup', () => {
     expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).message).toBe(zh.fatalSummary)
   })
 
-  it('keeps the HALV Windows menu and About dialog branded after switching languages', async () => {
+  it('keeps the CAD Windows menu and About dialog branded after switching languages', async () => {
     vi.stubEnv('HALV_DESKTOP_BRAND', '1')
     vi.spyOn(harness.app, 'getPreferredSystemLanguages').mockReturnValue(['en-US'])
     await readyForUpdate()
-    expect(applicationMenuItems()[0]?.label).toBe('About HALV CAD')
+    const icon = join('desktop-test-app', 'renderer', 'jianzhan-logo.png')
+    expect(harness.app.setAboutPanelOptions).toHaveBeenCalledWith(expect.objectContaining({ iconPath: icon }))
+    expect(harness.windows[0]!.options).toMatchObject({ icon })
+    expect(applicationMenuItems()[0]?.label).toBe('About 简栈 CAD')
     const sender = harness.windows[0]!.webContents
     harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.localeChanged)![1](
       { sender, senderFrame: sender.mainFrame }, 'zh',
     )
     const menu = applicationMenuItems()
     expect(menu.map(item => item.label)).toContain('管理 halv 命令…')
-    expect(menu[0]?.label).toBe('关于 HALV CAD')
+    expect(menu[0]?.label).toBe('关于 简栈 CAD')
     ;(menu[0]!.click as () => void)()
     await vi.advanceTimersByTimeAsync(0)
     expect(harness.dialog.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({
-      title: '关于 HALV CAD', message: 'HALV CAD',
+      title: '关于 简栈 CAD', message: '简栈 CAD',
     }))
   })
 

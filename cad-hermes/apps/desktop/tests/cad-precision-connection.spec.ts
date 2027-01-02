@@ -159,21 +159,34 @@ it('creates a stable connection restore for a matching PDF page size and revisio
   expect(precisionImage).toHaveBeenLastCalledWith(pdf, 2)
 })
 
+const pageAnchor = { page: 1, modelCenter: [130, 145], pdfCenter: [333.84, 653.49],
+  pointsPerUnit: .5028, confidence: .99, method: 'vector-concentric-circles' }
+const anchored = {
+  connectionGeometry: { ...evidence, pageAnchor },
+  pdfPageSizes: [{ page: 1, width: 800, height: 600 }, { page: 2, width: 595.276, height: 841.89 }],
+  titleEvidence: { ...titleEvidence, pdfPageText: [true, true], pdf: titleEvidence.pdf.map(item => ({ ...item, page: 1 })) },
+}
+
 it('uses the connection anchor page before the table page', async () => {
-  const { review, pdf } = await captureConnection({
-    connectionGeometry: { ...evidence, pageAnchor: {
-      page: 1, modelCenter: [130, 145], pdfCenter: [333.84, 653.49], pointsPerUnit: .5028,
-      confidence: .99, method: 'vector-concentric-circles' as const,
-    } },
-    pdfPageSizes: [{ page: 1, width: 595.276, height: 841.89 }, { page: 2, width: 595.276, height: 841.89 }],
-    titleEvidence: {
-      dwg: titleEvidence.dwg,
-      pdf: [{ field: 'number' as const, value: 'Q944F', page: 1 }, { field: 'revision' as const, value: 'A', page: 1 }],
-      pdfPageText: [true, true],
-    },
-  })
-  await store.createConnectionRestore(restoreRequest(review))
-  expect(precisionImage).toHaveBeenLastCalledWith(pdf, 1)
+  const { review, pdf } = await captureConnection(anchored)
+  const frame = { left: 20, bottom: 150, width: 800, height: 600, rotation: 90 } as const
+  vi.mocked(precisionImage).mockResolvedValueOnce({ data: 'AAAA', mediaType: 'image/png', width: 1200, height: 1600, frame })
+  const { recognition } = await store.createConnectionRestore(restoreRequest(review))
+  expect(precisionImage).toHaveBeenLastCalledWith(pdf, 1, true)
+  expect(recognition.pages[0]?.modelAnchor).toMatchObject({ sourceCenter: [1006.98, 627.68], rotation: 90 })
+  const outer = recognition.entities.find(entity => entity.id === 'connection-end-A-outer')
+  expect(outer?.geometry).toMatchObject({ type: 'circle', center: [1006.98, 627.68], radius: 100.56 })
+})
+
+it('rejects an anchored restore when the rendered page has no frame', async () => {
+  const { review } = await captureConnection(anchored)
+  await expect(store.createConnectionRestore(restoreRequest(review))).rejects.toThrow('裁切范围和旋转角')
+})
+
+it.each([{ pdf: [] }, { pdf: titleEvidence.pdf.slice(0, 1) }])('requires both title fields before creating a connection draft %#', async ({ pdf }) => {
+  const { review } = await captureConnection({ titleEvidence: { ...titleEvidence, pdf } })
+  await expect(store.createConnectionRestore(restoreRequest(review))).rejects.toThrow('图号和版次一致')
+  expect(precisionImage).not.toHaveBeenCalled()
 })
 
 it('rejects a connection restore when the selected PDF title does not match', async () => {

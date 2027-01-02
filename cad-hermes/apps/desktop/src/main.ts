@@ -11,8 +11,10 @@ import { CadLocalResultStore, localResultView } from './cad-local-result-store.t
 import { createPdfRetry } from './cad-local-pdf.ts'
 import { readInspection } from './cad-inspection-read.ts'
 import { readDrawingAudit } from './cad-audit-read.ts'
+import { auditImage } from './cad-audit-pdf.ts'
 import { CadMeasurementArchive } from './cad-measurement-archive.ts'
 import { drawingBalloons } from './cad-balloon.ts'
+import { sourceBalloons, type SourcePreviewCache } from './cad-source-balloon.ts'
 import { drawingReport } from './cad-report.ts'
 import { CadHistoryChannel } from './cad-history-channel.ts'
 import type { LocalDrawingFiles } from './cad-local-delivery.ts'
@@ -60,17 +62,19 @@ import { installDesktopFileDrag } from './file-drag.ts'
 import { installDesktopDirectoryPicker } from './directory-picker.ts'
 import { installMicrophonePermissions } from './microphone-permissions.ts'
 import { DesktopBackendController } from './backend-controller.ts'
-import { DESKTOP_IPC, SCHEME, assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
+import { CAD_VERSION_ARGUMENT, DESKTOP_IPC, SCHEME, assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
 import { registerCadAccountUsage } from './cad-account-usage.ts'
 import { readDeviceInfo } from './device-info.ts'
 import { desktopUpdateReadyConfirmation, formatDesktopMessage, resolveDesktopLocale, resolveDesktopStartupLocale } from './locale.ts'
 import type { DesktopMessages } from './locale.ts'
-import { cadLocale, CAD_PRODUCT } from './cad-brand.ts'
+import { cadLocale, CAD_LOGO, CAD_PRODUCT } from './cad-brand.ts'
 import { claimDesktopSingleInstance } from './single-instance.ts'
 import { DesktopUpdateCoordinator } from './update-coordinator.ts'
+import { createCadManualUpdatePrompt } from './cad-manual-update.ts'
 import { authorizeCadDesktop, cadManagementAccess, cadManagementOrigin, feedbackDraftOwner,
   requestCadManagement, type CadManagementAccess } from './cad-management.ts'
 import { CadSkillPackages } from './cad-skill-packages.ts'
+import { cadSkillRouteChannel } from './cad-skill-route-channel.ts'
 import { cadSkillGroups } from './cad-skill-groups.ts'
 import { CadDrawingIpc } from './cad-drawing-ipc.ts'
 import { createDrawingPlanner } from './cad-drawing-planner.ts'
@@ -139,6 +143,11 @@ function currentDesktopLocale(): ReturnType<typeof resolveDesktopLocale> {
 function isHalvBrandedDesktop(): boolean {
   return process.env.HALV_DESKTOP_BRAND === '1' || app.name.startsWith('HALV')
 }
+function cadLogoPath(): string {
+  return join(app.getAppPath(), 'renderer', CAD_LOGO)
+}
+const developmentCadVersion = !app.isPackaged && isHalvBrandedDesktop() ? process.env.HALV_CAD_DEV_VERSION : undefined
+const displayVersion = developmentCadVersion ?? app.getVersion()
 function productLocale(locale: ReturnType<typeof resolveDesktopLocale>) {
   return isHalvBrandedDesktop() ? cadLocale(locale) : locale
 }
@@ -305,6 +314,7 @@ function connectionRestoreJobId(sessionId: string, jobId: string, revision: numb
 function createWindow(preload: string, show = false, primary = false): BrowserWindow {
   const window = new BrowserWindow({
     title: CAD_PRODUCT,
+    ...(isHalvBrandedDesktop() ? { icon: cadLogoPath() } : {}),
     width: 1280,
     height: 820,
     minWidth: 520,
@@ -332,6 +342,7 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
     } : {}),
     webPreferences: {
       preload,
+      ...(primary && isHalvBrandedDesktop() ? { additionalArguments: [CAD_VERSION_ARGUMENT + displayVersion] } : {}),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -456,7 +467,19 @@ async function main(): Promise<void> {
   })
   let hostEnvironment: NodeJS.ProcessEnv = process.env
   const origin = cadManagementOrigin()
-  const skillPackages = new CadSkillPackages(join(app.getPath('userData'), 'cad-skill-packages'), app.getVersion())
+  const bundledSkills = app.isPackaged
+    ? join(process.resourcesPath, 'halv', 'skills')
+    : join(app.getAppPath(), '..', '..', 'skills')
+  const cadOperationsVersion = process.platform === 'win32' ? await Promise.all([
+    access(join(bundledSkills, 'cad-operations', 'SKILL.md')),
+    access(join(primaryRuntime, 'dependencies', 'python', 'python.exe')),
+    readFile(join(primaryRuntime, 'runtime.json'), 'utf8'),
+  ]).then(([, , manifest]) => {
+    const version = JSON.parse(manifest)?.pythonPackages?.['cad-operations-skill']
+    return version === '2.18.1' ? version : undefined
+  }).catch(() => undefined) : undefined
+  const skillPackages = new CadSkillPackages(join(app.getPath('userData'), 'cad-skill-packages'),
+    app.getVersion(), cadOperationsVersion)
   let managementAccess: CadManagementAccess | undefined
   let managedModels: Awaited<ReturnType<typeof startCadModelProvider>> | undefined
   app.on('will-quit', () => { void managedModels?.dispose() })
@@ -464,7 +487,7 @@ async function main(): Promise<void> {
     const shellEnvironment = await loginShell
     const previousModels = managedModels
     managedModels = origin === undefined ? undefined : await startCadModelProvider(origin).catch((error: unknown) => {
-      throw new Error('无法加载 HALV CAD 模型目录。请检查管理服务后重试。', { cause: error })
+      throw new Error(`无法加载 ${CAD_PRODUCT} 模型目录。请检查管理服务后重试。`, { cause: error })
     })
     managementAccess = origin === undefined ? undefined : await cadManagementAccess()
     await previousModels?.dispose()
@@ -475,12 +498,14 @@ async function main(): Promise<void> {
     Object.assign(hostEnvironment, managedModels?.environment)
     hostEnvironment.HALV_DESKTOP_DRAFT_DISABLED_FILE = join(app.getPath('userData'), 'cad-drafting.disabled')
     hostEnvironment.HALV_DESKTOP_DRAWINGS_ROOT = app.getPath('documents')
+    delete hostEnvironment.HALV_DESKTOP_CAD_OPERATIONS_ROOT
+    if (cadOperationsVersion) hostEnvironment.HALV_DESKTOP_CAD_OPERATIONS_ROOT = join(app.getPath('userData'), 'cad-operations')
     hostEnvironment.HALV_DESKTOP_MANAGED_SKILLS = skillPackages.active
+    hostEnvironment.HALV_DESKTOP_SKILL_ROUTE_SKILLS = skillPackages.routeActive
     hostEnvironment.HALV_DESKTOP_MANAGED_SKILL_IDS = skillPackages.managedIds
+    hostEnvironment.HALV_DESKTOP_DISABLED_BUNDLED_SKILLS = skillPackages.disabledBuiltins
     hostEnvironment.HALV_DESKTOP_SKILL_GROUPS = JSON.stringify(cadSkillGroups.filter(group => group.ids.length > 1))
-    hostEnvironment.HALV_DESKTOP_SKILL_DIR = app.isPackaged
-      ? join(process.resourcesPath, 'halv', 'skills')
-      : join(app.getAppPath(), '..', '..', 'skills')
+    hostEnvironment.HALV_DESKTOP_SKILL_DIR = bundledSkills
     if (origin) await skillPackages.refresh(origin).catch(() => console.warn('HALV 技能目录暂时不可用'))
     if (app.isPackaged) {
       hostEnvironment.HALV_DESKTOP_SKILL_PATCH = join(process.resourcesPath, 'halv', 'cad-hermes.patch.yml')
@@ -555,7 +580,7 @@ async function main(): Promise<void> {
   // chrome and its content never mix languages.
   const showAbout = async (): Promise<void> => {
     await ordinaryMessageBox({ type: 'info', title: locale.messages.aboutMenu, message: locale.messages.aboutProduct,
-      detail: formatDesktopMessage(locale.messages.aboutVersion, { version: app.getVersion() }),
+      detail: formatDesktopMessage(locale.messages.aboutVersion, { version: displayVersion }),
       buttons: [locale.messages.updateAcknowledge], cancelId: 0 })
   }
   const commandManager = new DesktopCommandManager({
@@ -593,6 +618,7 @@ async function main(): Promise<void> {
   const textures = createDesktopSharedTextures(app.getAppPath(), () => mainWindow)
   const cadNative = new CadNativeReadiness()
   const cadHistory = new CadHistoryChannel()
+  const sourcePreviewCache: SourcePreviewCache = {}
   const outputFolder = await CadOutputFolder.load(app.getPath('userData'), app.getPath('documents'))
   const localCadResultStore = new CadLocalResultStore(
     join(app.getPath('userData'), 'cad-local-results'), outputFolder)
@@ -605,10 +631,10 @@ async function main(): Promise<void> {
     }
   }
   const completeLocalDrawing = async (sessionId: string, jobId: string, files: LocalDrawingFiles, summary: string) => {
-    const { dwgPath, pdfPath, flange, stem, inputHash, featureHash } = files
+    const { dwgPath, pdfPath, pdfHash, flange, stem, inputHash, featureHash } = files
     if (!pdfPath && (flange || stem)) measurementArchive.missingPreview(sessionId, jobId)
     const pdfSource = files.pdfSource && { ...files.pdfSource, owner: feedbackDraftOwner() }
-    const result = { jobId, dwgPath, pdfPath, flange, stem, inputHash, featureHash, summary, pdfSource,
+    const result = { jobId, dwgPath, pdfPath, pdfHash, flange, stem, inputHash, featureHash, summary, pdfSource,
       reviewOrigin: files.reviewOrigin, focusGroupId: files.focusGroupId, auditSummary: files.auditSummary }
     try {
       await localCadResultStore.save(sessionId, result)
@@ -697,7 +723,7 @@ async function main(): Promise<void> {
   }), maiyulaoPicker(() => mainWindow), (sessionId, jobId) => localCadResultStore.read(sessionId, jobId), feedbackDraftOwner,
   precisionStore, (sessionId, digest) => localCadResultStore.matchFlange(sessionId, digest), {
     history: cadHistory,
-    parent: (session, digest, turn) => localCadResultStore.reviewParent(session, precisionStore.uploadOrigin(session, digest, turn)),
+    parent: (session, ...source) => localCadResultStore.reviewParent(session, precisionStore.uploadOrigin(session, ...source)),
     progress(sessionId, jobId, opened) {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(DESKTOP_IPC.cadDrawingEvent,
         { sessionId, jobId, opened, seq: 0, type: 'precision-reading' })
@@ -770,7 +796,8 @@ async function main(): Promise<void> {
       primaryRuntime,
       packageManager: resources,
       frameReceiverPath: resources.frameReceiverPath,
-      channels: [textures.channel, localCadChannel, cadHistory],
+      channels: [textures.channel, localCadChannel, cadHistory,
+        ...(origin && managementAccess ? [cadSkillRouteChannel(() => skillPackages.refreshRoutes(origin))] : [])],
       onFailure(error) {
         void textures.dispose().catch((closeError: unknown) => { console.error('Shared texture cleanup failed', closeError) })
         onFailure(error)
@@ -895,6 +922,13 @@ async function main(): Promise<void> {
   }
 
   const manifest: unknown = JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8'))
+  const manualInstaller = app.isPackaged && typeof manifest === 'object' && manifest !== null &&
+    'cadHermesManualInstaller' in manifest && manifest.cadHermesManualInstaller === true
+  const manualUpdate = manualInstaller && origin !== undefined ? createCadManualUpdatePrompt({
+    origin, version: app.getVersion(), messages: () => locale.messages,
+    canShow: () => !quitting && currentDialogWindow()?.isVisible() === true,
+    show: ordinaryMessageBox, openDownload: url => shell.openExternal(url),
+  }) : undefined
   const defaultChannel = typeof manifest === 'object' && manifest !== null
     && 'dshDesktopUpdateChannel' in manifest && manifest.dshDesktopUpdateChannel === 'develop' ? 'develop' : 'stable'
   const channelSettings = new DesktopUpdateSettings(app.getPath('userData'), defaultChannel)
@@ -1009,6 +1043,7 @@ async function main(): Promise<void> {
     if (url.hostname === 'shell') return serveWebDocument(request, join(app.getAppPath(),
       url.pathname === '/design-platform.css' ? 'lib/welcome' : 'renderer'))
     if (url.hostname === 'app') {
+      if (url.pathname === `/${CAD_LOGO}`) return serveWebDocument(request, join(app.getAppPath(), 'renderer'))
       if (url.pathname === '/cad-drawing-panel.js' || url.pathname === '/cad-drawing-panel.css') {
         return serveWebDocument(request, join(app.getAppPath(), 'lib/welcome'))
       }
@@ -1089,9 +1124,24 @@ async function main(): Promise<void> {
         return restoreController.handle(request)
       }
       if (request.action === 'local-retry-pdf') return retryPdf(request)
+      if (typeof request.action === 'string' && request.action.startsWith('source-balloon-')) {
+        return sourceBalloons(request, {
+          directory: join(app.getPath('userData'), 'cad-source-balloons'), script: drawingScript,
+          history: cadHistory, owner: feedbackDraftOwner, cache: sourcePreviewCache, precisionStore,
+          choose: async name => {
+            const excel = name.endsWith('.xlsx')
+            const result = await dialog.showSaveDialog(owner, {
+              defaultPath: join(outputFolder.path, name),
+              filters: [excel ? { name: 'Excel', extensions: ['xlsx'] } : { name: 'SVG', extensions: ['svg'] }],
+            })
+            return result.canceled ? undefined : result.filePath
+          },
+        })
+      }
       if (request.action === 'inspection-read') return readInspection(request, localCadResultStore)
+      if (request.action === 'audit-image') return auditImage(request, localCadResultStore)
       if (request.action === 'audit-read' || request.action === 'audit-recheck') {
-        return readDrawingAudit(request, localCadResultStore, skillPackages.active)
+        return readDrawingAudit(request, localCadResultStore, skillPackages.active, drawingScript)
       }
       if (request.action === 'balloon-source' || request.action === 'balloon-read' || request.action === 'balloon-save') {
         return drawingBalloons(request, localCadResultStore, measurementArchive, origin)
@@ -1352,6 +1402,7 @@ async function main(): Promise<void> {
   let policyAuthenticationQueued = false
   /** Present check results only while their captured channel revision remains current. */
   const openUpdatePrompt = (manual = false): Promise<void> => {
+    if (manualUpdate) return manualUpdate(true)
     if (channelState?.error !== undefined) {
       return showConfigurationError()
     }
@@ -1492,7 +1543,7 @@ async function main(): Promise<void> {
 
   const automaticCheck = (): void => {
     if (!quitting) void mandatoryPolicy?.check('foreground-or-resume').catch((error: unknown) => { console.error(error) })
-    if (!quitting) void updateSchedule.check().catch((error: unknown) => { console.error(error) })
+    if (!quitting && !manualUpdate) void updateSchedule.check().catch((error: unknown) => { console.error(error) })
   }
   powerMonitor.on('resume', automaticCheck)
   app.on('will-quit', () => {
@@ -1501,12 +1552,12 @@ async function main(): Promise<void> {
     updates.dispose()
   })
 
-  const applicationIconPath = development
-    ? join(app.getAppPath(), isHalvBrandedDesktop() ? 'installer/assets/halv/icon.png' : 'resources/icon-windows.png')
+  const applicationIconPath = isHalvBrandedDesktop() ? cadLogoPath() : development
+    ? join(app.getAppPath(), 'resources/icon-windows.png')
     : join(process.resourcesPath, 'icon.png')
   app.setAboutPanelOptions({
     applicationName: currentDesktopLocale().messages.aboutProduct,
-    applicationVersion: app.getVersion(),
+    applicationVersion: displayVersion,
     // The release has no separate build number; omit Electron's bundle version.
     version: '',
     copyright: '',
@@ -1591,8 +1642,8 @@ async function main(): Promise<void> {
     tray?.relabel()
   }
   refreshApplicationMenu()
-  const trayIconPath = development
-    ? join(app.getAppPath(), isHalvBrandedDesktop() ? 'installer/assets/halv/icon.ico' : 'resources/tray-windows.ico')
+  const trayIconPath = isHalvBrandedDesktop() ? cadLogoPath() : development
+    ? join(app.getAppPath(), 'resources/tray-windows.ico')
     : join(process.resourcesPath, 'tray.ico')
   if (process.platform === 'win32') {
     // The tray is the way back to a hidden window; without it, relaunching the application still focuses it.
@@ -1775,8 +1826,6 @@ async function main(): Promise<void> {
     window.focus()
   }
 
-  const manualInstaller = app.isPackaged && typeof manifest === 'object' && manifest !== null &&
-    'cadHermesManualInstaller' in manifest && manifest.cadHermesManualInstaller === true
   if (!manualInstaller && (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1')) app.setAsDefaultProtocolClient('dsh')
   app.on('open-url', (event, url) => {
     event.preventDefault()
@@ -1880,6 +1929,7 @@ async function main(): Promise<void> {
   await reconcileBackend().catch(() => undefined)
   // Window lifecycle callbacks run while backend startup is pending.
   if (isQuitting()) return
+  void manualUpdate?.(false).catch((error: unknown) => { console.error(error) })
   const window = currentMainWindow()
   if (window !== undefined && development && process.env.DSH_DESKTOP_OPEN_DEVTOOLS !== '0') {
     window.webContents.openDevTools({ mode: 'detach' })

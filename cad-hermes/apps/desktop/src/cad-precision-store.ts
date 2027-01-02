@@ -11,9 +11,9 @@ import {
 } from './cad-precision-contract.ts'
 import { precisionEvidence, precisionHash } from './cad-precision-evidence.ts'
 import { precisionImage, viewImage } from './cad-precision-image.ts'
-import { digest, originalPdf, read, retireRebuilds, reviewId, write } from './cad-precision-record.ts'
-import { rebuildFromReport, confirmedFlange, confirmedRecipe } from './cad-precision-flange.ts'
-import type { LocalCadChannel } from './cad-local-drawing.ts'
+import { digest, originalPdf, read, retireRebuilds, reviewId, revokeConnectionDraft, write } from './cad-precision-record.ts'
+import { rebuildFromReport, confirmedFlange, drawingRecipe } from './cad-precision-flange.ts'
+import type { Draw } from './cad-local-redraw.ts'
 import { projectionIds, sheetData } from './cad-precision-inspection.ts'
 import { previewSheet, renderSheet, verifyInputs } from './cad-precision-output.ts'
 import { PrecisionViewports } from './cad-precision-viewports.ts'
@@ -70,8 +70,8 @@ export class PrecisionStore {
     return digest(JSON.stringify([this.owner() ?? null, sessionId.parse(session)]))
   }
 
-  uploadOrigin(session: string, dwg: string, turn: number) {
-    return digest(JSON.stringify([this.scope(session), dwg, turn]))
+  uploadOrigin(session: string, dwg: string, turn: number, pdf?: string) {
+    return digest(JSON.stringify([this.scope(session), dwg, turn, ...(pdf ? [pdf] : [])]))
   }
 
   /** Capture a picker selection or a verified attachment from the active conversation. */
@@ -81,11 +81,15 @@ export class PrecisionStore {
     if (!session) return
     if (owner !== this.owner()) throw new Error('账号已变化，请重新读图。')
     const { rows, units, dwg, pdf, titles, pdfPageSizes, tableEvidence, connectionGeometry, matches, inspectionEvidence, incomplete, scale,
-      previousSectionRows } = precisionEvidence(input)
+      tableAmbiguous, previousSectionRows, partEvidence, positionGroups, hasBalloonReadings,
+      connectionDraft: eligible } = precisionEvidence(input)
+    const balloonSource = (hasBalloonReadings || positionGroups?.length) && !scale
+      ? { id: 'sha256:' + dwg, name: basename(dwgPath), groups: positionGroups ?? [] } : undefined
     const scope = this.scope(session)
     const evidence = precisionReview.shape.rows.parse(rows)
     const rebuild = change && !scale && !pdfPath && !pdf && !incomplete && !titles?.incomplete && !rows.length && !matches?.length
       ? rebuildFromReport(input, change, target) : undefined
+    const connectionDraft = eligible && !rebuild ? true : undefined
     const jobId = reviewId(scope, dwg, pdf, evidence, rebuild, scale)
     const folder = join(this.directory, scope)
     await mkdir(folder, { recursive: true, mode: 0o700 })
@@ -96,7 +100,8 @@ export class PrecisionStore {
       if (existing?.review.inspectionItems?.length && (incomplete || titles?.incomplete || !titles?.dwg.length)) {
         throw new Error('本次读图依据不完整，已保留上次检验表，请重新读图。')
       }
-      if (!rows.length && !matches?.length && !rebuild && !scale && !tableEvidence && !connectionGeometry && !titles?.pdfPageText) {
+      if (!rows.length && !matches?.length && !rebuild && !scale && !tableEvidence && !tableAmbiguous && !connectionGeometry &&
+          !titles?.pdfPageText && !balloonSource) {
         // Keep the revision across disappearance and reappearance of a view-only job.
         if (existing && !existing.retired) {
           if (this.scope(session) !== scope) throw new Error('账号已变化，请重新读图。')
@@ -127,16 +132,22 @@ export class PrecisionStore {
       )
       const projectionDecisions = existing?.review.projectionDecisions?.filter(item =>
         projections.get(item.id) === item.evidenceFingerprint)
-      const changed = existing && (existing.retired || (rebuild && existing.uploadTurn !== uploadTurn)
+      const changed = existing && (existing.retired || ((rebuild || connectionDraft) && existing.uploadTurn !== uploadTurn)
+        || existing.review.connectionDraft !== connectionDraft
         || !isDeepStrictEqual(existing.review.titleEvidence, titleEvidence)
         || !isDeepStrictEqual(existing.review.tableEvidence, tableEvidence)
+        || existing.review.tableAmbiguous !== tableAmbiguous
         || !isDeepStrictEqual(existing.review.connectionGeometry, connectionGeometry)
         || !isDeepStrictEqual(existing.pdfPageSizes, pdfPageSizes)
         || !isDeepStrictEqual(existing.review.inspectionEvidence, inspectionEvidence)
         || !isDeepStrictEqual(existing.review.viewMatches, viewMatches))
-      const revision = (existing?.review.revision ?? 1) + (changed ? 1 : 0)
-      const next = precisionReview.parse({ jobId, rows, units, name, revision, titleEvidence, tableEvidence,
-        connectionGeometry, viewMatches, rebuild,
+      // A new assembly list updates the preview without invalidating independently verified inspection data.
+      const partsChanged = existing && existing.review.partEvidence?.evidenceFingerprint !== partEvidence?.evidenceFingerprint
+      const balloonSourceChanged = existing && !isDeepStrictEqual(existing.review.balloonSource, balloonSource)
+      const locationsChanged = existing && !isDeepStrictEqual(existing.review.rows, evidence)
+      const revision = (existing?.review.revision ?? 1) + (changed || partsChanged || balloonSourceChanged || locationsChanged ? 1 : 0)
+      const next = precisionReview.parse({ jobId, rows, units, name, revision, titleEvidence, tableEvidence, tableAmbiguous, partEvidence,
+        connectionGeometry, connectionDraft, viewMatches, rebuild, balloonSource,
         flangeScale: scale,
         decisions: existing?.review.decisions ?? [], viewDecisions, sectionBindingDecisions, sectionRegionDecisions,
         projectionDecisions, inspectionEvidence,
@@ -145,8 +156,9 @@ export class PrecisionStore {
         inspectionViewports: changed ? undefined : existing?.review.inspectionViewports,
         inspectionNumbers: existing?.review.inspectionNumbers })
       if (this.scope(session) !== scope) throw new Error('账号已变化，请重新读图。')
-      await write(path, { scope, dwg, dwgPath: viewMatches || rebuild ? dwgPath : undefined,
-        pdf, pdfPath, pdfPageSizes, openedAt: Date.now(), review: next, uploadTurn: rebuild ? uploadTurn : undefined })
+      const bindSource = rebuild || connectionDraft || balloonSource
+      await write(path, { scope, dwg, dwgPath: viewMatches || bindSource ? dwgPath : undefined,
+        pdf, pdfPath, pdfPageSizes, openedAt: Date.now(), review: next, uploadTurn: bindSource ? uploadTurn : undefined })
       return next
     })
     const captureCurrent = async () => {
@@ -164,39 +176,55 @@ export class PrecisionStore {
         return current ?? null
       })
     }
-    const review = change || uploadTurn !== undefined ? await withFileLock(join(folder, dwg + '.upload'), async () => {
-      const retired = await retireRebuilds(folder, scope, dwg, jobId, () => {
+    const review = await withFileLock(join(folder, dwg + '.upload'), async () => {
+      const check = () => {
         signal?.throwIfAborted()
         if (this.scope(session) !== scope) throw new Error('账号已变化，请重新读图。')
-      })
+      }
+      const retired = (change || uploadTurn !== undefined) && await retireRebuilds(folder, scope, dwg, jobId, check)
+      await revokeConnectionDraft(folder, scope, dwg, pdf, jobId, check)
       const current = await captureCurrent()
       return retired && !current ? null : current
-    }) : await captureCurrent()
+    })
     if (this.scope(session) !== scope) throw new Error('账号已变化，请重新读图。')
     signal?.throwIfAborted()
     if (review !== undefined) this.publish(session, jobId, review !== null)
     return review ?? undefined
   }
 
-  async drawFlange(input: unknown, channel: Pick<LocalCadChannel, 'draw'>) {
+  async drawFlange(input: unknown, channel: { draw: Draw }) {
     const action = confirmedFlange.parse(input)
     const scope = this.scope(action.sessionId)
     const path = join(this.directory, scope, action.jobId + '.json')
     return withFileLock(path, async () => {
       const data = await read(path, scope, action.jobId)
-      if (!data || data.retired || data.review.revision !== action.revision || !data.review.rebuild) {
+      if (!data || data.retired || data.review.revision !== action.revision) {
         throw new Error('法兰依据已变化，请重新读图。')
       }
-      const flange = confirmedRecipe(data.review.rebuild, action)
+      const flange = drawingRecipe(data.review, action)
       const focusGroupId = 'selections' in action && action.targetIndex !== undefined && action.targetIndex > 0
         ? flange.additionalGroups?.[action.targetIndex - 1]?.id : undefined
       await verifyInputs(data)
       if (this.scope(action.sessionId) !== scope) throw new Error('账号已变化，请重新打开会话。')
-      const reviewOrigin = data.uploadTurn === undefined ? undefined : this.uploadOrigin(action.sessionId, data.dwg, data.uploadTurn)
+      const reviewOrigin = data.uploadTurn === undefined ? undefined
+        : this.uploadOrigin(action.sessionId, data.dwg, data.uploadTurn, data.pdf)
       await channel.draw(JSON.stringify({ flange }), action.sessionId, action.requestId, undefined,
         { retryFromReview: true, ...(reviewOrigin && { reviewOrigin }), ...(focusGroupId && { focusGroupId }) })
       return { jobId: action.requestId }
     })
+  }
+
+  /** Resolve only the original selected in this account and conversation. */
+  async balloonOriginal(session: string, jobId: string, id: string, name: string) {
+    const scope = this.scope(session)
+    const path = join(this.directory, scope, precisionHash.parse(jobId) + '.json')
+    const data = await read(path, scope, jobId)
+    if (!data?.dwgPath || data.retired || this.scope(session) !== scope ||
+        data.review.balloonSource?.id !== id || id !== 'sha256:' + data.dwg ||
+        data.review.balloonSource.name !== name || basename(data.dwgPath) !== name) {
+      throw new Error('图纸审阅依据已变化，请重新读图。')
+    }
+    return { path: data.dwgPath, turn: data.uploadTurn }
   }
 
   async createConnectionRestore(input: unknown) {
@@ -223,7 +251,7 @@ export class PrecisionStore {
       if (data.review.flangeScale && action.action !== 'precision-image') throw new Error('比例依据仅供原图审阅，请核对原始尺寸。')
       if (action.action !== 'precision-image' && action.action !== 'precision-section-binding-save' &&
           action.action !== 'precision-section-region-save' && action.action !== 'precision-projection-save' &&
-          data.review.titleEvidence?.pdfPageText &&
+          (data.review.titleEvidence?.pdfPageText || data.review.balloonSource) &&
           !data.review.rows.length && !data.review.viewMatches?.length) throw new Error('图签对照仅供原图审阅。')
       return data
     }

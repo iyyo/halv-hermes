@@ -5,10 +5,13 @@ const point = z.tuple([z.number(), z.number()])
 const bounds = z.tuple([z.number(), z.number(), z.number(), z.number()])
 const handle = z.string().regex(/^[0-9a-f]{1,32}$/iu)
 const fingerprint = z.string().regex(/^[a-f0-9]{64}$/u)
+const ratio = z.number().min(0).max(1)
+const boundsRatio = z.tuple([ratio, ratio, ratio, ratio]).refine(([x, y, right, bottom]) => x < right && y < bottom)
 
 const pageAnchor = z.strictObject({
   page: z.int().positive(), modelCenter: point, pdfCenter: point, pointsPerUnit: z.number().positive(),
-  confidence: z.number().min(0).max(1), method: z.literal('vector-concentric-circles'),
+  confidence: z.number().min(0).max(1), method: z.enum(['vector-concentric-circles', 'vector-hole-pattern']),
+  boundsRatio: boundsRatio.optional(),
 })
 const dimension = z.strictObject({
   name: z.enum(['D', 'D1', 'D2', 'holeDiameter', 'holeCount']), value: z.number().positive(),
@@ -29,6 +32,66 @@ const pdfSegment = z.strictObject({ start: point, end: point, length: z.number()
   directionDegrees: z.number().min(0).lt(180) })
 const pdfContour = z.strictObject({ points: z.array(point).min(4).max(257), bounds,
   area: z.number().positive(), closed: z.literal(true) })
+const page = z.int().min(1).max(50)
+const partCandidate = { page, status: z.literal('candidate'), needsConfirmation: z.literal(true), evidenceFingerprint: fingerprint }
+const originRatio = z.tuple([ratio, ratio])
+const partToken = z.strictObject({ page, text: z.string().min(1).max(256), x: z.number(), y: z.number(), originRatio })
+const serial = z.string().regex(/^[1-9]\d{0,3}$/u)
+const partRow = z.strictObject({
+  ...partCandidate, serial, name: z.string().min(1).max(8192), material: z.string().max(8192).nullable(),
+  partCode: z.string().trim().min(1).max(256).optional(),
+  drawingNumber: z.string().trim().min(1).max(256).optional(),
+  quantity: z.int().positive().nullable(), tokens: z.array(partToken).min(1).max(32),
+})
+const partShelf = z.strictObject({
+  ...partCandidate, serial, token: partToken, textEnd: point, bend: point,
+  pathOriginRatios: z.array(originRatio).min(3).max(128).optional(),
+})
+function endsAt(path: z.infer<typeof partShelf>['pathOriginRatios'], target?: z.infer<typeof originRatio>) {
+  const last = path?.at(-1)
+  return !path || Boolean(last && target && last[0] === target[0] && last[1] === target[1])
+}
+const partLeader = partShelf.extend({ arrowEnd: point, arrowOriginRatio: originRatio })
+const sharedPartLeader = partShelf.extend({
+  sharedWithSerial: serial, leaderFingerprint: fingerprint, joinPoint: point,
+})
+
+/** Printed assembly references stay separate from inspected dimensions and hole numbering. */
+export const partEvidence = z.strictObject({
+  ...partCandidate, partRows: z.array(partRow).min(1).max(200), leaderCandidates: z.array(partLeader).max(2000),
+  sharedLeaderCandidates: z.array(sharedPartLeader).max(200).optional(),
+  closedContours: z.array(pdfContour).max(64),
+}).refine((evidence) => {
+  const numbers = new Set(evidence.partRows.map(row => row.serial))
+  const validShelf = (item: z.infer<typeof partShelf>) => item.page === evidence.page && item.token.page === item.page &&
+    item.token.text === item.serial && numbers.has(item.serial)
+  if (!evidence.partRows.every(row => row.page === evidence.page && row.tokens.every(token => token.page === row.page) &&
+    row.tokens.some(token => token.text === row.serial) &&
+    [row.partCode, row.drawingNumber].every(value => !value || row.tokens.some(token => token.text === value)))) return false
+  if (!evidence.leaderCandidates.every(item => validShelf(item) && endsAt(item.pathOriginRatios, item.arrowOriginRatio))) return false
+  const shared = evidence.sharedLeaderCandidates
+  if (!shared?.length) return true
+  if (numbers.size !== evidence.partRows.length) return false
+  const occupied = new Set(evidence.leaderCandidates.map(item => item.serial))
+  const fingerprints = new Set(evidence.leaderCandidates.map(item => item.evidenceFingerprint))
+  const joined = new Set<string>()
+  for (const branch of shared) {
+    if (!validShelf(branch) || occupied.has(branch.serial) || fingerprints.has(branch.evidenceFingerprint) ||
+      joined.has(branch.leaderFingerprint)) return false
+    // The printed number, fingerprint and physical join must each identify the same single arrow.
+    const atJoin = ([x, y]: z.infer<typeof point>) => x === branch.joinPoint[0] && y === branch.joinPoint[1]
+    const matches = evidence.leaderCandidates.filter(item => item.serial === branch.sharedWithSerial ||
+      item.evidenceFingerprint === branch.leaderFingerprint || atJoin(item.bend))
+    const owner = matches[0]
+    if (matches.length !== 1 || !owner || owner.serial !== branch.sharedWithSerial ||
+      owner.evidenceFingerprint !== branch.leaderFingerprint || !atJoin(owner.bend) ||
+      !endsAt(branch.pathOriginRatios, owner.pathOriginRatios?.[1])) return false
+    occupied.add(branch.serial)
+    fingerprints.add(branch.evidenceFingerprint)
+    joined.add(branch.leaderFingerprint)
+  }
+  return true
+})
 const affineTransform = z.tuple([
   z.number(), z.number(), z.number(), z.number(), z.number(), z.number(),
 ]).refine(([a, b, c, d]) => Math.abs(a * d - b * c) > 1e-9, '坐标变换不可逆。')
@@ -37,17 +100,19 @@ const pdfView = z.strictObject({ id, role: z.enum(['drawing-body', 'connection-e
   contourIndices: z.array(z.int().nonnegative()).max(64), coordinateTransform: affineTransform.optional(),
   confidence: z.number().min(0).max(1), needsConfirmation: z.boolean(),
   reason: id, status: z.enum(['located', 'unresolved']).optional(), evidenceFingerprint: fingerprint })
-const pdfBinding = z.strictObject({ handle, candidateIndices: z.array(z.int().nonnegative()).max(5),
+const pdfBinding = z.strictObject({ handle, candidateIndices: z.array(z.int().nonnegative()).max(5), previewBounds: boundsRatio.optional(),
   status: z.enum(['matched', 'ambiguous', 'unmatched']), confidence: z.number().min(0).max(1),
   needsConfirmation: z.boolean(), evidenceFingerprint: fingerprint })
 const pdfRegionCandidate = z.strictObject({ index: z.int().nonnegative(), score: z.number().min(0), bounds,
   area: z.number().positive(), areaError: z.number().min(0) })
-const pdfRegionBinding = z.strictObject({ regionId: id, candidateIndices: z.array(z.int().nonnegative()).max(5),
+const pdfRegionBinding = z.strictObject({
+  regionId: id, candidateIndices: z.array(z.int().nonnegative()).max(5), previewBounds: boundsRatio.optional(),
   status: z.enum(['matched', 'ambiguous', 'unmatched']), confidence: z.number().min(0).max(1),
   needsConfirmation: z.boolean(), evidenceFingerprint: fingerprint, category: sectionRegionCategory.optional(),
   expectedBounds: bounds.optional(), expectedArea: z.number().positive().optional(),
   candidates: z.array(pdfRegionCandidate).max(5).optional() })
 const pdfEvidence = z.strictObject({ page: z.int().positive(), method: z.literal('vector-section-binding'),
+  previewBounds: boundsRatio.optional(),
   segmentCount: z.int().nonnegative(), contourCount: z.int().nonnegative(), segments: z.array(pdfSegment).max(5000),
   closedContours: z.array(pdfContour).max(64), bindings: z.array(pdfBinding).max(2000),
   regionBindings: z.array(pdfRegionBinding).max(64).optional(), viewPartitions: z.array(pdfView).max(8).optional() })
@@ -74,6 +139,7 @@ export const projectionDecision = z.strictObject({ id, evidenceFingerprint: fing
 export const connectionGeometry = z.strictObject({
   version: z.literal(1), units: z.literal('mm'), sourceLayer: id, confidence: z.number().min(0).max(1),
   pageAnchor: pageAnchor.optional(), pdfSectionEvidence: pdfEvidence.optional(),
+  sectionHint: z.strictObject({ page, boundsRatio, strokeCount: z.int().positive() }).optional(),
   connectionEnd: z.strictObject({
     id, view: z.literal('end'), center: point, bounds,
     outer: z.strictObject({ handle, diameter: z.number().positive() }),

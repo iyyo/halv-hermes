@@ -11,6 +11,23 @@
 .title { margin: 0; font-weight: 500; font-size: 18px; line-height: 28px; }
 .secondary { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
 
+.emptyHistory {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 32px 12px 26px;
+  text-align: center;
+}
+.emptyHistory > span {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 9px;
+  color: var(--dsw-alias-brand-text);
+  background: var(--dsw-alias-bg-document-preview);
+}
+
 .row {
   display: flex;
   flex-wrap: wrap;
@@ -70,6 +87,31 @@
   gap: 16px;
   align-items: center;
 }
+
+:global([data-halv-cad]) .summary {
+  padding: 16px;
+  border-radius: 9px;
+  border: var(--dsh-hairline-width, 1px) solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-card-fill);
+}
+
+:global([data-halv-cad]) .metrics > div + div {
+  border-inline-start: var(--dsh-hairline-width, 1px) solid var(--dsw-alias-border-l2);
+  padding-inline-start: 10px;
+}
+
+:global([data-halv-cad]) .metrics dd,
+:global([data-halv-cad]) .metrics > :first-child dd,
+:global([data-halv-cad]) .tab[aria-selected='true'] {
+  color: var(--dsw-alias-brand-text);
+}
+
+:global([data-halv-cad]) .filters > [role='group'] > button[aria-pressed='true'] {
+  color: var(--dsw-alias-brand-text);
+  background: var(--dsw-alias-interactive-bg-active);
+}
+
+:global([data-halv-cad]) .tabIndicator { background: var(--dsw-alias-brand-primary); }
 
 .metrics {
   display: grid;

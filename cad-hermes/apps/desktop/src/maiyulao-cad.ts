@@ -14,6 +14,10 @@ export type CadPicker = (title: string, multiple: boolean, extensions: string[])
 async function selectFiles(request: CadRequest, pick?: CadPicker) {
   if (request.operation === 'dts' || request.operation === 'doctor' || (request.operation === 'cad_eval' && request.files === 'none')) return []
   if (!pick) throw new Error('桌面文件选择器不可用。')
+  if (request.operation === 'import-pdf') {
+    const [pdf] = await pick('选择待转换的 PDF 图纸', false, ['pdf'])
+    return pdf ? [pdf] : undefined
+  }
   const extensions = request.operation === 'cad_eval' || request.operation === 'inspect' ? supported : drawings
   if (request.operation === 'audit' && request.optionsJson.standards === true) {
     const [drawing] = await pick('选择待审图纸', false, drawings)
@@ -59,6 +63,9 @@ async function publish(workspace: string, root: DrawingRoot, inputs: string[], s
   }
   if (request.operation === 'measure' && request.optionsJson.xlsx && !files.includes(measurementWorkbook)) {
     throw new Error('CAD 内核未生成请求的 Excel 量算表。')
+  }
+  if (request.operation === 'import-pdf' && !files.includes('output.' + request.optionsJson.format)) {
+    throw new Error('CAD 内核未生成请求的可编辑图纸。')
   }
   if (!files.length) return []
   const directory = await mkdtemp(join(await drawingPath(root), 'HALV-CAD-'))

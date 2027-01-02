@@ -41,14 +41,19 @@ export function connectionPdfPage(review: Pick<PrecisionReview, 'connectionGeome
 
 /** A connection recognition draft requires an identifiable same-revision PDF page. */
 export function connectionPdfMatches(review: PrecisionReview) {
+  if (review.tableAmbiguous) return false
   const page = connectionPdfPage(review)
+  // Legacy unanchored reviews only carry decisions on DWG handles. The table page
+  // is a fallback preview, not a source coordinate system for PDF section paths.
+  const section = review.connectionGeometry?.pdfSectionEvidence
+  if (section && section.page !== page && (review.connectionGeometry?.pageAnchor || section.viewPartitions?.length)) return false
   if (!review.titleEvidence?.pdfPageText?.[page - 1]) return false
   return comparePage(review.titleEvidence, page) === 'match'
 }
 
 /** Compute presentation flags without changing the immutable evidence used to identify stored jobs. */
 export function reviewRow(row: PrecisionRow, titles: Titles): PrecisionRow {
-  const options = row.options.map(option => option.page && blockedPage(titles, option.page)
+  const options = row.options.map(option => option.outline || (option.page && blockedPage(titles, option.page))
     ? { ...option, pdfBlocked: true } : option)
   const candidates = options.filter(option => option.page)
   return { ...row, options, pdfBlocked: candidates.length > 0 && candidates.every(option => option.pdfBlocked) }
@@ -60,7 +65,7 @@ export function confirmedDecisions(review: PrecisionReview): PrecisionDecision[]
   return review.decisions.filter((decision) => {
     const option = rows.get(decision.id)?.options.find(item => item.id === decision.source)
     if (decision.source === 'manual') return true
-    if (!option || option.value !== decision.value) return false
+    if (!option || option.outline || option.value !== decision.value) return false
     if (!option.page) return true
     return !!decision.pdfView && comparePage(review.titleEvidence, option.page) === 'match'
   })

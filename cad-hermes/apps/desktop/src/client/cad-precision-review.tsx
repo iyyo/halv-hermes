@@ -1,5 +1,5 @@
 /** Session-scoped review of conflicting drawing dimensions. */
-import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives/src/client/StateDot.tsx'
 import fields from '@deepseek-ai/dsh-client-ui-primitives/src/client/settings-form/fields.module.css'
@@ -11,19 +11,27 @@ import { restoreReviewApi } from './cad-restore-review-types.ts'
 import { confirmedDecisions, connectionPdfMatches, reviewRow } from '../cad-precision-pair.ts'
 import { drawingChoices, PrecisionTitles } from './cad-precision-titles.tsx'
 import { PrecisionMatches } from './cad-precision-matches.tsx'
+import { PrecisionParts } from './cad-precision-parts.tsx'
+import { PrecisionTable } from './cad-precision-table.tsx'
+import { PrecisionPositions } from './cad-precision-positions.tsx'
 import { PrecisionInspection } from './cad-precision-inspection.tsx'
 import { usePrecisionEvents } from './cad-precision-events.ts'
 import { sourceFormat } from './cad-precision-source.ts'
 import { PrecisionFlangeRebuild } from './cad-precision-flange-rebuild.tsx'
 import { PrecisionFlangeScale } from './cad-precision-flange-scale.tsx'
 import { PrecisionConnectionGeometry } from './cad-precision-connection.tsx'
+import { PrecisionConnectionDraft } from './cad-precision-connection-draft.tsx'
 import { savePrecisionReview, type ReviewSaving } from './cad-precision-review-save.ts'
+import { useCadWorkbench } from './cad-workbench.tsx'
 import './cad-restore-review.css'
 
 type Drafts = Map<string, Map<string, PrecisionEdit>>
 type SessionProps = { sessionId: string; drafts: Drafts; setDrafts: Dispatch<SetStateAction<Drafts>> }
 function ReviewSession({ sessionId, drafts, setDrafts }: SessionProps) {
+  const activate = useCadWorkbench()?.activate
   const [reviews, setReviews] = useState<PrecisionReview[]>([])
+  const [hasShownReview, setHasShownReview] = useState(false)
+  const reviewPanel = useRef<HTMLDivElement>(null)
   const [selection, setSelection] = useState<string>()
   const [version, setVersion] = useState(0)
   const [loading, setLoading] = useState(false)
@@ -47,6 +55,10 @@ function ReviewSession({ sessionId, drafts, setDrafts }: SessionProps) {
       const ids = new Set(list.map(item => item.jobId))
       if (list.some(item => !/^[a-f0-9]{64}$/u.test(item.jobId))) throw new Error('invalid_precision_job')
       if (ids.size !== list.length) throw new Error('duplicate_precision_job')
+      if (list.length) {
+        setHasShownReview(true)
+        activate?.()
+      }
       setSelection(current => current && ids.has(current) ? current : list[0]?.jobId)
       setReviews(previous => list.map(item => previous.find(old =>
         old.jobId === item.jobId && old.revision > item.revision) ?? item))
@@ -54,7 +66,7 @@ function ReviewSession({ sessionId, drafts, setDrafts }: SessionProps) {
     }).catch(() => { if (active) setFailed(true) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [sessionId, version])
+  }, [sessionId, version, activate])
 
   const review = reviews.find(item => item.jobId === selection) ?? reviews[0]
   const jobId = review?.jobId
@@ -93,7 +105,6 @@ function ReviewSession({ sessionId, drafts, setDrafts }: SessionProps) {
       <span className={fields.label}>{zh ? '正在核对上传图纸的尺寸和视图' : 'Checking dimensions and views in the uploaded drawing'}</span>
     </div>
   </div>
-  if (!review && !failed) return progress
   const retry = failed && <div className="halv-restore-notice" role="alert">
     <div className={fields.head}>
       <StateDot state="error" size={16} />
@@ -101,16 +112,37 @@ function ReviewSession({ sessionId, drafts, setDrafts }: SessionProps) {
     </div>
     <Button size="sm" disabled={loading || busy} onClick={refresh}>{copy.retry}</Button>
   </div>
-  if (!review || !jobId) return <>{progress}{retry}</>
+  if (!hasShownReview) return <>{progress}{retry}</>
+  const hasRows = rows.length > 0
+  const title = zh ? '尺寸冲突确认' : 'Review dimension conflicts'
+  const refreshButton = <Button size="sm" disabled={loading || busy} onClick={refresh}>{zh ? '刷新' : 'Refresh'}</Button>
+  // Keep the dialog owner in the same React slot even when a refresh removes the last review.
+  const panel = (summary: ReactNode, content?: ReactNode) => <>{progress}
+    <CadDisclosure title={hasRows ? title : (zh ? '原图审阅' : 'Review drawing')} defaultOpen>
+      <div className="halv-restore-body" aria-busy={loading || busy} ref={reviewPanel} tabIndex={-1}
+        role="region" aria-label={zh ? '精度审阅' : 'Precision review'}>
+        {retry}
+        {summary}
+        <PrecisionPositions sessionId={sessionId} review={review} zh={zh} disabled={busy || loading || failed}
+          fallbackFocus={reviewPanel} />
+        {content}
+      </div>
+    </CadDisclosure>
+  </>
+  if (!review || !jobId) return panel(!failed && <div className={fields.head} role="status">
+    <span className={fields.hint}>{zh ? '暂无可审阅图纸' : 'No drawings to review'}</span>
+    {refreshButton}
+  </div>)
   const { revision, flangeScale } = review
   const format = sourceFormat(review.name)
   const confirmed = new Set(confirmedDecisions(review).map(item => item.id))
   const state = edits || confirmed.size < rows.length ? 'warning' : 'done'
-  const hasRows = rows.length > 0
-  const title = zh ? '尺寸冲突确认' : 'Review dimension conflicts'
-  return <>{progress}<CadDisclosure title={hasRows ? title : (zh ? '原图审阅' : 'Review drawing')} defaultOpen>
-    <div className="halv-restore-body" aria-busy={loading || busy}>
-      {retry}
+  const hasViews = Boolean(review.viewMatches?.length)
+  const viewHint = review.partEvidence
+    ? (zh ? '可先对照装配明细和连接端候选。' : 'Review the parts list and connection candidates.')
+    : (zh ? '可先核对连接端的圆径和孔位。' : 'Review the connection diameters and hole positions first.')
+  return panel(
+    <>
       {reviews.length > 1 && <RestoreSelect label={zh ? '选择图纸' : 'Drawing'} value={jobId}
         choices={drawingChoices(reviews)} disabled={busy} onChange={setSelection} />}
       <div className={fields.head} role="status">
@@ -119,22 +151,29 @@ function ReviewSession({ sessionId, drafts, setDrafts }: SessionProps) {
           {flangeScale ? (zh ? '英寸标注' : 'Inch annotations') : review.units}
           {hasRows && <> · {zh ? '确认记录修订' : 'Review revision'} {revision}</>}</span>
         {hasRows && <span className={fields.hint}>{zh ? '已确认' : 'Confirmed'} {confirmed.size}/{rows.length}</span>}
-        <Button size="sm" disabled={loading || busy} onClick={refresh}>{zh ? '刷新' : 'Refresh'}</Button>
+        {refreshButton}
       </div>
+    </>,
+    <>
       {flangeScale && <PrecisionFlangeScale key={key} evidence={flangeScale} zh={zh} />}
       {review.connectionGeometry && <div className="halv-restore-toolbar" role="status">
-        <StateDot state={hasRows ? 'done' : 'warning'} />
-        <span className={fields.label}>{hasRows ? (zh ? '通用视图识别已建立' : 'General view recognition established')
+        <StateDot state={hasViews ? 'done' : 'warning'} />
+        <span className={fields.label}>{hasViews ? (zh ? '通用视图识别已建立' : 'General view recognition established')
           : (zh ? '通用视图识别未完成' : 'General view recognition incomplete')}</span>
-        <span className={hasRows ? fields.hint : fields.invalid}>{hasRows
-          ? (zh ? '尺寸和视图审阅可继续。' : 'Dimension and view review can continue.')
-          : (zh ? '当前仅有连接端候选，可先审阅连接端候选。' : 'Only connection candidates are available for review now.')}</span>
+        <span className={fields.hint}>{hasViews
+          ? (zh ? '尺寸和视图审阅可继续。' : 'Dimension and view review can continue.') : viewHint}</span>
       </div>}
       <PrecisionTitles sessionId={sessionId} review={review} zh={zh} />
-      {review.connectionGeometry && <PrecisionConnectionGeometry evidence={review.connectionGeometry} zh={zh}
+      <PrecisionTable key={'table-' + jobId} sessionId={sessionId} review={review} zh={zh} />
+      {review.partEvidence && <PrecisionParts key={jobId + review.partEvidence.evidenceFingerprint}
+        sessionId={sessionId} jobId={jobId} evidence={review.partEvidence} zh={zh} />}
+      {review.connectionGeometry && <PrecisionConnectionGeometry key={'connection-' + jobId} evidence={review.connectionGeometry} zh={zh}
         sessionId={sessionId} jobId={jobId} revision={revision} canCreateRestore={connectionPdfMatches(review)}
         sectionBindingDecisions={review.sectionBindingDecisions} sectionRegionDecisions={review.sectionRegionDecisions}
         projectionDecisions={review.projectionDecisions} disabled={busy || loading} save={save} />}
+      {review.connectionDraft && review.connectionGeometry && <PrecisionConnectionDraft key={JSON.stringify([jobId, revision])}
+        sessionId={sessionId} jobId={jobId} revision={revision} geometry={review.connectionGeometry} zh={zh}
+        disabled={busy || loading || !!reading || failed} />}
       {!flangeScale && review.rebuild && <PrecisionFlangeRebuild key={JSON.stringify([jobId, revision, review.rebuild])}
         sessionId={sessionId} jobId={jobId} revision={revision} rebuild={review.rebuild} zh={zh} format={format}
         disabled={busy || loading || !!reading || failed || state === 'warning'} />}
@@ -153,8 +192,8 @@ function ReviewSession({ sessionId, drafts, setDrafts }: SessionProps) {
       </p>}
       {hasRows && <Button size="sm" variant="primary" disabled={busy || loading || invalid || !edits || !decisions.length}
         onClick={submit}>{saving === 'dimensions' ? copy.saving : copy.save}</Button>}
-    </div>
-  </CadDisclosure></>
+    </>,
+  )
 }
 
 /** @param props.sessionId Active conversation. @returns Reviews with drafts isolated by conversation and drawing. */

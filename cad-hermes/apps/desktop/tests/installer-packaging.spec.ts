@@ -146,11 +146,16 @@ describe('installer preparation preserves application dependencies', () => {
     }
     const config = createElectronBuilderConfig(environment, 'win32', 'x64')
     expect(config.extraMetadata).toMatchObject({
+      name: 'halv-cad-manual',
       cadHermesManualInstaller: true,
       cadHermesManagementOrigin: 'https://49.232.56.91:18443',
     })
     expect(config.publish).toBeNull()
     expect(config.protocols).toEqual([])
+    const cad = config.extraResources.find(resource => resource.to === 'halv/maiyulao/maiyulao-cad.exe')
+    expect(cad?.from.replaceAll('\\', '/')).toMatch(/\/native\/maiyulao-cad\/rust\/cadpeek_rs\/target\/ci\/maiyulao-cad\.exe$/u)
+    expect(config.extraResources.find(resource => resource.to === 'halv/maiyulao/source')?.filter)
+      .toEqual(expect.arrayContaining(['LICENSE', 'UPSTREAM.md', 'rust/**/*', '!rust/cadpeek_rs/target/**/*']))
     expect(config.artifactName).toBe('halv-cad-manual-${version}-${os}-${arch}-unsigned.${ext}')
     expect(() => createElectronBuilderConfig({
       ...environment, CAD_HERMES_RELEASE_ORIGIN: 'https://49.232.56.91:18443',

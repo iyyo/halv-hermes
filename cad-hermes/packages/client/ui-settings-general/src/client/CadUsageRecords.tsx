@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import {
-  DesktopAccordion, DesktopSettingsButton, DesktopSettingsToggle, IconChevronDownOutlineRegular, Tag,
+  DesktopAccordion, DesktopSettingsButton, DesktopSettingsToggle, IconArchiveOutlineRegular,
+  IconChevronDownOutlineRegular, IconLinkOutlineRegular, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   type Activity, type ActivityDetail, type ActivityFilter, type ActivityPage, type HistoryRead,
@@ -84,7 +85,10 @@ export function CadActivity({ today, read, revision }: { today: string; read: Hi
       </div>
     </div>
     {!result.value ? <HistoryMessage {...result} onRetry={() => setRetry(value => value + 1)} /> : <>
-      {!result.value.items.length && <p className={css.secondary}>{kind === 'all' ? '当天暂无用量。' : `当天暂无${labels[kind]}记录。`}</p>}
+      {!result.value.items.length && <div className={css.emptyHistory}>
+        <span aria-hidden="true"><IconArchiveOutlineRegular size={20} /></span>
+        <p className={css.secondary}>{kind === 'all' ? '当天暂无用量。' : `当天暂无${labels[kind]}记录。`}</p>
+      </div>}
       <DesktopAccordion.Root<string> ref={list} value={expanded} className={css.recordList} onValueChange={next => {
         if (next.length && list.current) {
           list.current.style.setProperty('--previous-list-height', `${list.current.offsetHeight}px`)
@@ -135,7 +139,10 @@ export function CadPoints({ today, read, revision, recent }: {
     </div>
     {entries === undefined ? <HistoryMessage {...result} onRetry={() => setRetry(value => value + 1)} /> : <>
       {result.unavailable && <p className={css.secondary}>显示最近积分记录。</p>}
-      {!entries.length && <p className={css.secondary}>暂无积分记录。</p>}
+      {!entries.length && <div className={css.emptyHistory}>
+        <span aria-hidden="true"><IconLinkOutlineRegular size={20} /></span>
+        <p className={css.secondary}>暂无积分记录。</p>
+      </div>}
       <ul className={css.pointsList}>
         {entries.map(entry => <li className={css.historyRow} key={entry.id}>
           <div><div>{entry.description}</div><time dateTime={entry.occurredAt}>{usageTime(entry.occurredAt)}</time></div>

@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { FileAttachmentRef, ImageAttachmentRef, SaveImageAttachment } from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type { CommandFileReceiptResolver } from '@deepseek-ai/dsh-commands'
 import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
@@ -18,6 +18,13 @@ export type * from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
+    /**
+     * Retain an optional verbatim file for a validated prompt image before issuing its receipt.
+     * @mode serial
+     * @param input - Submitted bytes and media type, valid for the duration of the call.
+     * @returns The first retained file reference or undefined when no listener retains the source.
+     */
+    'file-upload/image-original'(input: SaveImageAttachment): Promise<FileAttachmentRef | undefined>
     /**
      * The Host has stored a file or image locally. Listeners must finish successfully before the Host issues an upload receipt.
      * @mode serial
@@ -182,22 +189,26 @@ export class FileUploads extends TypertRemoteService {
         { reason: 'UNSUPPORTED_IMAGE_TYPE' } as never,
       )
     }
-    const staged = await this.store(agent, async () => {
+    const { image, staged } = await this.store(agent, async () => {
       // One image must also fit a whole message; stop at the smaller bound, as read-image does.
       const data = await readAtMost(request.data, Math.min(limits.maxImageBytes, limits.maxMessageImageBytes), request.signal)
       // readAtMost checks cancellation per chunk; an abort after the last chunk still stops here.
       request.signal?.throwIfAborted()
-      const refs = await this.ctx.attachments.saveImages([{
+      const input = {
         data,
         mediaType,
         ...(request.name === undefined ? {} : { name: request.name }),
-      }])
+      }
+      const refs = await this.ctx.attachments.saveImages([input])
       request.signal?.throwIfAborted()
       // saveImages returns one reference per input, in input order.
-      return { type: 'image' as const, attachment: refs[0] as ImageAttachmentRef, encodedBytes: data.byteLength }
+      const image = refs[0] as ImageAttachmentRef
+      const originalFile = await this.ctx.serial('file-upload/image-original', input)
+      const attachment = originalFile ? { ...image, originalFile } : image
+      return { image, staged: { type: 'image' as const, attachment, encodedBytes: data.byteLength } }
     })
     const receiptId = await this.stageStored(agent, staged, request.signal)
-    return { receiptId, image: staged.attachment }
+    return { receiptId, image }
   }
 
   /**

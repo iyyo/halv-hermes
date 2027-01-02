@@ -170,6 +170,24 @@ describe('target-neutral Conversation apply wiring', () => {
     await b.runtime.dispose()
   })
 
+  it('publishes the input service before the composer reappears in a live layout', async () => {
+    const b = await bench()
+    await b.feature.dispose()
+    const { ctx, slots } = b.runtime
+    const availability: boolean[] = []
+    const stop = slots.subscribe('conversation.composer.bar', () => {
+      if (slots.entries('conversation.composer.bar').length) availability.push(ctx.get('conversation') !== undefined)
+    })
+    try {
+      await b.runtime.mount({ inject: [...inject], apply }, syncedConfig({ busyEnter: 'queue', maxConcurrentFileUploads: 2 }))
+      expect(availability).toContain(true)
+      expect(availability).not.toContain(false)
+    } finally {
+      stop()
+      await b.runtime.dispose()
+    }
+  })
+
   it('removes services, entries, and declarations with the plugin fiber', async () => {
     const b = await bench()
     await b.feature.dispose()

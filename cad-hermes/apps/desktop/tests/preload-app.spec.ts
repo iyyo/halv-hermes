@@ -30,8 +30,10 @@ afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); vi.res
 
 it('marks the HALV CAD application without exposing upstream account onboarding', async () => {
   vi.stubGlobal('location', new URL('dsh-app://app/'))
+  vi.stubGlobal('process', { ...process, argv: [...process.argv, '--halv-cad-version=0.0.5'] })
   await import('../src/preload-app.ts')
   expect(electron.contextBridge.exposeInMainWorld).toHaveBeenCalledWith('__HALV_CAD_DESKTOP__', true)
+  expect(electron.contextBridge.exposeInMainWorld).toHaveBeenCalledWith('__HALV_CAD_VERSION__', '0.0.5')
   expect(electron.contextBridge.exposeInMainWorld.mock.calls.some(([name]) => name === 'dshOnboarding')).toBe(false)
 })
 

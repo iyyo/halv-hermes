@@ -193,9 +193,13 @@ export function ScopeProvider({
   children: ReactNode
 }) {
   const host = useHost()
-  observableHook(host.scopeRevision)(value => value)
-  const adapter = host.scope(scope)
-  if (adapter === undefined) throw new SlotAssemblyError(`scope '${scope}' rendered without an installed adapter`)
-  const binding = observableHook(adapter.current)(value => value)
+  const revision = observableHook(host.scopeRevision)(value => value)
+  const binding = maybeObservableHook(host.scope(scope)?.current)(value => value)
+  if (binding === undefined) {
+    if (revision === 0) throw new SlotAssemblyError(`scope '${scope}' rendered without an installed adapter`)
+    // A plugin reload withdraws the adapter before its replacement is ready.
+    // Stay subscribed to the roster without rendering consumers of the retired binding.
+    return null
+  }
   return <ScopeBindingContext.Provider value={binding}>{children}</ScopeBindingContext.Provider>
 }

@@ -23,7 +23,7 @@ function diameter(featureId: string, name: string, nominal: number): InspectionI
 }
 
 const outer = diameter('outer', '外径', 200)
-const source: BalloonSource = {
+export const source: BalloonSource = {
   parentId: null,
   sheet: {
     drawingId: jobId, versionId: jobId, part: 'flange', ruleVersion: 'flange-end-view/1',

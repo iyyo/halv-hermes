@@ -8,6 +8,10 @@ import { inspectLocalDwg } from '../src/cad-local-inspect.ts'
 import type { CadPicker } from '../src/maiyulao-cad.ts'
 
 const run = vi.hoisted(() => vi.fn<() => Promise<{ stdout: string }>>())
+const fileStat = vi.hoisted(() => vi.fn(async (_path: string) => ({ size: 1024, isFile: (): boolean => true })))
+vi.mock('node:fs/promises', async original => ({
+  ...await original<typeof import('node:fs/promises')>(), stat: fileStat,
+}))
 vi.mock('node:child_process', () => ({
   execFile: Object.assign(vi.fn(), { [Symbol.for('nodejs.util.promisify.custom')]: run }),
 }))
@@ -24,6 +28,7 @@ const dwgread = join(root, 'dwgread.exe')
 const metadata = { file: '阀体.DWG', modelEntities: 8, dimensions: [{ handle: 'A' }] }
 const review = { sourceSha256: 'Ab01'.repeat(16), units: 4, dimensions: [{ labels: [] }], conflictCount: 0, pdfCandidates: [] }
 const choose = vi.fn(async () => dwg)
+const mib = 1024 * 1024
 
 beforeEach(() => {
   vi.stubEnv('HALV_CAD_PYTHON', python)
@@ -87,6 +92,43 @@ it('stops on cancellation and rejects ambiguous or unsupported selections before
     expect(await request(async () => files)).toHaveProperty('error', expect.stringContaining('一张 DWG'))
   }
   expect(choose).not.toHaveBeenCalled()
+  expect(fileStat).not.toHaveBeenCalled()
+  expect(inspectLocalDwg).not.toHaveBeenCalled()
+  expect(run).not.toHaveBeenCalled()
+})
+
+it.each([mib - 1, mib, mib + 1, 32 * mib])('精度读图允许 128 MiB 原图及 %i 字节的配套 PDF', async (size) => {
+  fileStat.mockResolvedValueOnce({ size: 128 * mib, isFile: () => true }).mockResolvedValueOnce({ size, isFile: () => true })
+  expect(await request(async () => [pdf, dwg])).toHaveProperty('value')
+  expect(fileStat.mock.calls).toEqual([[dwg], [pdf]])
+  expect(inspectLocalDwg).toHaveBeenCalledOnce()
+  expect(run).toHaveBeenCalledOnce()
+})
+
+it.each([[dwg, 'DWG'], [dxf, 'DXF']])('%s 超限时在两个读取器启动前提示拆分', async (path, format) => {
+  fileStat.mockResolvedValueOnce({ size: 128 * mib + 1, isFile: () => true })
+  choose.mockResolvedValueOnce(path)
+  expect(await request()).toHaveProperty('error', format + ' 原图超过 128 MiB，请拆分图纸后重新选择。')
+  expect(inspectLocalDwg).not.toHaveBeenCalled()
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('配套 PDF 超限说明如何单独审阅 CAD，重新选择后正常读取', async () => {
+  fileStat.mockResolvedValueOnce({ size: mib, isFile: () => true })
+    .mockResolvedValueOnce({ size: 32 * mib + 1, isFile: () => true })
+  expect(await request(async () => [pdf, dwg])).toHaveProperty('error',
+    '配套 PDF 超过 32 MiB，请压缩或拆分后重新选择，也可仅选择 DWG 或 DXF 原图审阅。')
+  expect(inspectLocalDwg).not.toHaveBeenCalled()
+  expect(run).not.toHaveBeenCalled()
+  expect(await request(async () => [dwg])).toHaveProperty('value')
+  expect(run).toHaveBeenCalledWith(python, [reader, dwg], expect.anything())
+})
+
+it('手选原件已移走或是目录时隐藏本机路径', async () => {
+  fileStat.mockRejectedValueOnce(new Error('ENOENT: ' + dwg)).mockResolvedValueOnce({ size: 1, isFile: () => false })
+  for (const path of [dwg, dxf]) {
+    expect(await request(async () => [path])).toHaveProperty('error', '无法读取图纸，请检查文件是否存在并重新选择。')
+  }
   expect(inspectLocalDwg).not.toHaveBeenCalled()
   expect(run).not.toHaveBeenCalled()
 })

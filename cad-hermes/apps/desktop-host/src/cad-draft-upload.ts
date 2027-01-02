@@ -4,7 +4,7 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import { z } from 'zod'
 import { requestLocalCad } from './cad-local-request.ts'
 import { drawingUpload } from './cad-draft-history.ts'
-import { pairedReview } from './cad-draft-pair.ts'
+import { balloonGuide, pairedReminder, pairedReview } from './cad-draft-pair.ts'
 import { revisedFlange } from './cad-draft-flange.ts'
 import { additionalGroupsSchema, groupSelector, layout } from './cad-draft-groups.ts'
 import { blindHoleSchema } from './cad-draft-blind-hole.ts'
@@ -137,14 +137,17 @@ function sizeIssue(parent: Parent, { target, holeDiameter, pitchDiameter, counte
 }
 
 const count = z.int().nonnegative()
+const fileSizeIssue = z.strictObject({ issue: z.enum(['cad-too-large', 'pdf-too-large']) })
 const summary = z.strictObject({
   dimensions: count, conflicts: count, pending: count, views: count,
-  incomplete: z.boolean(), panel: z.enum(['dimensions', 'views', 'none', 'flange', 'scale', 'pair']), canRebuild: z.literal(true).optional(),
-  groupCount: z.int().min(2).max(8).optional(),
-}).refine(({ dimensions, conflicts, pending, views, panel, canRebuild, groupCount, incomplete }) => {
+  incomplete: z.boolean(), panel: z.enum(['dimensions', 'views', 'none', 'flange', 'scale', 'pair', 'balloons']), canRebuild: z.literal(true).optional(),
+  groupCount: z.int().min(2).max(8).optional(), connectionDraft: z.literal(true).optional(),
+}).refine(({ dimensions, conflicts, pending, views, panel, canRebuild, groupCount, incomplete, connectionDraft }) => {
   if (pending > dimensions || conflicts > dimensions) return false
   if (groupCount && (panel !== 'flange' || incomplete)) return false
-  if (panel === 'pair') return !conflicts && !pending && !views && !canRebuild
+  if (connectionDraft) return ['none', 'pair', 'balloons'].includes(panel) &&
+    !incomplete && !conflicts && !pending && !views && !canRebuild
+  if (panel === 'pair' || panel === 'balloons') return !conflicts && !pending && !views && !canRebuild
   if (panel === 'scale') return !dimensions && !views && !canRebuild && !incomplete
   if (panel === 'dimensions') return dimensions > 0
   if (panel === 'flange') return canRebuild && !conflicts && !pending && !views
@@ -175,7 +178,8 @@ function rebuildRequest(digest: string, changes: Revision['changes']) {
   if (value.success) return { digest, change: { [key]: value.data }, target }
 }
 
-async function reviewUpload(digest: string, changes: Revision['changes'] | { pdfDigest: string }, signal: AbortSignal, sessionId: string) {
+async function reviewUpload(digest: string, changes: Revision['changes'] | { pdfDigest: string },
+  signal: AbortSignal, sessionId: string, balloons = false) {
   const paired = 'pdfDigest' in changes
   const retry = paired ? '外图审阅未完成，请核对两份原图后重试。禁止出图或套用最近版本。'
     : '外图审阅未完成，请核对原图版次和孔组后重试。禁止套用最近版本。'
@@ -185,25 +189,37 @@ async function reviewUpload(digest: string, changes: Revision['changes'] | { pdf
     const input = paired ? JSON.stringify({ digest, pdfDigest: changes.pdfDigest }) : request ? JSON.stringify(request) : digest
     const raw = await requestLocalCad(input, signal, sessionId, 'review-upload')
     signal.throwIfAborted()
-    const data = summary.parse(parseJson(raw))
+    const result = parseJson(raw)
+    const issue = fileSizeIssue.safeParse(result).data?.issue
+    if (issue === 'cad-too-large') return 'DWG 或 DXF 超过 128 MiB，请精简图纸后重新上传。禁止出图或套用最近版本。'
+    if (issue === 'pdf-too-large') return paired
+      ? '配套 PDF 超过 32 MiB，可先单独审阅 CAD，或压缩 PDF 后重新上传两份原图。禁止出图或套用最近版本。' : retry
+    const data = summary.parse(result)
     const { dimensions, conflicts, pending, views, incomplete, panel, canRebuild, groupCount } = data
     const section = request && ('thickness' in request.change || 'fullSection' in request.change)
     if (section && canRebuild && (panel !== 'flange' || incomplete)) return retry
     if (!paired && panel === 'pair') return retry
-    if ((canRebuild && !request) || (request?.target && !groupCount && panel !== 'scale')) return retry
+    // 只读审阅不返回重建孔组数，指定孔组时仍可核对原图。
+    if (canRebuild && (!request || (request.target && !groupCount))) return retry
     if (panel === 'scale') {
       return '原图使用分解标注。请打开“原图审阅”核对法兰比例、外径、孔径与分度圆。有侧视图时另核对厚度、凸台直径和高度。换算值仅供比对，禁止直接改图或用于检验。'
     }
-    const counts = `尺寸 ${dimensions} 项，冲突 ${conflicts} 项，待核对 ${pending} 项，跨视图候选 ${views} 项。`
+    const counts = panel === 'balloons' && !dimensions ? '已识别可标泡的图面读数。'
+      : `尺寸 ${dimensions} 项，冲突 ${conflicts} 项，待核对 ${pending} 项，跨视图候选 ${views} 项。`
     const entry = panel === 'dimensions' ? '尺寸冲突确认' : '原图审阅'
-    if (paired) {
-      const guide = panel === 'none' ? '证据不足，请核对两份原图。'
-        : '请引导用户打开“' + entry + '”对照两份图纸的图签，核对图号、版次和尺寸。'
-      return '仅作只读审阅，禁止生成图纸、套用最近版本或声称核对完成。' + counts + guide +
-        (incomplete ? '图纸读取不完整。' : '')
-    }
+    const connection = data.connectionDraft
+      ? '如需改孔，请引导用户进入「原图审阅 → 从连接端新建法兰」，先确认 D2 是否为中心孔直径，选「其他直径」时填写实际中心孔直径。'
+        + '核对首孔和编号方向，点「确认均布通孔并生成首版」，生成独立参数化首版后再改孔。本轮禁止宣称改孔成功。' : ''
+    if (paired) return pairedReminder(data, counts, connection, balloons)
     const message = '未唯一匹配当前会话的法兰版本。仅作只读审阅，禁止套用最近版本、宣称出图或人工核对完成。'
-    const action = panel === 'dimensions' || panel === 'views' ? '请引导用户打开“' + entry + '”。' : ''
+    if (connection) {
+      const group = changes.target && groupHint(changes.target)
+      const intent = group ? `用户指定“${group}”。连接端仅支持单圈孔，请先核对目标孔组，禁止自动套用。` : ''
+      return message + counts + intent + connection + (panel === 'balloons' ? balloonGuide : '')
+    }
+    const action = panel === 'balloons'
+      ? balloonGuide + '如需改版，请回到原会话，上传该会话生成的法兰 DWG 并说明改动。仅有外图时，可核对尺寸后按完整参数新绘法兰。'
+      : panel === 'dimensions' || panel === 'views' ? '请引导用户打开“' + entry + '”。' : ''
     if (section && canRebuild) {
       const groups = groupCount ? '逐组确认 ' + String(groupCount) + ' 组孔均为均布通孔' : '确认原图孔组为均布通孔'
       const thickness = request.change.thickness === undefined ? '填写法兰厚度（mm），禁止猜测厚度'
@@ -227,7 +243,9 @@ async function reviewUpload(digest: string, changes: Revision['changes'] | { pdf
 export async function revisionParent(session: Session, request: DrawingRequest,
   signal: AbortSignal, current: () => boolean): Promise<Parent | undefined> {
   if (request.route === 'pair-review') {
-    if (request.pair && current()) request.message = await reviewUpload(request.pair.digest, request.pair, signal, session.id)
+    if (request.pair && current()) {
+      request.message = await reviewUpload(request.pair.digest, request.pair, signal, session.id, request.balloons)
+    }
     return
   }
   if (request.route === 'stem-revision') return savedDrawing(session, '阀杆')

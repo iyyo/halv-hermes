@@ -333,6 +333,13 @@ export class SessionInputShell implements SessionInput {
     this.commandRestore = undefined
   }
 
+  /** Append a suggested prompt as a new paragraph, preserving draft references and quotes. */
+  appendPrompt(text: string): void {
+    if (!this.sessionAcceptsInsertion()) return
+    const end = this.projection.detectText.length
+    if (this.actions.insertText(end === 0 ? text : '\n' + text, { start: end, end, draftRev: this.rev })) this.focus()
+  }
+
   /** Current semantic document, stable until its content revision changes. */
   get draftSnapshot(): DraftSnapshot {
     if (this.draftSnapshotCache?.revision === this.rev) return this.draftSnapshotCache.value

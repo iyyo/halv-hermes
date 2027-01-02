@@ -239,7 +239,7 @@ export function SidebarRoot({
       && event.clientY >= rect.top && event.clientY < rect.bottom)
   }
 
-  const buildVersion = localBuildVersion()
+  const buildVersion = (window as Window & { readonly __HALV_CAD_VERSION__?: string }).__HALV_CAD_VERSION__ ?? localBuildVersion()
   // The local-build fallbacks copy the badge text; the brand button below
   // skips New Session for clicks inside them. The click still bubbles, so
   // document-level outside-click listeners see it.
@@ -259,7 +259,7 @@ export function SidebarRoot({
   }
 
   const darwinDesktop = isDarwinDesktop()
-  const desktopBrand = '__HALV_CAD_DESKTOP__' in window ? 'HALV CAD' : undefined
+  const desktopBrand = document.documentElement.dataset.halvProduct
   const localBrandName = desktopBrand ?? t('brand.localBuild')
   // Rail resting state is the whale mark; hovering swaps in the panel icon
   // (the expand affordance, figma sidebar-hover flow). Expanded it is a plain
@@ -319,7 +319,7 @@ export function SidebarRoot({
         {wide && (() => {
           const identity = (
             <span className={css.brandIdentity} aria-hidden="true">
-              {desktopBrand === undefined && <span className={css.brandMark}>
+              {desktopBrand !== undefined ? <span data-halv-brand-mark="" aria-hidden="true" /> : <span className={css.brandMark}>
                 {renderSlot('sidebar.brand.mark', { size: 24 }, {
                   fallback: buildVersion === undefined
                     ? <FishLogo size={24} />

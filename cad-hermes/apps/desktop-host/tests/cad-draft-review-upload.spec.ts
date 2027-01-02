@@ -78,6 +78,7 @@ it.each([
   ['检查图号和版次', [dxf, pdf], views, '原图审阅'],
   ['请帮我比对一下 PDF 和 DWG 的尺寸。', [pdf, file], { ...pair, dimensions: 0, panel: 'scale' }, '核对法兰比例'],
   ['核对两张图纸', [file, pdf], { ...pair, panel: 'none' }, '证据不足'],
+  ['核对两张图纸', [file, pdf], { issue: 'pdf-too-large' }, '可先单独审阅 CAD'],
   ['核对图签', [pdf, file], { ...pair, incomplete: true }, '读取不完整'],
 ] as const)('双图只读审阅仅发送两份摘要，按面板引导：%s', async (command, files, receipt, expected) => {
   const { step, deny, restrict, session, controller } = route(command, [...files])
@@ -271,6 +272,7 @@ it.each([
   [dimensions, '尺寸冲突确认', '原图审阅'],
   [views, '原图审阅', '尺寸冲突确认'],
   [{ ...views, views: 0, panel: 'none' }, '核对原图版次和孔组', '原图审阅'],
+  [{ ...views, views: 0, panel: 'balloons' }, '核对原图尺寸和测点', '尺寸冲突确认'],
   [{ ...dimensions, incomplete: true }, '尺寸冲突确认', '原图审阅'],
 ] as const)('依照审阅回执提示准确入口 %#，并发及重复 pre-step 仅审阅一次', async (report, expected, absent) => {
   const { step, deny, controller, session, restrict } = route()

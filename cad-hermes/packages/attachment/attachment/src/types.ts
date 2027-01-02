@@ -21,6 +21,8 @@ export interface ImageAttachmentRef {
   height: number
   /** Optional display name stripped of local path information. */
   name?: string
+  /** Verbatim upload retained locally by a Host that needs the pre-normalization bytes. */
+  originalFile?: Readonly<FileAttachmentRef>
   /**
    * Input dimensions after applying EXIF orientation and before normalization
    * scaling. Present only when normalization reduced the image.

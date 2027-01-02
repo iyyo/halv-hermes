@@ -101,7 +101,7 @@ class SkillPackagesTest
             assertEquals(List.of("halv_parametric_modeling"), model.runtime().tools());
             service.importZip(modelingZip, List.of(new SkillPackages.Selection("SKILL.md", model.skillId(),
                 model.version(), model.name(), model.minClientVersion(), model.runtime().tools())));
-            var controller = new SkillPackageController(service, new DesktopKeys(jdbc, null) {
+            var controller = new SkillPackageController(service, new SkillGroups(jdbc, service), new DesktopKeys(jdbc, null) {
                 @Override
                 public boolean accepts(String key, String device)
                 {

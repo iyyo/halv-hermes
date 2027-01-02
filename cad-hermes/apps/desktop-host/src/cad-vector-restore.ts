@@ -13,6 +13,19 @@ import { requestLocalCad } from './cad-local-request.ts'
 
 export const cadVectorRestoreToolName = 'halv_restore_cad_pdf'
 const run = promisify(execFile)
+const mib = 1024 * 1024
+
+function oversizedPdfHint(ctx: Context, bytes: number) {
+  // halv_read_cad_pdf 按整份附件检查 Office Kit 的输入上限，页图大小另行校验。
+  const office = [...(ctx.get('loader')?.entries() ?? [])].find(entry => entry.options.id === 'office-kit')
+  const config = z.object({ maxInputBytes: z.int().positive() }).safeParse(office?.fiber?.effectiveConfig)
+  const choices: string[] = []
+  if (bytes <= 32 * mib) choices.push('在会话中点「生成气泡图」进行原图标泡')
+  if (!office?.disabled && config.success && bytes <= config.data.maxInputBytes) choices.push('使用 halv_read_cad_pdf 逐页识读')
+  const alternatives = choices.length ? '可' + choices.join('，或') + '。' : ''
+  return '此 PDF 超过整页矢量还原的 1 MiB 上限。' + alternatives
+    + '如需还原，请按页拆分或压缩为 1 MiB 以内的单页矢量 PDF 后重新上传。'
+}
 
 const readbackReport = z.object({
   modelEntities: z.number().int().positive(),
@@ -31,13 +44,13 @@ export function vectorSummary(report: unknown, calibrated: boolean): string {
 }
 
 /** Select the current turn's only PDF, or a uniquely named historical upload when specified. */
-export function selectDrawingPdf(session: Agent['session'], name?: string, digest?: string): FileAttachmentRef {
+export async function selectDrawingPdf(session: Agent['session'], name?: string, digest?: string): Promise<FileAttachmentRef> {
   if ((name && !/\.pdf$/iu.test(name)) || (digest && !/^[a-f0-9]{8}$/iu.test(digest))) {
     throw new ToolArgsError(['请使用会话中 PDF 的原始文件名和附件标识中的八位摘要。'])
   }
   const all = new Map<string, FileAttachmentRef>()
   const current = new Map<string, FileAttachmentRef>()
-  for (const event of session.snapshotEvents()) {
+  for (const event of await session.readEvents()) {
     if (event.type === 'turn/start') current.clear()
     if (event.type !== 'user/message' && event.type !== 'agent/inbox/spliced') continue
     const messages = event.type === 'user/message' ? [event.data] : event.data.inserted
@@ -63,7 +76,7 @@ export function selectDrawingPdf(session: Agent['session'], name?: string, diges
 
 /** Restore the selected sheet, then report only the checks completed on its DWG readback. */
 export function registerCadVectorRestore(ctx: Context): void {
-  ctx.inject(['attachments', 'tools', 'workspaceFiles'], scope => {
+  ctx.inject(['attachments', 'tools', 'workspaceFiles'], (scope) => {
     scope.effect(() => scope.tools.register(defineTool({
       name: cadVectorRestoreToolName,
       description: '用户要求把 PDF 图纸还原、照图转成 CAD/DWG 或交付可编辑图纸时首选此工具。当前轮只有一份 PDF 时省略参数即可，无需用户选技能。当前轮没有附件时不得猜历史文件。多份 PDF 时按用户指定的文件名选择。同名文件使用附件摘要区分。工具不支持的 PDF 再调用 halv_read_cad_pdf 识读。按实际回读范围说明校验结果，纸面比例不能冒充模型工程尺寸。',
@@ -78,8 +91,9 @@ export function registerCadVectorRestore(ctx: Context): void {
       },
       async execute({ name, digest }, { agent, signal }) {
         if (!agent) throw new ToolContextUnavailableError('请在图纸所在会话中操作。')
-        const reference = selectDrawingPdf(agent.session, name, digest)
-        if (reference.bytes > 1024 * 1024) throw new ToolArgsError(['当前矢量还原支持 1 MiB 以内的 PDF，较大图纸可先使用 halv_read_cad_pdf 逐页识读。'])
+        const reference = await selectDrawingPdf(agent.session, name, digest)
+        signal.throwIfAborted()
+        if (reference.bytes > mib) throw new ToolArgsError([oversizedPdfHint(scope, reference.bytes)])
         const root = await requestLocalCad('', signal, agent.session.id, 'output-root')
           .catch((error: unknown) => {
             throw new ToolContextUnavailableError(error instanceof Error ? error.message : '读取图纸保存位置失败。', { cause: error })
@@ -114,7 +128,7 @@ export function registerCadVectorRestore(ctx: Context): void {
           await writeFile(source, Buffer.concat(chunks), { flag: 'wx', signal })
           stage = '解析 PDF 矢量'
           const conversion = await run(python, [join(scripts, 'restore_vector_sheet.py'), source, dxf], options)
-          const result = JSON.parse(conversion.stdout)
+          const result = z.object({ mode: z.enum(['unsupported', 'sheet', 'calibrated']) }).parse(JSON.parse(conversion.stdout))
           if (result.mode === 'unsupported') {
             throw new ToolArgsError(['此 PDF 暂不支持整页矢量转换。请直接用 halv_read_cad_pdf 读取原附件，识别尺寸和可重绘范围；无法核实的比例请向用户确认。'])
           }

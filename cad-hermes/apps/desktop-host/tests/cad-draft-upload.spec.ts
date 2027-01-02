@@ -88,6 +88,17 @@ it('未命中后按当前会话摘要和孔数目标只读审阅，后续改孔�
   expect(saved.size).toBe(1)
 })
 
+it.each([['G2孔径改为8', 4], ['第二组孔数改为6', 0], ['孔数改为6', 0]] as const)(
+  '仅有标泡入口时保留只读操作并说明改版条件：%s', async (command, dimensions) => {
+    const { submit, saved, latest } = await withRecent()
+    const receipt = { dimensions, conflicts: 0, pending: 0, views: 0, panel: 'balloons', incomplete: false }
+    vi.mocked(requestLocalCad).mockResolvedValueOnce('null').mockResolvedValueOnce(JSON.stringify(receipt))
+    const { reminder } = await submit([file(), text(command)], draw(latest))
+    expect(reminder).toMatch(/原图审阅.*生成气泡图.*原会话.*法兰 DWG/u)
+    expect(reminder).not.toMatch(/审阅未完成|法兰端视图重建|尺寸冲突确认|尺寸 0 项/u)
+    expect(saved.size).toBe(1)
+  })
+
 async function pendingGroup() {
   const chat = await conversation()
   const { submit, saved } = chat

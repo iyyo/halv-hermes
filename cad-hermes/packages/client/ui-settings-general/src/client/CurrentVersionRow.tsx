@@ -35,7 +35,8 @@ export function CurrentVersionRow({ t, useChannel, unlock }: CurrentVersionRowPr
     if (unlock === undefined) return
     void unlock()
   }, [unlock])
-  const version = process.env.DSH_CLIENT_VERSION
+  const desktop = globalThis as { readonly __HALV_CAD_VERSION__?: string }
+  const version = desktop.__HALV_CAD_VERSION__ ?? process.env.DSH_CLIENT_VERSION
   if (version === undefined) return null
   const state = snapshot.state
   const canUnlock = unlock !== undefined

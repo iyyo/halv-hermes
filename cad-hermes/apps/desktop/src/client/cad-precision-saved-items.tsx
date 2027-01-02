@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useRef, useState, type RefObject } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 import fields from '@deepseek-ai/dsh-client-ui-primitives/src/client/settings-form/fields.module.css'
 import { precisionReview, type InspectionPosition, type PrecisionItem, type PrecisionReview } from '../cad-precision-contract.ts'
@@ -6,13 +6,18 @@ import type { InspectionOperation } from './cad-precision-inspection.tsx'
 import { PrecisionSheetPreview } from './cad-precision-sheet-preview.tsx'
 import { restoreReviewApi } from './cad-restore-review-types.ts'
 
-type Props = {
-  sessionId: string
+type SavedProps = {
   review: PrecisionReview
   zh: boolean
   disabled: boolean
   selected: string
   onSelect: (id: string) => void
+  preview: RefObject<HTMLDivElement | null>
+}
+
+type PreviewProps = SavedProps & {
+  sessionId: string
+  run: (operation: InspectionOperation) => Promise<boolean>
   onEdit: () => void
   onIssues: (revision: number, ids: string[]) => void
   onLoading: (loading: boolean) => void
@@ -22,11 +27,17 @@ function signed(value: number) {
   return value > 0 ? '+' + String(value) : String(value)
 }
 
+function scrollToPreview(preview: SavedProps['preview'], block: ScrollLogicalPosition) {
+  if (typeof Element.prototype.scrollIntoView === 'function') {
+    preview.current?.scrollIntoView({ block })
+  }
+}
+
 function SavedItem({ item, number, selected, onSelect, disabled, zh, units, diameter }: {
   item: PrecisionItem
   number: number
   selected: boolean
-  onSelect: Props['onSelect']
+  onSelect: SavedProps['onSelect']
   disabled: boolean
   zh: boolean
   units: string
@@ -42,17 +53,18 @@ function SavedItem({ item, number, selected, onSelect, disabled, zh, units, diam
   </div>
 }
 
-/** The preview and list refer to saved rows, even while another circle has pending edits. */
-export function PrecisionSavedItems({ choices, run, ...props }: Props & {
-  run: (operation: InspectionOperation) => Promise<boolean>
-  choices: { id: string; diameter: number; blocked: string | undefined }[]
-}) {
-  const { review, selected, onSelect, zh, disabled } = props
-  const items = review.inspectionItems ?? []
-  const [open, setOpen] = useState(false)
+/** @param props Current saved rows and review actions. @returns The preview with position editing for this revision. */
+export function PrecisionSavedPreview({ run, preview, onIssues, ...props }: PreviewProps) {
+  const { review, zh, disabled, sessionId } = props
   const [failed, setFailed] = useState(false)
-  const { sessionId } = props
   const { jobId, revision } = review
+  const firstView = useRef(true)
+  const showSheet = useCallback((version: number, ids: string[]) => {
+    onIssues(version, ids)
+    if (!firstView.current) return
+    firstView.current = false
+    scrollToPreview(preview, 'start')
+  }, [onIssues, preview])
   const onPosition = useCallback(async (id: string, position: InspectionPosition | null) => {
     if (disabled) return false
     setFailed(false)
@@ -68,26 +80,24 @@ export function PrecisionSavedItems({ choices, run, ...props }: Props & {
     setFailed(!accepted)
     return accepted
   }, [disabled, run, sessionId, jobId, revision])
-  const preview = useRef<HTMLDivElement>(null)
-  const selectRow = useCallback((id: string) => {
-    onSelect(id)
-    preview.current?.scrollIntoView({ block: 'nearest' })
-  }, [onSelect])
-  const toggle = useCallback(() => {
-    if (!open && items[0] && !items.some(item => item.id === selected)) onSelect(items[0].id)
-    setOpen(!open)
-  }, [open, items, selected, onSelect])
-  const available = items.length > 0 && items.every(item => choices.some(entry => entry.id === item.id && !entry.blocked))
-  return <>
-    <div className="halv-restore-toolbar">
-      <span className={fields.label}>{zh ? '已保存检验特性' : 'Saved features'} · {items.length}</span>
-      {available && <Button size="sm" variant="outline" disabled={disabled} aria-expanded={open} onClick={toggle}>
-        {open ? (zh ? '收起气泡图' : 'Hide balloons') : (zh ? '预览气泡图' : 'Preview balloons')}
-      </Button>}
-    </div>
+  return <div ref={preview}>
     {failed && <p role="alert" className={fields.invalid}>{zh
       ? '气泡位置保存失败，请刷新核对后重试。' : 'Could not save the balloon position. Refresh and retry.'}</p>}
-    {available && open && <div ref={preview}><PrecisionSheetPreview {...props} run={run} onPosition={onPosition} /></div>}
+    <PrecisionSheetPreview {...props} run={run} onPosition={onPosition} onIssues={showSheet} />
+  </div>
+}
+
+/** @param props Saved values and source choices. @returns Rows linked to the active preview. */
+export function PrecisionSavedItems({ review, selected, onSelect, zh, disabled, choices, preview }: SavedProps & {
+  choices: { id: string; diameter: number }[]
+}) {
+  const items = review.inspectionItems ?? []
+  const selectRow = useCallback((id: string) => {
+    onSelect(id)
+    scrollToPreview(preview, 'nearest')
+  }, [onSelect, preview])
+  return <>
+    <span className={fields.label}>{zh ? '已保存检验特性' : 'Saved features'} · {items.length}</span>
     {items.map((item, index) => <SavedItem key={item.id} item={item} number={review.inspectionNumbers?.[item.id] ?? index + 1}
       selected={item.id === selected} onSelect={selectRow} disabled={disabled} zh={zh} units={review.units}
       diameter={choices.find(entry => entry.id === item.id)?.diameter} />)}

@@ -1,7 +1,8 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, expect, it, vi } from 'vitest'
 
-const commands = vi.hoisted(() => ({ run: vi.fn(), spawn: vi.fn() }))
+type RunCommand = (file: string, args: string[], options: { env: NodeJS.ProcessEnv }) => Promise<{ stdout: string }>
+const commands = vi.hoisted(() => ({ run: vi.fn<RunCommand>(), spawn: vi.fn() }))
 vi.mock('node:child_process', () => ({
   execFile: Object.assign(vi.fn(), { [Symbol.for('nodejs.util.promisify.custom')]: commands.run }),
   spawn: commands.spawn,
@@ -18,8 +19,10 @@ it.skipIf(process.platform !== 'win32')('opens in the running 2019 instance with
   await openDownloadedCad('C:\\图纸\\valve.dwg')
   expect(commands.spawn).not.toHaveBeenCalled()
   const [, args, options] = commands.run.mock.calls[0]!
-  const script = Buffer.from(args.at(-1), 'base64').toString('utf16le')
+  const script = Buffer.from(args.at(-1)!, 'base64').toString('utf16le')
   expect(script).toContain("GetActiveObject('AutoCAD.Application.23')")
+  expect(script).toContain("GetActiveObject('AutoCAD.Application.26')")
+  expect(script).toContain("@('23.0', '26.0')")
   expect(script).toContain('$cad.Documents.Open($path)')
   expect(script).not.toContain('New-Object -ComObject')
   expect(options.env.HALV_CAD_OPEN_FILE).toBe('C:\\图纸\\valve.dwg')

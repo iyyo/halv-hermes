@@ -8,6 +8,7 @@ import { auditAnnotations } from './cad-audit-annotations.ts'
 import { auditBalloonCandidates } from './cad-audit-balloons.ts'
 import { auditCandidateLinks, stemNoteId } from './cad-audit-links.ts'
 import { auditOverlap } from './cad-audit-overlap.ts'
+import { auditPdf } from './cad-audit-pdf.ts'
 import { auditStem } from './cad-audit-stem.ts'
 import { readFeatureSheet } from './cad-feature-sheet.ts'
 import { checkPatternViews } from './cad-flange-inspection-groups.ts'
@@ -200,7 +201,7 @@ async function recheck(active: string, path: string, digest: string, stem: Snaps
  * @returns Saved findings, a local review of an archived rule, or a read-only check of the same DWG.
  */
 export async function readDrawingAudit(input: unknown, store: Pick<CadLocalResultStore, 'read'>,
-  active: string): Promise<DrawingAudit> {
+  active: string, drawingScript?: string): Promise<DrawingAudit> {
   const { sessionId, jobId, action } = request.parse(input)
   const files = await store.read(sessionId, jobId)
   if (files?.jobId !== jobId || !files.featureHash || !canReviewDrawing(files)) {
@@ -244,17 +245,20 @@ export async function readDrawingAudit(input: unknown, store: Pick<CadLocalResul
   const archived = action === 'audit-read' && !files.auditSummary && raw === undefined
   const { status, version } = archived ? { status: 'unavailable', version: '未运行' } : header.parse(raw)
   const identity = { jobId, name, version }
-  if (status === 'unavailable' && (!localNotes.length || action === 'audit-recheck')) {
+  const notes: string[] = []
+  const pdfIssues = drawingScript ? await auditPdf(files, snapshot, drawingScript, notes) : []
+  if (status === 'unavailable' && ((!localNotes.length && !pdfIssues.length && !notes.length) || action === 'audit-recheck')) {
     return { ...identity, ...empty, notes: [], issues: [] }
   }
   const names = inspectionLabels(snapshot)
   const patternIssues = flangeReferences(snapshot, names)
   const local = [
     ...patternIssues, ...inspectionIssues(snapshot, names), ...auditStem(snapshot), ...squares, ...auditAnnotations(snapshot, design),
-    ...outlineIssues(snapshot), ...auditOverlap(snapshot),
+    ...outlineIssues(snapshot), ...auditOverlap(snapshot), ...pdfIssues,
   ]
-  const notes: string[] = []
-  if (local.length) notes.push(`图纸特性和轮廓有 ${local.length} 项待核对。`)
+  const geometryCount = local.length - pdfIssues.length
+  if (geometryCount) notes.push(`图纸特性和轮廓有 ${geometryCount} 项待核对。`)
+  if (pdfIssues.length) notes.push(`本版 PDF 有 ${pdfIssues.length} 项待核对。`)
   if (status === 'unavailable') {
     notes.push(...localNotes)
     return { ...identity, ...empty, localOnly: true, dimensions: snapshot.readback.dimensions.length, notes, issues: local }

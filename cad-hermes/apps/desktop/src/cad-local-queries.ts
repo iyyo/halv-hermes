@@ -5,12 +5,14 @@ import { z } from 'zod'
 
 export type MatchFlange = CadLocalResultStore['matchFlange']
 
-const attachment = z.strictObject({ digest: z.string().regex(/^[a-f0-9]{64}$/u), turn: z.int().nonnegative() })
+const hash = z.string().regex(/^[a-f0-9]{64}$/u)
+const attachment = z.strictObject({ digest: hash, turn: z.int().nonnegative(), pdfDigest: hash.optional() })
+  .refine(source => source.digest !== source.pdfDigest)
 
 async function resolveReview(input: unknown, session: string, parent: UploadReview['parent']) {
-  if (!parent || typeof input !== 'string' || input.length > 160) throw new Error('无法核对原图。')
-  const { digest, turn } = attachment.parse(JSON.parse(input))
-  return parent(session, digest, turn)
+  if (!parent || typeof input !== 'string' || input.length > 208) throw new Error('无法核对原图。')
+  const { digest, turn, pdfDigest } = attachment.parse(JSON.parse(input))
+  return pdfDigest === undefined ? parent(session, digest, turn) : parent(session, digest, turn, pdfDigest)
 }
 
 export function localCadQuery(message: object, root: DrawingRoot, sessionId: string,

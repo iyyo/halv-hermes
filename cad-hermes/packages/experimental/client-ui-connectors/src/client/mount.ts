@@ -21,17 +21,27 @@ const TAB = 'connectors'
 /** The add action's id in `connectors.actions`. */
 const ADD_SERVER = 'add-server'
 
-/** Services the tab and its state reads need. */
-export const inject = ['slots', 'locale', 'remote', 'remote.pluginManager']
+/** Only the gateway owns the lifetime of the generated Remote. */
+export const inject = ['remote']
 
 /**
- * Contribute the Connectors tab and follow the Host's bundle changes, then mount the `connectors` Remote and add the
- * custom servers section with its add action once the manager's Remote exists.
+ * Mount the `connectors` Remote and contribute the tab while its UI and manager services are available.
  * @param ctx - the browser plugin context.
  * @param contribution - the generated `connectors` Remote definitions.
  * @returns the disposer that withdraws the section and its add action before their Remote.
  */
 export async function mountConnectors(ctx: ClientContext, contribution: TypertRemoteContribution): Promise<() => Promise<void>> {
+  // Withdrawing pluginManager waits for its consumers. Unmounting connectors in
+  // that callback would enqueue behind the same gateway operation and deadlock.
+  const unmountRemote = await ctx.remote.$mount(contribution)
+  const tab = await ctx.inject(['slots', 'locale', 'remote.pluginManager'], mountTab)
+  return async () => {
+    await tab.dispose()
+    await unmountRemote()
+  }
+}
+
+function mountTab(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'connectors: dictionaries')
   const controller = new ConnectorsController(ctx)
   ctx.effect(() => () => { controller.dispose() }, 'connectors: controller')
@@ -48,9 +58,8 @@ export async function mountConnectors(ctx: ClientContext, contribution: TypertRe
     name: 'plugins.tab', id: TAB, label: () => t('title'), locale: NS, inject: () => face,
     children: { 'connectors.actions': { kind: 'list', scope: 'root' }, 'connectors.custom': { kind: 'single', scope: 'root' } },
   }, ConnectorsTab))
-  const unmountRemote = await ctx.remote.$mount(contribution)
   // A profile without the MCP manager keeps the tab without the section and its add action.
-  const custom = ctx.inject(['remote.connectors', 'remote.mcpManager'], (scope) => {
+  ctx.inject(['remote.connectors', 'remote.mcpManager'], (scope) => {
     const servers = new CustomServersController(scope)
     scope.effect(() => async () => { await servers.dispose() }, 'connectors: custom servers')
     const section = servers.face()
@@ -61,8 +70,4 @@ export async function mountConnectors(ctx: ClientContext, contribution: TypertRe
       name: 'connectors.actions', id: ADD_SERVER, locale: NS, inject: () => section,
     }, AddServerAction))
   })
-  return async () => {
-    await custom.dispose()
-    await unmountRemote()
-  }
 }

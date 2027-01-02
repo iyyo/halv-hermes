@@ -6,6 +6,7 @@ import { logCadRequest } from './cad-request-log.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { z } from 'zod'
+import { CAD_PRODUCT } from './cad-brand.ts'
 
 const execFileAsync = promisify(execFile)
 let deviceFingerprint: Promise<string> | undefined
@@ -40,12 +41,12 @@ export function feedbackDraftOwner() {
 
 /** Return the active desktop credential for the private Host IPC handoff. */
 export async function cadManagementAccess(): Promise<CadManagementAccess> {
-  if (!activeKey || managementOrigin === undefined) throw new CadActivationRejected('请先激活 HALV CAD')
+  if (!activeKey || managementOrigin === undefined) throw new CadActivationRejected(`请先激活 ${CAD_PRODUCT}`)
   return { origin: managementOrigin.origin, key: activeKey, device: await readWindowsDeviceFingerprint() }
 }
 
 function resolveOrigin(value: unknown, packaged: boolean): URL {
-  if (typeof value !== 'string' || !value) throw new Error('未配置 HALV CAD 管理服务地址')
+  if (typeof value !== 'string' || !value) throw new Error(`未配置 ${CAD_PRODUCT} 管理服务地址`)
   const url = new URL(value)
   const local = !packaged && url.protocol === 'http:' && url.hostname === '127.0.0.1'
   if ((!local && url.protocol !== 'https:') || url.username || url.password || url.search || url.hash || url.pathname !== '/') {
@@ -171,7 +172,7 @@ export async function authorizeCadDesktop(prompt: (activate: (key: string) => Pr
     if (error instanceof CadActivationRejected) { message = error.message; retry = undefined }
     else if (error instanceof CadManagementUnavailable || (error instanceof DOMException && error.name === 'TimeoutError') ||
       (error instanceof TypeError && error.cause instanceof Error)) {
-      message = '无法连接 HALV CAD 管理服务。请检查连接后重试。'
+      message = `无法连接 ${CAD_PRODUCT} 管理服务。请检查连接后重试。`
     }
     else if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
   }

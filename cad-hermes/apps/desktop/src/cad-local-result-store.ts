@@ -13,13 +13,18 @@ import { readFeatureSheet } from './cad-feature-sheet.ts'
 import { drawingInputHash } from './cad-drawing-replay.ts'
 import { validatedInspectionDrawing } from './cad-inspection-read.ts'
 
+const pdfBinding = z.object({
+  pdfPath: z.string().min(1).max(4096),
+  pdfHash: z.string().regex(/^[a-f0-9]{64}$/u),
+})
+
 const recordSchema = z.strictObject({
   version: z.literal(1),
   sessionId: z.string().min(1).max(256),
   reviewOrigin: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
   jobId: z.uuid(),
   dwgPath: z.string().min(1).max(4096),
-  pdfPath: z.string().min(1).max(4096).optional(),
+  ...pdfBinding.partial().shape,
   summary: z.string().min(1).max(2000),
   auditSummary: z.string().min(1).max(512).optional(),
   flange: flangeVersion.optional(),
@@ -36,6 +41,39 @@ const archiveSchema = z.strictObject({ version: z.literal(2), records: z.array(r
 type HistoricalDrawing = { dwgPath: string; pdfPath?: string | undefined; turn: number }
 type FlangeMatch = { jobId: string; flange: FlangeVersion }
 
+/** Only explicit parent links can carry an upload binding to the latest version. */
+function reviewChain(records: LocalCadResult[], latest: LocalCadResult, origin: string) {
+  const positions = new Map<string, number>()
+  // A duplicate ID cannot identify a unique parent, even if only one copy precedes the child.
+  for (const [index, { jobId }] of records.entries()) {
+    positions.set(jobId, positions.has(jobId) ? -1 : index)
+  }
+  const chain = [latest]
+  let version = latest
+  let index = records.length - 1
+  if (positions.get(latest.jobId) === -1) throw new Error('图版编号重复。')
+  while (!version.reviewOrigin) {
+    const parentId = version.flange?.parentId
+    const prior = parentId ? positions.get(parentId) : undefined
+    if (prior === undefined) {
+      // A broken link to a reviewed drawing must not authorize fallback to an older chat delivery.
+      if (records.some(item => item.reviewOrigin && item.flange?.drawingId === latest.flange?.drawingId)) {
+        throw new Error('审阅图版的父版缺失。')
+      }
+      return
+    }
+    const parent = records[prior]
+    if (prior < 0 || prior >= index || !parent?.flange || parent.flange.drawingId !== latest.flange?.drawingId) {
+      throw new Error('审阅图版的父版不匹配。')
+    }
+    chain.push(parent)
+    version = parent
+    index = prior
+  }
+  if (version.reviewOrigin !== origin) throw new Error('请重新核对原版。')
+  return chain
+}
+
 /** Derive the status from disk so an older revision never needs to be appended again. */
 export function pdfStatus(record: LocalCadResult, hasPdf: boolean) {
   const summary = hasPdf ? record.summary.replace(' PDF 导出失败，已保留 DWG。', '') : record.summary
@@ -46,7 +84,7 @@ export function pdfStatus(record: LocalCadResult, hasPdf: boolean) {
 /** Both new and restored revisions can show local evidence without a saved kernel report. */
 export function canReviewDrawing(record: LocalCadResult) {
   const { auditSummary, featureHash, flange, stem } = record
-  return Boolean(auditSummary || (featureHash && (flange?.recipe.flatness || flange?.recipe.position ||
+  return Boolean(auditSummary || (featureHash && ((flange && record.pdfHash) || flange?.recipe.flatness || flange?.recipe.position ||
     stem?.ruleScope || stem?.recipe.segments.some(segment => segment.thread))))
 }
 
@@ -121,19 +159,37 @@ export class CadLocalResultStore {
     return match && isDeepStrictEqual(saved, await this.#records(sessionId)) ? match : null
   }
 
-  /** Prefer a panel delivery only when it is still the latest drawing for this exact upload. */
-  async reviewParent(sessionId: string, origin: string): Promise<FlangeMatch | null> {
-    const latest = this.current(sessionId) ?? (await this.#records(sessionId)).at(-1)
-    if (!latest?.reviewOrigin) return null
-    const { jobId, flange, featureHash, inputHash } = latest
-    if (latest.reviewOrigin !== origin || !flange || !featureHash || !inputHash) throw new Error('请重新核对原版。')
-    const dwgPath = await validateLocalDwg(this.drawingsRoot, latest.dwgPath)
+  async #verifyReviewVersion(record: LocalCadResult) {
+    const { jobId, flange, featureHash, inputHash } = record
+    if (!flange || record.stem || !featureHash || !inputHash) throw new Error('请重新核对原版。')
+    const dwgPath = await validateLocalDwg(this.drawingsRoot, record.dwgPath)
     const snapshot = await readFeatureSheet({ dwgPath, jobId, flange, featureHash })
     if (!snapshot.readback || drawingInputHash(snapshot.drawing, { flange }) !== inputHash) throw new Error('重建图版已变化。')
     validatedInspectionDrawing(snapshot)
-    const current = this.current(sessionId) ?? (await this.#records(sessionId)).at(-1)
-    if (!isDeepStrictEqual(current, latest)) throw new Error('会话图版已变化。')
-    return { jobId, flange }
+  }
+
+  /** Only the latest delivery can be returned, even when its upload was confirmed on an ancestor. */
+  async reviewParent(sessionId: string, origin: string): Promise<FlangeMatch | null> {
+    const cached = this.current(sessionId)
+    const saved = await this.#records(sessionId)
+    const persisted = saved.at(-1)
+    const latest = persisted ?? cached
+    if (!latest) return null
+    if (cached && persisted) {
+      const current = recordSchema.parse({ ...cached, sessionId, version: 1 })
+      if (JSON.stringify(current) !== JSON.stringify(persisted)) throw new Error('会话图版已变化。')
+    }
+    if (!latest.flange) {
+      if (latest.reviewOrigin) throw new Error('请重新核对原版。')
+      return null
+    }
+    const chain = reviewChain(saved, latest, origin)
+    if (!chain) return null
+    for (const record of chain.reverse()) await this.#verifyReviewVersion(record)
+    if (!isDeepStrictEqual(saved, await this.#records(sessionId)) || cached !== this.current(sessionId)) {
+      throw new Error('会话图版已变化。')
+    }
+    return { jobId: latest.jobId, flange: latest.flange }
   }
 
   /** Save a result after the writer has verified the DWG. */
@@ -146,6 +202,25 @@ export class CadLocalResultStore {
       const records = (await this.#records(sessionId)).filter(item => item.jobId !== record.jobId)
       records.push(record)
       await writeFileAtomic(path, JSON.stringify({ version: 2, records }), { mode: 0o600 })
+    })
+  }
+
+  /** Bind a retry in place so exporting a historical revision never makes it the latest. */
+  async bindPdf(sessionId: string, jobId: string, dwgPath: string, pdfPath: string, pdfHash: string): Promise<void> {
+    const binding = pdfBinding.parse({ pdfPath, pdfHash })
+    const update = (item: LocalCadResult) => ({ ...binding, summary: pdfStatus(item, true).summary || item.summary })
+    const path = this.#path(sessionId)
+    await withFileLock(path, async () => {
+      const records = await this.#records(sessionId)
+      const matches = records.filter(item => item.jobId === jobId)
+      const [record] = matches
+      if (matches.length !== 1 || !record || record.dwgPath !== dwgPath) throw new Error('图纸记录已变化，请重新核对。')
+      Object.assign(record, update(record))
+      await writeFileAtomic(path, JSON.stringify({ version: 2, records }), { mode: 0o600 })
+      const latest = this.current(sessionId)
+      if (latest?.jobId === jobId && latest.dwgPath === dwgPath) {
+        this.#latest.set(sessionId, { ...latest, ...update(latest) })
+      }
     })
   }
 
@@ -239,6 +314,7 @@ export class CadLocalResultStore {
         ...(record.flange && { flange: record.flange }),
         ...(record.stem && { stem: record.stem }),
         ...(record.featureHash && { featureHash: record.featureHash }),
+        ...(record.pdfHash && { pdfHash: record.pdfHash }),
         ...(record.inputHash && { inputHash: record.inputHash }), ...(pdfPath ? { pdfPath } : {}) }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined

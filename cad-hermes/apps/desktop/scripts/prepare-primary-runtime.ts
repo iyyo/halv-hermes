@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { downloadPrimaryRuntimeAsset, preparePrimaryRuntime as preparePayload, smokePrimaryRuntime as smokePayload, unpackPrimaryRuntimeWheel } from '../../../scripts/primary-runtime/prepare.ts'
 import { parsePrimaryRuntime, workspaceDependencyPaths } from '../../../packages/skill/tool-workspace-dependencies/src/index.ts'
 import { resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
+import { cadOperationsDwgDigests, prepareCadOperationsDwg, smokeCadOperationsDwg } from './prepare-cad-operations-dwg.ts'
 import { scrubWindowsSigningEnvironment } from './windows-sign.mjs'
 
 const cadWheels = [
@@ -15,6 +16,10 @@ const cadWheels = [
   ['https://files.pythonhosted.org/packages/43/ef/3575cacafe63d7d78b639e815bb3637cd0a66c6365efc5aed636a92cdb12/fonttools-4.69.1-py3-none-any.whl', '20e9dfac71694d9eeae48bb53c877bdf43b914794d69a769940728a1929cc835'],
   ['https://files.pythonhosted.org/packages/38/bb/d215ee7c73b61497b28a5503f9f53523f294fcc936762b7caf90e0c1c2b5/pyparsing-3.3.3-py3-none-any.whl', 'ece8c00a69cf01b45d0b1dedabb469c90d8caf996d4fda40f147627a122849a4'],
 ] as const
+
+const cadOperationsWheels = JSON.parse(readFileSync(
+  new URL('./cad-operations-wheels.json', import.meta.url), 'utf8',
+)) as Array<[name: string, version: string, url: string, sha256: string]>
 
 /**
  * Prepare Desktop resources for its selected packaging target.
@@ -33,11 +38,18 @@ export async function preparePrimaryRuntime(options: { deferSmoke?: boolean } = 
     for (const [url, digest] of cadWheels) {
       await unpackPrimaryRuntimeWheel(await downloadPrimaryRuntimeAsset(url, digest, paths.downloads), pythonPackages)
     }
-    const payloadDigest = createHash('sha256').update(JSON.stringify([manifest.payloadDigest, cadWheels])).digest('hex')
+    const operationsArchives = await Promise.all(cadOperationsWheels.map(([, , url, digest]) =>
+      downloadPrimaryRuntimeAsset(url, digest, paths.downloads)))
+    for (const archive of operationsArchives) await unpackPrimaryRuntimeWheel(archive, pythonPackages)
+    await prepareCadOperationsDwg(root, paths.downloads)
+    const payloadDigest = createHash('sha256').update(JSON.stringify([
+      manifest.payloadDigest, cadWheels, cadOperationsWheels, cadOperationsDwgDigests,
+    ])).digest('hex')
     writeFileSync(join(root, 'runtime.json'), `${JSON.stringify({
       ...manifest,
       payloadDigest,
-      pythonPackages: { ...manifest.pythonPackages, 'omnicad-skill': '1.3.0', ezdxf: '1.4.5', fonttools: '4.69.1', pyparsing: '3.3.3' },
+      pythonPackages: { ...manifest.pythonPackages, 'omnicad-skill': '1.3.0', ezdxf: '1.4.5', fonttools: '4.69.1', pyparsing: '3.3.3',
+        ...Object.fromEntries(cadOperationsWheels.map(([name, version]) => [name, version])) },
     }, undefined, 2)}\n`)
   }
   if (!options.deferSmoke) smokePrimaryRuntime(root)
@@ -56,6 +68,10 @@ export function smokePrimaryRuntime(root: string): void {
   smokePayload(root, scrubWindowsSigningEnvironment(process.env))
   if (manifest.platform === 'win32') {
     execFileSync(entries.python, ['-I', '-B', '-m', 'omnicad', '--help'], { stdio: 'ignore', timeout: 30_000 })
+    execFileSync(entries.python, ['-I', '-B', '-c',
+      'import fastapi, httpx2, manifold3d, matplotlib, reportlab; from cad_skill_core.mcp.stdio_server import serve_stdio'],
+    { stdio: 'inherit', timeout: 60_000, env: scrubWindowsSigningEnvironment(process.env) })
+    smokeCadOperationsDwg(root, entries.python)
   }
 }
 

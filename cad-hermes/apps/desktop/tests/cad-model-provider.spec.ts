@@ -31,7 +31,7 @@ it.each([
   { entries: [{ modelKey: 'cad', displayName: 'CAD' }, { modelKey: 'cad', displayName: 'CAD 2' }] },
 ])('rejects invalid managed catalog entries before starting the proxy', async ({ entries }) => {
   vi.mocked(requestCadManagement).mockResolvedValueOnce(Response.json({ code: 200, data: entries }))
-  await expect(startCadModelProvider(new URL('http://127.0.0.1:8080'))).rejects.toThrow(/HALV CAD/)
+  await expect(startCadModelProvider(new URL('http://127.0.0.1:8080'))).rejects.toThrow(/简栈 CAD/)
   vi.mocked(requestCadManagement).mockClear()
 })
 
@@ -71,7 +71,7 @@ it('publishes the managed model and forwards chat through the activated desktop 
 
     const unavailable = await fetch(endpoint, { method: 'POST', headers, body })
     expect(unavailable.status).toBe(502)
-    expect(await unavailable.json()).toEqual({ error: { message: '无法连接 HALV CAD 管理服务，请检查连接后重试。' } })
+    expect(await unavailable.json()).toEqual({ error: { message: '无法连接 简栈 CAD 管理服务，请检查连接后重试。' } })
   } finally {
     await provider.dispose()
   }

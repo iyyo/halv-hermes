@@ -119,9 +119,34 @@ it.each([
 it('uses native flags for audits, redlines, quantities and tile export', () => {
   const args = (operation: string, optionsJson: string) =>
     command(requestSchema.parse({ operation, optionsJson }), ['a.dwg', 'b.dwg'])
+  expect(args('stats', '{}')).toEqual(['measure', '--json', 'a.dwg'])
   expect(args('audit', '{"spec":true}')).toEqual(['audit', '--json', 'a.dwg', '--spec'])
   expect(args('measure', '{"xlsx":true}')).toEqual(['measure', '--json', 'a.dwg', '--xlsx', 'output.xlsx'])
   expect(args('diff', '{"pdf":true}')).toEqual(['diff', '--json', 'a.dwg', 'b.dwg', '--pdf', 'redline.pdf'])
   expect(args('measure', '{"csv-dir":true}')).toContain('--csv-dir')
   expect(args('render', '{"format":"geojson"}')).toContain('--tiles')
 })
+
+it('imports just the requested PDF page and requires the selected drawing format', async () => {
+  const file = join(root, 'output.pdf')
+  await writeFile(file, 'original')
+  const pick = vi.fn(async () => [file])
+  const input = JSON.stringify({ operation: 'import-pdf', optionsJson: '{"page":2,"format":"dwg"}' })
+  vi.mocked(runKernel).mockImplementationOnce(async (cwd, request, inputs) => {
+    expect(command(request, inputs)).toEqual([
+      'import-pdf', '--json', 'input-output.pdf', '--out', 'output.dwg', '--page', '2', '--mode', 'recover', '--scale', 'auto',
+    ])
+    await writeFile(join(cwd, 'output.dxf'), 'wrong format')
+    return { ok: true }
+  })
+  await expect(runMaiyulao(input, root, pick)).rejects.toThrow('可编辑图纸')
+  expect(pick).toHaveBeenCalledWith(expect.any(String), false, ['pdf'])
+  expect(await readdir(root)).toEqual(['output.pdf'])
+})
+
+it.each(['{"page":0}', '{"page":1.5}', '{"format":"../other"}', '{"out":"other.dwg"}'])(
+  'rejects unsafe PDF import options %s before opening the picker', async (optionsJson) => {
+    const pick = vi.fn()
+    await expect(runMaiyulao(JSON.stringify({ operation: 'import-pdf', optionsJson }), root, pick)).rejects.toThrow()
+    expect(pick).not.toHaveBeenCalled()
+  })

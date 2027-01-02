@@ -1,16 +1,42 @@
-import { isAbsolute } from 'node:path'
+import { basename, isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type { FileBlock, ImageBlock } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-store'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-attachment'
+import type {} from '@deepseek-ai/dsh-client-file-upload'
 import type {} from '@deepseek-ai/dsh-api-workspace-files'
 import { cadDraftToolName } from './cad-draft-tool.ts'
 import { cadVectorRestoreToolName } from './cad-vector-restore.ts'
 
 interface Output { turn: number; dwgPath: string; pdfPath?: string }
-interface Upload { turn: number; id: string; name: string; path: string }
+interface Upload {
+  turn: number
+  id: string
+  name: string
+  path: string
+  imageSource?: 'original' | 'preview'
+}
+const photoName = /\.(?:png|jpe?g)$/iu
+
+function historyUpload(ctx: Context, turn: number, block: FileBlock | ImageBlock): Upload | undefined {
+  const file = block.type === 'file' ? block.attachment : block.attachment.originalFile
+  if (file) {
+    const photo = photoName.test(file.name)
+    if (block.type === 'image' && !photo) return
+    const path = ctx.attachments.fileHostPath(file)
+    if (!path || !isAbsolute(path) || (photo && basename(path) !== file.name)) return
+    return { turn, id: file.attachmentId, name: file.name, path, ...(photo ? { imageSource: 'original' } : {}) }
+  }
+  // A normalized digest can be shared by distinct uploads. Never infer an original from it.
+  if (block.type !== 'image') return
+  const ref = block.attachment
+  const path = ctx.attachments.imageHostPath(ref)
+  if (!path || !isAbsolute(path)) return
+  return { turn, id: ref.attachmentId, name: ref.name || '图片', path, imageSource: 'preview' }
+}
 
 /** Recover pre-history deliveries from CAD tool results only, never from user or assistant prose. */
 export function collectCadHistory(ctx: Context, events: readonly SessionEvent[]) {
@@ -26,11 +52,10 @@ export function collectCadHistory(ctx: Context, events: readonly SessionEvent[])
       for (const block of event.data.content) {
         if (block.type !== 'file' && block.type !== 'image') continue
         try {
-          const path = block.type === 'file' ? ctx.attachments.fileHostPath(block.attachment)
-            : ctx.attachments.imageHostPath(block.attachment)
-          if (!path || !isAbsolute(path)) continue
-          ctx.workspaceFiles.hostFiles.register(path)
-          uploads.push({ turn, id: block.attachment.attachmentId, name: block.attachment.name || '图片', path })
+          const upload = historyUpload(ctx, turn, block)
+          if (!upload) continue
+          ctx.workspaceFiles.hostFiles.register(upload.path)
+          uploads.push(upload)
         } catch {
           // A missing attachment must not hide the remaining turns.
           continue
@@ -53,7 +78,12 @@ export function collectCadHistory(ctx: Context, events: readonly SessionEvent[])
   return { uploads, drawings }
 }
 
-async function history(ctx: Context, id: SessionId) {
+/**
+ * @param ctx - Desktop Host with local attachment and Session services.
+ * @param id - Session selected by Main.
+ * @returns Committed uploads and drawing deliveries from the live or stored log.
+ */
+export async function readCadHistory(ctx: Context, id: SessionId) {
   const live = ctx.sessions.get(id)
   if (live) return collectCadHistory(ctx, await live.readEvents())
   await using reader = await ctx.sessionPersistence.open(id, 'read')
@@ -62,6 +92,13 @@ async function history(ctx: Context, id: SessionId) {
 
 /** Supply only file references over private Main IPC. */
 export function installCadHistory(ctx: Context) {
+  const disposeOriginals = ctx.on('file-upload/image-original', async ({ data, mediaType, name }) => {
+    if (mediaType !== 'image/png' && mediaType !== 'image/jpeg') return
+    const suffix = mediaType === 'image/png' ? '.png' : '.jpg'
+    const matches = mediaType === 'image/png' ? /\.png$/iu : /\.jpe?g$/iu
+    const label = name?.trim() || '图片'
+    return ctx.attachments.saveFile({ data, name: matches.test(label) ? label : label + suffix })
+  })
   const receive = (message: unknown) => {
     if (!message || typeof message !== 'object' || !('type' in message) || message.type !== 'halv-cad-history'
       || !('requestId' in message) || typeof message.requestId !== 'string'
@@ -69,8 +106,11 @@ export function installCadHistory(ctx: Context) {
     const reply = (value: unknown) => {
       if (process.connected) process.send?.({ type: 'halv-cad-history', requestId: message.requestId, value }, () => {})
     }
-    void history(ctx, brandString<SessionId>(message.sessionId)).then(reply, () => { reply(null) })
+    void readCadHistory(ctx, brandString<SessionId>(message.sessionId)).then(reply, () => { reply(null) })
   }
   process.on('message', receive)
-  return () => { process.off('message', receive) }
+  return () => {
+    disposeOriginals()
+    process.off('message', receive)
+  }
 }

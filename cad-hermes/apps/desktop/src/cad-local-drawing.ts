@@ -70,6 +70,10 @@ export interface LocalCadChannel extends DesktopHostChannel {
   draw(input: string, sessionId: string, requestId: string, summary?: string, options?: DrawOptions): Promise<LocalDrawingFiles>
 }
 
+function reviewOriginConflict(origin: string | undefined, options?: DrawOptions) {
+  return origin === options?.reviewOrigin ? undefined : new Error('请核对原图及重建请求。')
+}
+
 /** Reuse one channel across Host children and desktop review actions to serialize CAD writes. */
 export function createLocalCadChannel(root: DrawingRoot, script: string,
   onProgress: (sessionId: string, requestId: string, message: string, failed?: boolean, retry?: RedrawInfo) => void,
@@ -103,7 +107,8 @@ export function createLocalCadChannel(root: DrawingRoot, script: string,
       const drawing = parseLocalDrawing(partManifest(parts, input))
       const inputHash = drawingInputHash(drawing, parts)
       if (prior) {
-        if (prior.reviewOrigin !== options?.reviewOrigin) throw new Error('请核对原图及重建请求。')
+        const conflict = reviewOriginConflict(prior.reviewOrigin, options)
+        if (conflict) throw conflict
         if (prior.inputHash !== inputHash && !await matchesLegacyDrawing(prior, requestId, parts, drawing, parseLocalDrawing)) {
           throw new Error('该请求已关联其他图纸，请核对后重新提交。')
         }
@@ -153,14 +158,21 @@ export function createLocalCadChannel(root: DrawingRoot, script: string,
       throw error
     } finally { busy = false }
   }
-  let pending: { sessionId: string; requestId: string; input: string; result: Promise<LocalDrawingFiles> } | undefined
+  let pending: {
+    sessionId: string
+    requestId: string
+    input: string
+    reviewOrigin: string | undefined
+    result: Promise<LocalDrawingFiles>
+  } | undefined
   const draw: Draw = (input, sessionId, requestId, summary, options, snapshot) => {
     if (pending && pending.sessionId === sessionId && pending.requestId === requestId && pending.input === input) {
-      return pending.result
+      const conflict = reviewOriginConflict(pending.reviewOrigin, options)
+      return conflict ? Promise.reject(conflict) : pending.result
     }
     if (busy) return Promise.reject(new LocalDrawingDeliveryError('CAD 正在处理绘图，请稍后重试。', false))
     const result = drawOnce(input, sessionId, requestId, summary, options, snapshot).finally(() => { pending = undefined })
-    pending = { sessionId, requestId, input, result }
+    pending = { sessionId, requestId, input, reviewOrigin: options?.reviewOrigin, result }
     return result
   }
   const retries = createRedraw(owner, draw)

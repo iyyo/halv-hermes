@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { PrecisionTitles } from '../src/client/cad-precision-titles.tsx'
 import { CadPrecisionReview } from '../src/client/cad-precision-review.tsx'
@@ -76,6 +76,33 @@ it('普通尺寸审阅可查看没有候选的页，翻页保留尺寸选择，�
   expect(screen.getByRole('button', { name: '对照 PDF' }).getAttribute('aria-expanded')).toBe('false')
   expect(screen.queryByRole('img', { name: '原图预览 · 第 2 页' })).toBeNull()
   expect(cadDrawing).toHaveBeenCalledTimes(2)
+})
+
+it('无文字页的轮廓读数仅定位到原页，同值文字候选仍可选作依据', async () => {
+  vi.stubGlobal('dshDesktop', { cadDrawing })
+  const review: PrecisionReview = {
+    ...paired, titleEvidence: { dwg: [], pdf: [], pdfPageText: [false, false, true] },
+    rows: [{ id: 'A', handle: 'A', view: '主视图', unit: 'mm', status: '冲突', options: [
+      { id: 'native', label: '原生测量', value: 9, text: '9' },
+      { id: 'pdf-0', page: 2, label: 'PDF 第 2 页轮廓读数', outline: true,
+        text: 'Ø8.00', value: 8, originRatio: [0.4, 0.7] },
+      { id: 'pdf-1', page: 3, label: 'PDF 第 3 页候选', text: '8', value: 8 },
+    ] }],
+  }
+  cadDrawing.mockResolvedValueOnce([review]).mockResolvedValueOnce({ data: 'AAAA', width: 20, height: 10, mediaType: 'image/png' })
+  render(<CadPrecisionReview sessionId="drawing" />)
+  await screen.findByText('PDF 第 1 页 · 本页未提取到文字，请对照原页核对图签。')
+  expect(screen.getByText(/PDF 第 2 页 · 本页未提取到文字层内容，轮廓读数仅可定位/u)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '定位 · 8 mm', description: /第 2 页轮廓读数.*Ø8\.00.*仅可定位/u }))
+  const marker = await screen.findByRole('img', { name: '当前来源位置框' })
+  expect(cadDrawing).toHaveBeenLastCalledWith({ action: 'precision-image', sessionId: 'drawing', jobId: paired.jobId, pageId: '2' })
+  expect(marker.style.left).toBe('38.5%')
+  expect(marker.style.top).toBe('68%')
+  expect(screen.queryByLabelText('PDF 视图/特性位置')).toBeNull()
+  expect(screen.getByRole('button', { name: '保存确认' })).toHaveProperty('disabled', true)
+  fireEvent.click(screen.getByRole('combobox', { name: '确认依据 A' }))
+  expect(await screen.findByRole('option', { name: 'PDF 第 3 页候选 · 8 mm' })).toBeTruthy()
+  expect(screen.queryByRole('option', { name: /轮廓读数/u })).toBeNull()
 })
 
 it('按页核对图签，未提取文字的原页可查看，切页后只请求新版面', async () => {

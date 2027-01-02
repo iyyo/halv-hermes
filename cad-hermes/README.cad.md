@@ -18,7 +18,9 @@ Windows 安装版内置桌面 Agent 和 Node 运行时。用户激活后可选�
 
 打包后的运行时自检使用与安装器相同的应用名称。在 `apps/desktop` 目录内，可以保留原打包环境并运行 `pnpm exec tsx scripts/smoke-packaged-runtime.ts --unsigned`，复查已解包的本地测试应用。
 
-Windows 手动安装版使用独立应用标识 `com.halv.cad.manual`，通过 `https://49.232.56.91:18443` 完成设备激活。打包时设置 `CAD_HERMES_MANUAL_INSTALLER=1` 并运行 `pnpm run package:desktop:win:x64:unsigned`。安装包名称包含 `manual` 和 `unsigned`。升级时手动安装下一版，包内没有自动更新配置。Windows 安装安全策略和插件校验仍适用。受管 AutoCAD 桥接仍由正式签名构建交付。
+Windows 手动安装版使用独立应用标识 `com.halv.cad.manual`，通过 `https://49.232.56.91:18443` 完成设备激活。打包时设置 `CAD_HERMES_MANUAL_INSTALLER=1` 并运行 `pnpm run package:desktop:win:x64:unsigned`。安装包名称包含 `manual` 和 `unsigned`。从 0.0.5 起，进入工作区或点击「检查更新」时查询同一站点的安装包目录。发现更高版本后，可点击「下载更新」交给浏览器。下载完成后退出 HALV CAD 并运行安装包。0.0.4 及更早版本需先从下载页手动升级。Windows 安装安全策略和插件校验仍适用。受管 AutoCAD 桥接仍由正式签名构建交付。
+
+CAD Operations 的 Windows 随包运行时包含 Python 和 LibreDWG，支持离线 DXF、DWG 转换。对应 LibreDWG 源码归档可在安装目录的 `resources/runtime/primary-runtime/cad-operations-dwg` 下找到。
 
 Windows 打包预检会运行 `dotnet --version`，确认当前终端能找到构建桌面原生助手所需的 .NET SDK。
 
@@ -31,6 +33,14 @@ Windows 打包预检会运行 `dotnet --version`，确认当前终端能找到�
 通过 `pnpm run start:desktop` 启动本地桌面时，桌面宿主加载仓库中的 `skills` 目录。在新会话的输入框键入 `/` 可以查找技能，也可以直接输入 `/omnicad-drafting` 并附上出图要求。「插件 → 连接器」提供 MCP 管理，自定义服务器支持新增、编辑、启停、测试连接和删除。
 
 从 `cad-hermes` 目录启动 `dsh`，加载 `cad-hermes.patch.yml`。该配置将项目内的 `skills` 目录注册到技能加载器。
+
+## CAD Operations
+
+Windows x64 安装包内置 `/cad-operations`、上游 v2.18.1 Python 包及锁定依赖。激活后在新会话输入 `/cad-operations`，有图纸时上传到当前会话。桌面宿主使用内置 Python 按需执行，输入和产物存放在应用数据目录下的会话专属目录。内置运行时支持 DXF 工作流。原生 DWG 读写需要额外的转换引擎，以工具的检测和回读结果为准。
+
+开发桌面在 `apps/desktop` 运行 `pnpm run prepare:primary-runtime` 更新本机测试载荷，再从 `cad-hermes` 运行 `pnpm run start:desktop`。
+
+## OmniCAD 源码运行
 
 Windows x64 桌面安装包使用内置 Python 和 OmniCAD 生成 DXF。仓库中直接运行以下命令时，需要可用的 `dsh`、已配置的模型和安装了 OmniCAD 的 Windows Python。源码技能默认使用 `%LOCALAPPDATA%\OmniCAD\.venv\Scripts\python.exe`，也可将 `OMNICAD_PYTHON` 设为实际解释器路径。
 

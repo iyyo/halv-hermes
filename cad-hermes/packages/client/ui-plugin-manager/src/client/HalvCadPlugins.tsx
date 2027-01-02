@@ -61,7 +61,7 @@ export function HalvCadPlugins({ t }: { readonly t: Translate }): ReactNode {
 
   useEffect(() => { void load() }, [desktop])
 
-  return <section className={css.page} data-plugin-panel aria-busy={busy}>
+  return <section className={`${css.page} ${css.cadSkills}`} data-plugin-panel aria-busy={busy}>
     <div className={css.pageBody} data-plugin-body>
       <div className={css.group}>
         <div className={css.groupHead}>

@@ -3,6 +3,7 @@ import clsx from 'clsx'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace'
 import type { ConversationContentProps, ConversationViewsProps, InputZone } from '../contract/slots.ts'
+import { CadHomeLinks } from './CadHomeLinks.tsx'
 import { HeroShell, WorkspaceChip, workspaceLabel } from './EmptyHero.tsx'
 import css from './ConversationRoot.module.css'
 
@@ -131,9 +132,10 @@ export function ConversationContent(props: ConversationContentProps) {
     ? undefined
     : workspaceDisplayTitle(storedChipTitle, t('workspace.defaultName'))
 
+  const cadHome = hero && props.variant === 'main' && '__HALV_CAD_DESKTOP__' in window
   const toggleWorkspacePicker = useCallback((): void => { setPickerOpen(open => !open) }, [])
   const heroWorkspaceRow = (
-    <div className={css.heroWorkspaceRow}>
+    <div className={clsx(css.heroWorkspaceRow, cadHome && css.cadHeroWorkspaceRow)}>
       <WorkspaceChip
         buttonRef={pickerAnchor}
         label={chipTitle}
@@ -188,11 +190,16 @@ export function ConversationContent(props: ConversationContentProps) {
   })
 
   const composerBar = (
-    <div className={clsx(css.composerStack, hero && css.composerHero)}>
-      {hero && <HeroShell t={t} renderSlot={renderSlot} headline={props.headline} />}
-      {hero && heroWorkspaceRow}
+    <div className={clsx(css.composerStack, hero && css.composerHero, cadHome && css.cadComposerHero)}>
+      {hero && <HeroShell t={t} renderSlot={renderSlot} headline={props.headline}
+        workspace={cadHome ? heroWorkspaceRow : undefined} />}
+      {hero && !cadHome && heroWorkspaceRow}
       {zone !== undefined && renderSlot('conversation.input.dock', zone)}
       {inputBar}
+      {cadHome && <CadHomeLinks
+        t={t} useSessions={useSessions} openSession={props.openRecentSession}
+        compose={inert || blocked ? undefined : props.insertHomePrompt}
+      />}
     </div>
   )
 
@@ -225,7 +232,7 @@ export function ConversationContent(props: ConversationContentProps) {
       {/* The frame wraps the scroll body in every phase, so leaving the home keeps the composer mounted. */}
       {renderSlot('conversation.hero.frame', { hero: hero && props.variant !== 'embedded' }, {
         children: (
-          <div className={css.scrollBody} data-conversation-scroll="">
+          <div className={css.scrollBody} data-conversation-scroll="" data-cad-home={cadHome || undefined}>
             {sessionId === undefined ? null : <Views />}
             {composerSeat}
           </div>

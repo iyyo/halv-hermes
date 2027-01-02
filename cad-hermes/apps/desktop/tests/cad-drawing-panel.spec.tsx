@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { DraftRetry, nativeDiagnosis, NativeConnection } from '../src/client/cad-drawing-native.tsx'
 import { DrawingForm } from '../src/client/cad-drawing-form.tsx'
@@ -20,6 +20,10 @@ it('previews the verified PDF separately from downloading or revealing the drawi
   vi.stubGlobal('dshDesktop', { cadDrawing })
   const view = render(<LocalCadProgress sessionId="plate" />)
   try {
+    const trigger = await screen.findByRole('button', { name: '图纸与附件' })
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('button', { name: '预览 PDF' })).toBeNull()
+    fireEvent.click(trigger)
     const folder = await screen.findByRole('button', { name: '打开所在文件夹' })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '预览 PDF' })) })
     expect(preview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: { sessionId: 'plate', path } }))
@@ -38,6 +42,9 @@ it('previews the verified PDF separately from downloading or revealing the drawi
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '预览 PDF' })) })
     expect(screen.getByRole('alert').textContent).toContain('无法预览 PDF')
     expect(preview).toHaveBeenCalledOnce()
+    fireEvent.click(trigger)
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    await waitFor(() => { expect(screen.queryByRole('button', { name: '下载 DWG 源文件' })).toBeNull() })
   } finally {
     window.removeEventListener('halv-cad-preview-pdf', preview)
     view.unmount()
@@ -130,10 +137,13 @@ it('keeps ordinary conversations free of flange controls and AutoCAD checks acro
     await act(async () => { document.documentElement.lang = 'zh-CN' })
     expect(screen.queryByText('CAD 绘图')).toBeNull()
     expect(screen.queryByText('AutoCAD 未就绪')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '图纸与附件' }))
     expect(screen.getByRole('button', { name: '预览 PDF' })).toBeTruthy()
     await act(async () => { host.dataset.contentPhase = 'hero' })
     expect(seat.childElementCount).toBe(0)
     await act(async () => { host.dataset.contentPhase = 'active' })
+    expect(screen.queryByRole('button', { name: '下载 DWG 源文件' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '图纸与附件' }))
     expect(screen.getAllByRole('button', { name: '下载 DWG 源文件' })).toHaveLength(1)
     expect(cadDrawing).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'status' }))
   } finally {

@@ -7,8 +7,8 @@ const epsilon = 1e-9
 
 function checkGeometry(item: DiameterDimension) {
   const { center, start, end, expected } = item
-  const first = [start[0] - center[0], start[1] - center[1]]
-  const last = [end[0] - center[0], end[1] - center[1]]
+  const first = [start[0] - center[0], start[1] - center[1]] as const
+  const last = [end[0] - center[0], end[1] - center[1]] as const
   const firstLength = Math.hypot(...first)
   const lastLength = Math.hypot(...last)
   if (expected !== undefined && Number(expected.toFixed(8)) !== expected) {
@@ -26,8 +26,8 @@ function checkGeometry(item: DiameterDimension) {
 
 /** Called after the manifest has rejected duplicate entity IDs. */
 export function validateDiameterDimensions(entities: readonly DrawingEntity[]) {
-  const targets = new Map(entities.filter(item => item.id && (item.type === 'circle' || item.type === 'arc'))
-    .map(item => [item.id!, item]))
+  const targets = new Set(entities.filter(item => item.type === 'circle' || item.type === 'arc')
+    .map(item => item.id).filter(id => id))
   for (const item of entities) {
     if (item.type !== 'diameter_dimension') continue
     if (!targets.has(item.targetId) || item.targetId === item.id) {

@@ -30,6 +30,7 @@ export async function savePrecisionReview({ action, path, scope, load, currentSc
     }
     if (action.revision !== review.revision) throw new Error('尺寸依据已有更新，请重新载入。')
     const next = { ...review, revision: review.revision + 1 }
+    const hasPdfSource = data.pdf !== undefined || data.pdfPath !== undefined
     if (action.action === 'precision-viewport-save') {
       if (!review.inspectionItems?.some(item => item.id === action.id)) throw new Error('找不到该检验特性。')
       const key = sourcePathOf(action.id)
@@ -71,6 +72,7 @@ export async function savePrecisionReview({ action, path, scope, load, currentSc
       if (action.status === 'accepted' && !canAcceptSectionCandidate(binding, action.candidateIndex)) {
         throw new Error('歧义或未匹配的剖视候选不能直接确认。')
       }
+      if (action.status === 'accepted' && hasPdfSource) await originalPdf(data)
       const current = review.sectionBindingDecisions?.find(item => item.handle === action.handle)
       const unchanged = action.status === 'pending'
         ? current === undefined
@@ -92,6 +94,7 @@ export async function savePrecisionReview({ action, path, scope, load, currentSc
       if (action.status === 'accepted' && !canAcceptSectionCandidate(binding, action.candidateIndex)) {
         throw new Error('歧义或未匹配的剖面区域不能直接确认。')
       }
+      if (action.status === 'accepted' && hasPdfSource) await originalPdf(data)
       const current = review.sectionRegionDecisions?.find(item => item.regionId === action.regionId)
       const unchanged = action.status === 'pending'
         ? current === undefined

@@ -20,6 +20,7 @@ export function managedGroups(root: string | undefined) {
   const config = process.env.HALV_DESKTOP_SKILL_GROUPS
   const groups: ManagedGroup[] = root && config ? JSON.parse(config) : []
   const byName = new Map(groups.flatMap(group => group.ids.map(id => [id, group] as const)))
+  const disabledBuiltins = process.env.HALV_DESKTOP_DISABLED_BUNDLED_SKILLS
 
   function managedOnly(name: string) {
     const group = byName.get(name)
@@ -28,6 +29,7 @@ export function managedGroups(root: string | undefined) {
 
   function hidesBundled(name: string) {
     if (managedOnly(name)) return true
+    if (disabledBuiltins && /^[a-z][a-z0-9-]{0,63}$/.test(name) && existsSync(join(disabledBuiltins, name))) return true
     if (byName.get(name)?.bundledFallback !== name) return false
     const disabled = process.env.HALV_DESKTOP_DRAFT_DISABLED_FILE
     const ids = process.env.HALV_DESKTOP_MANAGED_SKILL_IDS
@@ -50,7 +52,7 @@ export function managedGroups(root: string | undefined) {
     hidesBundled,
     groupOf,
     catalog(skills: SkillSummary[]): SkillSummary[] {
-      if (!groups.length) return skills
+      if (!groups.length && !disabledBuiltins) return skills
       const installed = new Set(skills.filter(groupOf).map(skill => skill.name))
       return skills.flatMap(skill => {
         if (skill.source === 'bundled' && hidesBundled(skill.name)) return []

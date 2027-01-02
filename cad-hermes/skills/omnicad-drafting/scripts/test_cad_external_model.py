@@ -3,14 +3,17 @@
 from io import BytesIO
 import json
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 import ezdxf
 from PIL import Image
 
+import cad_external_views as views
 from cad_dwg_precision import precision_review
 from cad_external_model import model_views
 from cad_external_sheet import render
+from cad_external_views import EPS, MAX_ENTITIES, MAX_OFFSET_RATIO
 from cad_view_preview import comparison
 from test_cad_external_sheet import DIGEST, SVG, payload
 
@@ -28,6 +31,20 @@ def flange(axis='x'):
         edges = [model.add_line(point(x, low), point(x, high)) for x in (center - radius, center + radius)]
         pairs[circle.dxf.handle] = [edge.dxf.handle for edge in edges]
     return doc, pairs
+
+
+def add_dense_contour(space, segments):
+    space.add_lwpolyline([(i / segments, 0) for i in range(segments + 1)])
+
+
+def inserted_profile():
+    doc, pairs = flange()
+    model = doc.modelspace()
+    side = doc.blocks.new('profile')
+    for edge in list(model.query('LINE')):
+        model.move_to_layout(edge, side)
+    model.add_blockref('profile', (0, 0))
+    return doc, pairs, side
 
 
 class ModelViewTests(unittest.TestCase):
@@ -172,3 +189,140 @@ class ModelViewTests(unittest.TestCase):
             if abs(edge.dxf.start.x) == 28:
                 model.delete_entity(edge)
         self.assertEqual(self.matches(doc), [])
+
+    def test_dense_contours_require_two_concentric_references_before_expansion(self):
+        doc = ezdxf.new(units=4)
+        model = doc.modelspace()
+        for _ in range(2):
+            add_dense_contour(model, MAX_ENTITIES // 2 + 1)
+        self.assertEqual(self.matches(doc), [])
+        model.add_circle((0, 0), 30)
+        inner = model.add_circle((2 * EPS, 0), 15)
+        self.assertEqual(self.matches(doc), [])
+        # A circle at the tolerance boundary still requires full edge evidence.
+        inner.dxf.center = (EPS, 0)
+        self.assert_edge_overflow(doc)
+
+    def assert_edge_overflow(self, doc):
+        report = precision_review(doc)
+        self.assertFalse(report['incomplete'])
+        self.assertTrue(report.get('viewMatchesIncomplete'))
+        self.assertEqual(report['viewMatches'], [])
+
+    def test_last_edge_may_still_invalidate_an_apparent_match(self):
+        for multiple in (False, True):
+            with self.subTest(multiple=multiple):
+                doc, pairs = flange()
+                model = doc.modelspace()
+                if multiple:
+                    model.add_circle((150, 0), 12)
+                add_dense_contour(model, MAX_ENTITIES - len(model.query('LINE')))
+                self.assertCountEqual([row['circleHandle'] for row in self.matches(doc)], pairs)
+                model.add_line((31, -100), (31, -88))
+                self.assert_edge_overflow(doc)
+
+    def test_crossing_an_unmatched_strip_rejects_axis_before_dense_tail(self):
+        for axis in ('x', 'y'):
+            with self.subTest(axis=axis):
+                doc, _ = flange(axis)
+                model = doc.modelspace()
+                center = (150, 0) if axis == 'x' else (0, 150)
+                model.add_circle(center, 12)
+                self.assertTrue(self.matches(doc))
+                # Keep the isolated circle in the strip test, even though it cannot match.
+                model.add_line((120, 120), center)
+                add_dense_contour(model, MAX_ENTITIES - 1)
+                self.assertEqual(self.matches(doc), [])
+
+    def test_vertex_limit_still_applies_without_a_face(self):
+        doc = ezdxf.new(units=4)
+        add_dense_contour(doc.modelspace(), MAX_ENTITIES)
+        self.assert_edge_overflow(doc)
+
+    def test_arc_and_width_scans_share_a_budget_across_axes(self):
+        doc, pairs = flange('y')
+        model = doc.modelspace()
+        model.add_circle((150, 150), 12)
+        model.add_lwpolyline([(0, 0, 1), (1, 0, 1), (0, 1, 1)], format='xyb', close=True)
+        wide = model.add_polyline2d([(0, 0), (1, 1), (1, 2)])
+        wide.vertices[-1].dxf.start_width = 1
+        with patch('cad_external_model.MAX_SCANNED_SEGMENTS', 5):
+            self.assertCountEqual([row['circleHandle'] for row in self.matches(doc)], pairs)
+            wide.close()
+            self.assert_edge_overflow(doc)
+
+    def test_strip_touching_and_last_duplicate_at_edge_limit(self):
+        for axis in ('x', 'y'):
+            with self.subTest(axis=axis):
+                doc, pairs = flange(axis)
+                model = doc.modelspace()
+                model.add_circle((150, 150), 12)
+                boundary = 150 + 12 * (1 + 2 * MAX_OFFSET_RATIO) + EPS
+                start = (boundary, boundary)
+                end = (boundary + 1, boundary + 1)
+                crossing = model.add_line(end, start)
+                self.assertEqual(self.matches(doc), [])
+                crossing.translate(EPS, EPS, 0)
+                add_dense_contour(model, MAX_ENTITIES - len(model.query('LINE')) - 1)
+                self.assertCountEqual([row['circleHandle'] for row in self.matches(doc)], pairs)
+                hole = next(h for h in pairs if doc.entitydb[h].dxf.radius == 4)
+                duplicate = doc.entitydb[pairs[hole][0]]
+                model.add_line(duplicate.dxf.end, duplicate.dxf.start)
+                self.assertCountEqual([row['circleHandle'] for row in self.matches(doc)], set(pairs) - {hole})
+
+    def test_reused_block_keeps_instance_ambiguity_and_distinct_block_budget(self):
+        doc, pairs, side = inserted_profile()
+        model = doc.modelspace()
+        side.add_lwpolyline([(0, 0, 1), (1, 0, 1)], format='xyb')
+        other = model.add_blockref('profile', (150, 0))
+        with patch('cad_external_model.MAX_SCANNED_SEGMENTS', 1):
+            report = precision_review(doc)
+            self.assertFalse(report.get('viewMatchesIncomplete'))
+            self.assertCountEqual([row['circleHandle'] for row in report['viewMatches']], pairs)
+            other.dxf.insert = (0, -10)
+            report = precision_review(doc)
+            self.assertFalse(report.get('viewMatchesIncomplete'))
+            self.assertEqual(report['viewMatches'], [])
+            extra = doc.blocks.new('extra')
+            extra.add_lwpolyline([(0, 0, 1), (1, 0, 1)], format='xyb')
+            model.add_blockref('extra', (0, 0))
+            self.assert_edge_overflow(doc)
+
+    def test_later_nonplanar_circle_cannot_hide_bad_vertices(self):
+        doc, _, _ = inserted_profile()
+        model = doc.modelspace()
+        self.assertTrue(precision_review(doc)['viewMatches'])
+        bad = doc.blocks.new('bad')
+        bad.add_lwpolyline([(0, 0), (float('nan'), 0)])
+        bad.add_circle((0, 0, 1), 5)
+        model.add_blockref('bad', (0, 0))
+        self.assert_edge_overflow(doc)
+
+    def test_index_rejects_two_tolerance_hits_on_either_side_of_target(self):
+        doc, pairs = flange()
+        model = doc.modelspace()
+        hole = next(h for h in pairs if doc.entitydb[h].dxf.radius == 4)
+        original = doc.entitydb[pairs[hole][0]]
+        duplicate = model.add_line(original.dxf.start, original.dxf.end)
+        for direction in (-1, 1):
+            original.translate(direction * EPS / 4, 0, 0)
+            duplicate.translate(direction * EPS / 2, 0, 0)
+            self.assertCountEqual([row['circleHandle'] for row in self.matches(doc)], set(pairs) - {hole})
+            duplicate.translate(direction * EPS, 0, 0)
+            self.check_pairs(doc, pairs)
+            original.translate(-direction * EPS / 4, 0, 0)
+            duplicate.translate(-direction * 1.5 * EPS, 0, 0)
+
+    def test_many_faces_scan_side_once_per_axis(self):
+        doc, pairs, _ = inserted_profile()
+        model = doc.modelspace()
+        face = doc.blocks.new('face')
+        for circle in list(model.query('CIRCLE')):
+            model.move_to_layout(circle, face)
+        for offset in range(8):
+            model.add_blockref('face', (offset * 150, 0))
+        with patch.object(views, '_edges', wraps=views._edges) as scan:
+            report = precision_review(doc)
+        self.assertFalse(report.get('viewMatchesIncomplete'))
+        self.assertCountEqual([row['circleHandle'] for row in report['viewMatches']], pairs)
+        self.assertEqual(scan.call_count, 2)

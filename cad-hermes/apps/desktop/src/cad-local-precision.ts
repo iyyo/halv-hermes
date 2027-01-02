@@ -1,6 +1,6 @@
 /** Local DWG/DXF inspection with optional PDF cross-checking. */
 import { execFile } from 'node:child_process'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, stat } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, join, win32 } from 'node:path'
 import { promisify } from 'node:util'
 import { z } from 'zod'
@@ -50,6 +50,18 @@ async function selectFiles(pick?: CadPicker, chooseDwg?: DrawingChooser) {
 
 class PrecisionError extends Error {}
 
+async function precisionFileSize(path: string) {
+  const file = await stat(path).catch(() => undefined)
+  if (!file?.isFile()) throw new PrecisionError('无法读取图纸，请检查文件是否存在并重新选择。')
+  return file.size
+}
+
+/** Precision accepts the exact reader limits. The 1 MiB vector PDF conversion limit is separate. */
+export async function precisionSizeIssue(cad: string, pdf?: string) {
+  if (await precisionFileSize(cad) > 128 * 1024 * 1024) return 'cad-too-large'
+  if (pdf && await precisionFileSize(pdf) > 32 * 1024 * 1024) return 'pdf-too-large'
+}
+
 async function readPrecision(script: string, paths: [string, ...string[]], signal?: AbortSignal) {
   const format = drawingFormat(paths[0])
   if (!format) throw new PrecisionError('请选择 DWG 或 DXF 原图。')
@@ -96,7 +108,7 @@ export async function reviewUploadedDwg(script: string, dwgPath: string, digest:
     const titles = report.titleEvidence
     const truncated = titles && typeof titles === 'object' && 'incomplete' in titles && titles.incomplete
     const panel = rows ? 'dimensions' : views ? 'views' : review?.rebuild ? 'flange'
-      : review?.flangeScale ? 'scale' : review?.titleEvidence?.pdfPageText ? 'pair' : 'none'
+      : review?.flangeScale ? 'scale' : review?.balloonSource ? 'balloons' : review?.titleEvidence?.pdfPageText ? 'pair' : 'none'
     const groups = review?.rebuild?.candidate.additionalGroups
     return {
       dimensions: report.dimensions.length, conflicts: report.conflictCount,
@@ -104,6 +116,7 @@ export async function reviewUploadedDwg(script: string, dwgPath: string, digest:
       incomplete: Boolean(report.incomplete || report.viewMatchesIncomplete || truncated),
       panel,
       ...(review?.rebuild && { canRebuild: true }),
+      ...(review?.connectionDraft && { connectionDraft: true }),
       ...(groups && { groupCount: groups.length + 1 }),
     }
   } catch (error) {
@@ -133,10 +146,16 @@ export async function inspectLocalPrecision(script: string, pick?: CadPicker, ch
   if (!files.length) return '未选择图纸。'
   const dwg = files.find(drawingFormat)
   const pdf = files.find(path => extname(path).toLowerCase() === '.pdf')
-  if (!dwg || files.length !== (pdf ? 2 : 1) || !files.every(isAbsolute)) {
+  const format = dwg && drawingFormat(dwg)
+  if (!dwg || !format || files.length !== (pdf ? 2 : 1) || !files.every(isAbsolute)) {
     throw new Error('请选择一张 DWG 或 DXF，最多附选一张 PDF。')
   }
-  const dxf = drawingFormat(dwg) === 'DXF'
+  const issue = await precisionSizeIssue(dwg, pdf)
+  if (issue === 'cad-too-large') throw new PrecisionError(format + ' 原图超过 128 MiB，请拆分图纸后重新选择。')
+  if (issue === 'pdf-too-large') {
+    throw new PrecisionError('配套 PDF 超过 32 MiB，请压缩或拆分后重新选择，也可仅选择 DWG 或 DXF 原图审阅。')
+  }
+  const dxf = format === 'DXF'
   const [cad, precision] = await Promise.allSettled([
     dxf ? { file: win32.basename(dwg) } : readMetadata(dwg), readPrecision(script, pdf ? [dwg, pdf] : [dwg]),
   ])
@@ -149,6 +168,7 @@ export async function inspectLocalPrecision(script: string, pick?: CadPicker, ch
         const review = await context.store.capture(context.sessionId, context.owner, precisionReview, dwg, pdf)
         if (review) {
           precisionReview.reviewJobId = review.jobId
+          if (review.connectionDraft) precisionReview.connectionDraft = true
           const confirmed = confirmedDecisions(review)
           precisionReview.decisions = confirmed
           precisionReview.pendingPdfCount = review.decisions.length - confirmed.length

@@ -1,13 +1,20 @@
 """用模型空间原始图元和插入实例核对法兰端视与侧视。"""
 
+from bisect import bisect_left
 from dataclasses import replace
-from math import dist
+from itertools import tee
+from math import dist, isfinite
 
 from ezdxf.document import Drawing
 from ezdxf.math import Matrix44, Vec2
 
-from cad_external_views import EPS, MAX_CIRCLES, MAX_ENTITIES, MAX_OFFSET_RATIO, MAX_VIEWS, View, _match, _view
+import cad_external_views as views
+from cad_external_views import (
+    EPS, MAX_CIRCLES, MAX_VIEWS, MAX_OFFSET_RATIO, View, _continuous, _match, _polyline_edges, _view,
+)
 from cad_frame_role import frame_role
+
+MAX_SCANNED_SEGMENTS = MAX_VIEWS * views.MAX_ENTITIES
 
 
 def frame_inserts_only(doc: Drawing) -> bool:
@@ -39,17 +46,80 @@ def _partition(view: View, outer, axis: int):
         return front, profile, match
 
 
-def _direct(doc: Drawing):
+class ProjectionGeometry:
+    """仅在本次投影内共享块局部几何，实例变换和路径各自保留。"""
+
+    def __init__(self, doc):
+        self.doc = doc
+        self.blocks = {}
+        self.remaining = MAX_SCANNED_SEGMENTS
+
+    def block(self, block):
+        key = block.block_record_handle
+        if key not in self.blocks:
+            circles, edges = self.scan(block)
+            self.blocks[key] = circles, list(edges)
+        return self.blocks[key]
+
+    def edges(self, sources):
+        count = 0
+        for entity in sources:
+            if entity.dxftype() == 'LINE':
+                edges = ((entity.dxf.start, entity.dxf.end, entity.dxf.handle, None),)
+            else:
+                # 两轴、各插入实例共用扫描预算。弧和带宽段也会消耗顶点遍历时间。
+                self.remaining -= len(entity) if entity.is_closed else max(0, len(entity) - 1)
+                if self.remaining < 0:
+                    raise ValueError('多段线扫描段数超限')
+                edges = _polyline_edges(entity)
+            for edge in edges:
+                count += 1
+                if count > views.MAX_ENTITIES:
+                    raise ValueError('视图边数超限')
+                yield edge
+
+    def scan(self, block):
+        # Collect every circle before expanding any polyline segments.
+        if len(block) > views.MAX_ENTITIES:
+            raise ValueError('视图块实体数超限')
+        circles, sources = [], []
+        for entity in block:
+            kind = entity.dxftype()
+            if (kind not in ('CIRCLE', 'LINE', 'LWPOLYLINE', 'POLYLINE')
+                    or not _continuous(self.doc, entity) or frame_role(entity.dxf.layer)):
+                continue
+            if kind in ('LWPOLYLINE', 'POLYLINE'):
+                if len(entity) > views.MAX_ENTITIES:
+                    raise ValueError('多段线顶点数超限')
+                sources.append(entity)
+            elif kind == 'CIRCLE':
+                if not all(map(isfinite, (*entity.dxf.center, *entity.dxf.extrusion, entity.dxf.radius))):
+                    raise ValueError('视图圆坐标或半径异常')
+                if (not entity.dxf.extrusion.isclose((0, 0, 1)) or abs(entity.dxf.center.z) > EPS
+                        or entity.dxf.radius <= EPS):
+                    # 该视图失效前已收集的边仍需校验，避免掩盖异常使其他视图看似唯一。
+                    for _ in self.edges(sources):
+                        pass
+                    return [], ()
+                circles.append(entity)
+            elif not all(map(isfinite, (*entity.dxf.start, *entity.dxf.end))):
+                raise ValueError('视图边坐标异常')
+            elif abs(entity.dxf.start.z) <= EPS and abs(entity.dxf.end.z) <= EPS:
+                sources.append(entity)
+        return circles, self.edges(sources)
+
+
+def _direct(doc: Drawing, geometry):
     space = doc.modelspace()
-    if len(space) > MAX_ENTITIES:
+    if len(space) > views.MAX_ENTITIES:
         return
     return _view(doc, {'path': [space.block_record_handle], 'name': space.block_record.dxf.name,
-                       'localToModel': list(Matrix44())})
+                       'localToModel': list(Matrix44())}, geometry)
 
 
-def mixed_view(doc: Drawing) -> View | None:
+def mixed_view(doc: Drawing, geometry=None) -> View | None:
     """直接绘制的部分只能承担一个视图，避免把重叠图纸拆成不同零件。"""
-    view = _direct(doc)
+    view = _direct(doc, geometry)
     if not view:
         return None
     if not view.circles:
@@ -83,7 +153,7 @@ def _clusters(circles):
     return groups
 
 
-def _strips(view: View, groups, axis):
+def _strips(view: View, groups, axis, edges):
     # 侧视可有少量制图偏移，先将容许误差计入区间，再核对区间独立性。
     spans = []
     for group in sorted(groups, key=lambda g: g[0].dxf.center[axis]):
@@ -93,15 +163,16 @@ def _strips(view: View, groups, axis):
         if spans and center - extent <= spans[-1][1]:
             return []
         spans.append((center - extent, center + extent, group, []))
-    for edge in view.lines:
-        low, high = sorted(pt[axis] for pt in edge[:2])
-        for start, end, _, lines in spans:
-            if high < start or low > end:
-                continue
-            if low < start or high > end:
-                return []
-            lines.append(edge)
-            break
+    ends = [span[1] for span in spans]
+    for edge in edges:
+        low, high = sorted((edge[0][axis], edge[1][axis]))
+        index = bisect_left(ends, low)
+        if index == len(spans) or high < spans[index][0]:
+            continue
+        start, end, _, lines = spans[index]
+        if low < start or high > end:
+            return []
+        lines.append(edge)
     hits = []
     for _, _, group, lines in spans:
         path = (*view.path, group[0].dxf.handle)
@@ -113,16 +184,24 @@ def _strips(view: View, groups, axis):
 
 
 def _registrations(doc: Drawing):
-    view = _direct(doc)
-    if not view or not 2 <= len(view.circles) <= MAX_CIRCLES or len(view.lines) < 4:
+    space = doc.modelspace()
+    if len(space) > views.MAX_ENTITIES:
         return []
-    groups = _clusters(view.circles)
-    if not groups:
+    circles, edges = ProjectionGeometry(doc).scan(space)
+    if not 2 <= len(circles) <= MAX_CIRCLES:
         return []
+    groups = _clusters(circles)
+    # _match 必须同时命中外圆和另一个同心圆。所有组仍参与区间排歧。
+    if not any(dist(group[0].dxf.center, c.dxf.center) <= EPS for group in groups for c in group[1:]):
+        return []
+    handle = space.block_record_handle
+    view = View((handle,), space.block_record.dxf.name, handle, (0, 0), circles, [])
     if len(groups) == 1:
+        view.lines = list(edges)
         pairs = [hit for axis in (0, 1) if (hit := _partition(view, groups[0][0], axis))]
         return pairs if len(pairs) == 1 else []
-    candidates = [hits for axis in (0, 1) if (hits := _strips(view, groups, axis))]
+    # 两轴共用同一条有上限的边流。跨界可提前排除该轴，保留候选必须读到末尾。
+    candidates = [hits for axis, stream in enumerate(tee(edges)) if (hits := _strips(view, groups, axis, stream))]
     return candidates[0] if len(candidates) == 1 else []
 
 
@@ -132,7 +211,8 @@ def model_groups(doc: Drawing) -> dict[tuple[str, ...], tuple[View, View]]:
 
 def model_views(doc: Drawing, inserts=None, matches=()) -> tuple[View, View] | None:
     if inserts and any(row.get('modelSpace') for row in matches):
-        face = mixed_view(doc)
+        geometry = ProjectionGeometry(doc)
+        face = mixed_view(doc, geometry)
         paths = {tuple(side['insertPath']) for row in matches if row.get('modelSpace')
                  for side in row['projections']}
         if not face or not paths:
@@ -141,7 +221,7 @@ def model_views(doc: Drawing, inserts=None, matches=()) -> tuple[View, View] | N
         lines = []
         for path in paths:
             insert = inserts[path]
-            profile = _view(doc, insert)
+            profile = _view(doc, insert, geometry)
             if not profile or profile.rotation or profile.scale != 1:
                 return None
             transform = Matrix44(insert['localToModel'])

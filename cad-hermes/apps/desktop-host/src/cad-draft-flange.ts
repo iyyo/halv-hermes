@@ -7,7 +7,7 @@ import { revisedPosition } from './cad-draft-position-edit.ts'
 import type { Position } from './cad-draft-position.ts'
 import type { Flatness } from './cad-draft-flatness.ts'
 import { groupSelector, hasGroup } from './cad-draft-groups.ts'
-import { revisedGroupRecess } from './cad-draft-group-recess.ts'
+import { revisedCounterboreDiameter, revisedGroupRecess } from './cad-draft-group-recess.ts'
 import { revisedGroupTaper, revisedTaperPin } from './cad-draft-taper-edit.ts'
 import { isTaperCallout, normalizeTaperLayout, type TaperPin } from './cad-draft-taper-pin.ts'
 import type { BlindHole } from './cad-draft-blind-hole.ts'
@@ -237,6 +237,8 @@ export function revisedFlange(text: string, source = text): FlangeChanges | unde
     const body = (prefix === '修改' ? '' : prefix) + rest.replace(/^(?:均布孔|孔组)的?/u, '')
     let changes: FlangeChanges | undefined
     if (!hasGroup(body)) {
+      const recess = revisedCounterboreDiameter(body, { ordinal, id })
+      if (recess) return recess
       changes = revisedGroupTaper(body, source)
       // 深度在前的联合改动也要按两个字段解析，避免沉孔解析器吞掉通孔直径。
       if (recessDepth.test(body) && separator.test(body)) changes ??= revisedGroupFields(body, source)
@@ -247,6 +249,8 @@ export function revisedFlange(text: string, source = text): FlangeChanges | unde
     return { ...changes, target: { ordinal, id } }
   }
   if (hasGroup(edit)) return
+  const recess = revisedCounterboreDiameter(edit)
+  if (recess) return recess
   const section = thicknessEdit(edit, source)
   if (section) return section
   if (/首孔|起始角|编号方向|时针/u.test(edit) && separator.test(edit)) return revisedLayoutFields(edit)

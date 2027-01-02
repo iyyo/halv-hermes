@@ -103,9 +103,16 @@ body {
 }
 
 .cad-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   font: 700 32px/40px var(--dsw-font-family-brand);
   text-align: center;
 }
+
+.cad-brand img { width: 40px; height: 40px; }
+body[data-ds-dark-theme] .cad-brand img { filter: invert(1); }
 
 .tagline {
   margin: 0;

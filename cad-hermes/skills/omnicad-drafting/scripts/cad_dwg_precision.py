@@ -30,25 +30,27 @@ from deliver_drawing import read_dwg
 # Empty stacked tolerances can survive DWG conversion and confuse the MTEXT reader.
 _EMPTY_STACK = re.compile(r'\\S\s*\^\s*;')
 _LABEL = re.compile(r'[Ø⌀ΦφR]?\s*([+-]?\d+(?:[.,]\d+)?)\s*°?', re.IGNORECASE)
+_PARAMETER_LABEL = re.compile(r'(?:L2|L|b|f)[ \t\u00a0]+([0-9]+(?:[.,][0-9]+)?)')
 _ANGLES = {DIM_ANGULAR, DIM_ANGULAR_3P}
 
 
-def _labels(dim: Dimension) -> list[dict]:
+def _labels(dim: Dimension, factor: float) -> list[dict]:
     block = dim.get_geometry_block()
     if block is None:
         return []
     result = []
-    for item in block.query('TEXT MTEXT'):
+    items = block.query('TEXT MTEXT')
+    for item in items[:4]:
         if item.dxftype() == 'MTEXT':
             text = plain_mtext(_EMPTY_STACK.sub('', item.text)).strip()
         else:
             text = item.plain_text().strip()
         match = _LABEL.fullmatch(text)
+        if match is None and len(items) == 1 and dim.dimtype == DIM_LINEAR and factor == 1:
+            match = _PARAMETER_LABEL.fullmatch(text)
         value = float(match[1].replace(',', '.')) if match else None
         result.append({'handle': item.dxf.handle, 'text': text[:160],
                        'value': value if value is not None and isfinite(value) else None})
-        if len(result) == 4:
-            break
     return result
 
 
@@ -91,11 +93,11 @@ def _linear_evidence(dim: Dimension, lines: list) -> dict | None:
 
 def _dimension(dim: Dimension, path: list[str], circles: dict, lines: list) -> dict:
     angular = dim.dimtype in _ANGLES
-    labels = _labels(dim)
     stored = dim.dxf.get('actual_measurement')
     if stored is not None and angular:
         stored = degrees(stored)
-    if stored is not None and not isfinite(stored):
+    # AutoCAD serializes an unset linear group 42 as -1. Keep the source DIMENSION intact.
+    if stored is not None and (not isfinite(stored) or (dim.dimtype == DIM_LINEAR and stored == -1)):
         stored = None
     try:
         length = dim.get_measurement()
@@ -104,6 +106,7 @@ def _dimension(dim: Dimension, path: list[str], circles: dict, lines: list) -> d
         measured = None
     style = dim.override()
     factor = 1 if angular else style.get('dimlfac', 1)
+    labels = _labels(dim, factor)
     displayed = labels[0]['value'] if len(labels) == 1 else None
     status = '待核'
     if measured is not None and stored is not None and not isclose(measured, stored, rel_tol=1e-9, abs_tol=1e-8):
@@ -170,7 +173,6 @@ def precision_review(doc: Drawing, *, sheet=False) -> dict:
 
     visit(doc.modelspace(), [], Matrix44(), set())
     matches = []
-    connection_matches = []
     notes = []
     text = []
     views_incomplete = incomplete
@@ -248,24 +250,21 @@ def read_source(path: Path, folder: Path, dwg_reader, expected_digest=_INITIAL_R
 
 def inspect_files(dwg: Path, pdf: Path | None = None) -> dict:
     """Bind evidence to the exact bytes processed, including any explicitly selected PDF."""
+    from cad_source_dxf_position import attach_balloon_readings
+
     with TemporaryDirectory(prefix='halv-precision-') as temp:
         folder = Path(temp)
         drawing, digest = read_source(dwg, folder, read_dwg)
         report = precision_review(drawing)
+        attach_balloon_readings(drawing, report)
         report['sourceSha256'] = digest
         dwg_scan = dwg_titles(drawing)
         incomplete = dwg_scan.incomplete
         report['titleEvidence'] = {'dwg': dwg_scan.rows, 'pdf': []}
         if pdf is not None:
-            from cad_pdf_evidence import compatible_reading, pdf_evidence
-            from cad_valve_table import valve_dimension_table
+            from cad_pdf_evidence import matches_dimension, pdf_evidence
             document = folder / 'reference.pdf'
             report['pdfSha256'] = _stage(pdf, document)
-            from pypdf import PdfReader
-            report['pdfPageSizes'] = [
-                {'page': number, 'width': float(page.cropbox.width), 'height': float(page.cropbox.height)}
-                for number, page in enumerate(PdfReader(document).pages, start=1)
-            ]
             targets = []
             for row in report['dimensions']:
                 readings = [row['definitionMeasurement'], row['nativeMeasurement']]
@@ -279,7 +278,8 @@ def inspect_files(dwg: Path, pdf: Path | None = None) -> dict:
                 numbers.update(label['value'] for label in row['labels'] if label['value'] is not None)
                 targets.append(numbers)
             try:
-                candidates, titles = pdf_evidence(document, [value for numbers in targets for value in numbers])
+                candidates, titles = pdf_evidence(
+                    document, [value for numbers in targets for value in numbers], report=report)
             except Exception:
                 incomplete = True
                 report['pdfError'] = '无法读取 PDF 文字，请检查文件、页数及文字层。'
@@ -287,27 +287,19 @@ def inspect_files(dwg: Path, pdf: Path | None = None) -> dict:
                 report['pdfCandidates'] = candidates
                 report['titleEvidence']['pdf'] = titles.rows
                 report['titleEvidence']['pdfPageText'] = titles.page_text
-                table = valve_dimension_table(document)
-                if table:
-                    report['tableEvidence'] = table
                 incomplete = incomplete or titles.incomplete
                 for row, numbers in zip(report['dimensions'], targets):
                     row['pdfCandidateIndices'] = [
                         index for index, candidate in enumerate(candidates)
-                        if candidate['value'] in numbers and compatible_reading(candidate, row['type'])
+                        if candidate['value'] in numbers and matches_dimension(candidate, row)
                     ]
         if incomplete:
             report['titleEvidence']['incomplete'] = True
         connection = connection_geometry(drawing, report.get('tableEvidence'))
         if connection:
-            if pdf is not None:
-                from cad_valve_connection_pdf import connection_page_anchor, section_vector_evidence
-                anchor = connection_page_anchor(pdf, connection, report.get('tableEvidence', {}).get('page', 1))
-                if anchor:
-                    connection['pageAnchor'] = anchor
-                    section = section_vector_evidence(pdf, connection, anchor, anchor['page'])
-                    if section:
-                        connection['pdfSectionEvidence'] = section
+            if pdf is not None and 'pdfError' not in report:
+                from cad_valve_connection_match import attach_connection_pdf
+                attach_connection_pdf(document, connection)
             report['connectionGeometry'] = connection
             report['connectionViewMatches'] = connection_view_matches(connection)
         try:

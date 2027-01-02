@@ -26,7 +26,9 @@ const page = z.strictObject({
   coordinateSpace: z.enum(['pdf-points', 'image-pixels']),
   width: positive,
   height: positive,
-  modelAnchor: z.strictObject({ sourceCenter: point, modelCenter: point }).optional(),
+  modelAnchor: z.strictObject({
+    sourceCenter: point, modelCenter: point, rotation: z.literal([0, 90, 180, 270]).optional(),
+  }).optional(),
 })
 
 const entityGeometry = z.discriminatedUnion('type', [

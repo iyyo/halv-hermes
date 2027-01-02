@@ -68,7 +68,7 @@ function withinRadius(dx: number, dy: number, radius: number, scaleX: number, sc
  * @param radius 净距。
  * @returns 引线碰到圆盘时为真。
  */
-export function hitsCircle({ start, center }: Route, point: BalloonPoint, radius: number) {
+export function hitsCircle({ start, center }: Pick<Route, 'start' | 'center'>, point: BalloonPoint, radius: number) {
   const [x, y] = point
   const dx = center[0] - start[0]
   const dy = center[1] - start[1]

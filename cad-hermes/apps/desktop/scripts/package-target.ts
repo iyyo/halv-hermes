@@ -484,6 +484,7 @@ export async function packageTarget(
   }
   await execute(invocation.unsigned ? ['run', 'build', '--profile', 'local'] : ['run', 'build:official'], buildEnv, REPOSITORY_ROOT)
   if (target.platform === 'darwin' || target.platform === 'win32') await execute(['run', 'build:native', '--arch', target.arch], buildEnv)
+  if (target.platform === 'win32') await execute(['run', 'build:maiyulao'], buildEnv)
   if (target.platform === 'win32' && !invocation.unsigned) {
     if (run === undefined) throw new Error('desktop package: signed Windows CAD bridge build requires a supervised run')
     await run.run('build:cad-bridge', 'dotnet', [

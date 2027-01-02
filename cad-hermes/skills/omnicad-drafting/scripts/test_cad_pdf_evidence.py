@@ -69,6 +69,44 @@ class PdfEvidenceTests(unittest.TestCase):
         self.assertEqual(len(rows), 100)
         self.assertEqual(rows[-1], {'page': 2, 'text': '6.50', 'value': 6.5})
 
+    def test_optional_outline_failure_and_budget_preserve_later_text(self):
+        with (patch.object(evidence, 'PdfReader') as reader,
+              patch.object(evidence, 'page_part_evidence', return_value=(None, set())),
+              patch.object(evidence, 'MAX_OUTLINE_PAGES', 2),
+              patch('cad_pdf_outline_dimensions.outline_source') as outline):
+            page = unittest.mock.MagicMock()
+            page.extract_text.return_value = ''
+            page.get_contents.return_value.get_data.return_value = b'q Q'
+            later = unittest.mock.MagicMock()
+            later.extract_text.return_value = '6.5'
+            reader.return_value.pages = [page, page, page, later]
+            outline.side_effect = [ValueError('invalid geometry'), (page, [{'text': 'Ø6.5', 'x': .3, 'y': .7}])]
+            report = {}
+            rows, titles = evidence.pdf_evidence(Path(__file__), [6.5], report=report)
+        self.assertEqual(outline.call_count, 2)
+        self.assertEqual(titles.page_text, [False, False, False, True])
+        self.assertEqual(len(report['pdfPageSizes']), 4)
+        self.assertEqual([(row['page'], row['text']) for row in rows], [(4, '6.5'), (2, 'Ø6.5')])
+
+    def test_outline_requires_single_matching_label_and_dimension_kind(self):
+        from ezdxf.lldxf.const import DIM_ANGULAR_3P, DIM_LINEAR, DIM_RADIUS
+
+        def matches(pdf, label, kind=DIM_LINEAR):
+            return evidence.matches_dimension({'text': pdf, 'outline': True},
+                                              {'labels': [{'text': label}], 'type': kind})
+
+        self.assertTrue(matches('PCD Ø150', 'PCDØ150'))
+        self.assertTrue(matches('4×Ø18', '4 × Ø18'))
+        self.assertTrue(matches('2°', '2°', DIM_ANGULAR_3P))
+        self.assertTrue(matches('R3', 'R3', DIM_RADIUS))
+        for text in ['2×Ø18', 'Ø18', 'PCD Ø18', '18', '4×Ø18 H7', '4×Ø18±0.1']:
+            self.assertFalse(matches('4×Ø18', text))
+        self.assertFalse(matches('2°', '2°'))
+        self.assertFalse(matches('R3', 'R3'))
+        self.assertFalse(matches('12', '1 2'))
+        self.assertFalse(evidence.matches_dimension({'text': '12', 'outline': True},
+                                                    {'labels': [{'text': '12'}, {'text': 'A'}], 'type': DIM_LINEAR}))
+
     def test_resource_limits(self):
         for limit, maximum, message in [
             ('MAX_FILE_BYTES', 1, 'file'),

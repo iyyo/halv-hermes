@@ -6,7 +6,9 @@ import type { DesktopHostChannel, DesktopHostChild } from './host-process.ts'
 const turn = z.number().int().nonnegative()
 const path = z.string().min(1).max(4096).refine(isAbsolute)
 const history = z.object({
-  uploads: z.array(z.object({ turn, path, name: z.string(), id: z.string() })),
+  uploads: z.array(z.object({
+    turn, path, name: z.string(), id: z.string(), imageSource: z.enum(['original', 'preview']).optional(),
+  })),
   drawings: z.array(z.object({ turn, dwgPath: path, pdfPath: path.optional() })),
 })
 type History = z.infer<typeof history>

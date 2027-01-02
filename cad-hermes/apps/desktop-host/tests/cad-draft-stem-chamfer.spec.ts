@@ -44,7 +44,7 @@ it.each([
   '中段倒角C2', '第4段C2', '首段内孔倒角C2', '末段倒角2×30°', '左端1×60°', '首段倒角2',
   '首段C0', '末段C12', '左端C0.0001', '左端倒角C2或C3', '左端C2，首段C3', '两端倒角C2',
   '左端方头□14长18转角0°，左端C2', '右端C2，末段方头□14长18转角0°', '左端倒角C2，另加圆角',
-])('拒绝越界、冲突或含糊的新绘要求 %s', detail => {
+])('拒绝越界、冲突或含糊的新绘要求 %s', (detail) => {
   const text = shaft + '，' + detail
   expect(drawingRoute(text)).toBe('stem-question')
   expect(stemDraftInput(text)).toBeUndefined()
@@ -67,7 +67,7 @@ it.each([
   expect(drawingViolation(plan, manifest({ stem: { ...stem, segments: [left, middle, right] } }))).toBeDefined()
 })
 
-it.each(['左端倒角从C2改为C1', '首段C2改为1×45°', '首段倒角尺寸从2mm改为1mm'])('调整尺寸沿用原注法 %s', text => {
+it.each(['左端倒角从C2改为C1', '首段C2改为1×45°', '首段倒角尺寸从2mm改为1mm'])('调整尺寸沿用原注法 %s', (text) => {
   const plan = prepareStem('首段长改为1.5，' + text, parent)
   if (plan?.route !== 'stem-revision') throw new Error('缺少改倒角')
   expect(plan.expected.segments[0]).toEqual({ ...left, length: 1.5, chamfer: { ...chamfer, size: 1 } })
@@ -78,7 +78,7 @@ it.each(['左端倒角从C2改为C1', '首段C2改为1×45°', '首段倒角尺�
   expect(original.segments[0]?.chamfer?.size).toBe(2)
 })
 
-it.each(['取消左端倒角', '首段去掉外圆倒角', '清除首段的外圆倒角', '取消阀杆左端倒角'])('仅明确清除时传 null %s', text => {
+it.each(['取消左端倒角', '首段去掉外圆倒角', '清除首段的外圆倒角', '取消阀杆左端倒角'])('仅明确清除时传 null %s', (text) => {
   expect(drawingRoute(text)).toBe('stem-revision')
   const plan = prepareStem(text, parent)
   if (plan?.route !== 'stem-revision') throw new Error('缺少清除倒角')
@@ -93,8 +93,41 @@ it.each([
   '首段右端倒角C3', '首段加B型中心孔', '首段外圆倒角从改为C3', '左端方头□14长18转角0°',
   '末段长从41改为45并加C2倒角', '移除右端倒角', '左端长度改为2', '左端倒角改为C3，首段倒角改为C4',
   '左端倒角C1，末段外圆倒角C3或C4', '右端倒角C2，末段长改为2',
-])('拒绝部分执行或猜测改版参数 %s', text => {
+])('拒绝部分执行或猜测改版参数 %s', (text) => {
   expect(prepareStem(text, parent)?.route).toBe('stem-question')
+})
+
+it('倒角位置追问保留尺寸冲突，放行无关操作', () => {
+  const pending = prepareStem('第二段长度改为100，加倒角C2', parent)
+  if (pending?.route !== 'stem-question') throw new Error('缺少倒角位置追问')
+  expect(pending.fields).toEqual(['倒角位置'])
+  expect(stemAnswer(pending, '右端C3')).toBe(pending)
+  expect(stemAnswer(pending, '导出检验表')).toBeUndefined()
+})
+
+it.each([
+  ['加倒角C2', '右端C2', 'C2'],
+  ['加倒角C2', '右端倒角C2', 'C2'],
+  ['加倒角2×45°', '右端C2', '2×45°'],
+  ['加倒角', '右端倒角C2', 'C2'],
+])('改长并%s，补答%s保留原注法和段长修改', (clause, answer, note) => {
+  const pending = prepareStem('第二段长度改为100，' + clause, parent)
+  if (pending?.route !== 'stem-question') throw new Error('缺少倒角位置追问')
+  const plan = stemAnswer(pending, answer)
+  if (plan?.route !== 'stem-revision') throw new Error('缺少改长和倒角的合并改版')
+  expect(plan.expected.segments).toEqual([
+    { ...left, chamfer }, { ...middle, length: 100 }, { ...right, chamfer: { ...chamfer, original: note } },
+  ])
+})
+
+it.each(['加倒角C2', '加倒角'])('%s 补答右端C2不能覆盖已有右端C1', (clause) => {
+  const tail = { ...right, chamfer: { ...chamfer, size: 1, original: 'C1' } }
+  const prior = { ...parent, stem: { ...base, segments: [left, middle, tail] } }
+  const pending = prepareStem('第二段长度改为100，' + clause, prior)
+  if (pending?.route !== 'stem-question') throw new Error('缺少倒角位置追问')
+  const retry = stemAnswer(pending, '右端C2')
+  if (retry?.route !== 'stem-question') throw new Error('已有倒角须重新确认')
+  expect(retry.question.question).toContain('原倒角')
 })
 
 it('原段长不符或角度不符时，分次补答后才合并两项', () => {
@@ -126,7 +159,8 @@ it('工具调用拦截新绘 null、错角度、非端段、同段冲突和未�
   if (plan?.route !== 'stem-revision') throw new Error('缺少改长')
   const stem = { ...plan.expected, segments: [left, { ...middle, length: 100 }, right] }
   expect(drawingViolation(plan, manifest({ stem }))).toBeUndefined()
-  expect(drawingViolation(plan, manifest({ stem: { ...stem, segments: [{ ...left, chamfer: null }, ...stem.segments.slice(1)] } }))).toBeDefined()
+  const cleared = { ...stem, segments: [{ ...left, chamfer: null }, ...stem.segments.slice(1)] }
+  expect(drawingViolation(plan, manifest({ stem: cleared }))).toBeDefined()
 })
 
 it('同会话补答只改指定端，后续版本继承、改尺寸、清除均通过桌面参数路径', async () => {

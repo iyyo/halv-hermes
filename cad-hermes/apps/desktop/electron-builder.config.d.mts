@@ -18,8 +18,13 @@ export interface DesktopElectronBuilderConfig {
   readonly asarUnpack: readonly string[]
   readonly extraResources: readonly [
     { readonly from: string, readonly to: 'runtime' },
+    { readonly from: string, readonly to: 'halv/skills' },
+    { readonly from: string, readonly to: 'halv/cad-hermes.patch.yml' },
     { readonly from: string, readonly to: 'icon.png' },
-    ...{ readonly from: string, readonly to: 'tray.ico' }[],
+    ...(
+      | { readonly from: string, readonly to: 'tray.ico' | 'halv/maiyulao/maiyulao-cad.exe' | 'halv/cad-bridge/CadBridge.dll' }
+      | { readonly from: string, readonly to: 'halv/maiyulao/source', readonly filter: readonly string[] }
+    )[],
   ]
   readonly mac: {
     readonly extendInfo: {

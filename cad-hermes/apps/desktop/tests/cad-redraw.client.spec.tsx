@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { LocalCadProgress, type LocalCadApi } from '../src/client/cad-local-progress.tsx'
-import { button, click, jobId, ticketId, workspaceApi } from './cad-flange-workspace.fixture.ts'
+import { button, click, jobId, openDrawingAttachments, ticketId, workspaceApi } from './cad-flange-workspace.fixture.ts'
 
 const cadDrawing = workspaceApi()
 const sessionId = 'readback'
@@ -52,6 +52,7 @@ it('摘要显示首项，展开逐项核对单位，下载仍绑定上版', asyn
   ])
   click(details)
   expect(screen.queryByRole('list')).toBeNull()
+  await openDrawingAttachments()
   await act(async () => { click('下载 DWG 源文件') })
   expect(cadDrawing).toHaveBeenLastCalledWith({ action: 'local-download', sessionId, jobId: ticketId, format: 'dwg' })
   expect(button('预览 PDF')).toHaveProperty('disabled', false)
@@ -80,6 +81,7 @@ it('无数值时仅按授权重绘，同步连点和回执到达后都不能重�
   publish({ sessionId, jobId, type: 'local-progress', text: '正在转换' })
   expect(screen.getByRole('status').textContent).toBe('正在转换')
   publish({ sessionId, jobId, type: 'local-completed', text: '重绘完成' })
+  await openDrawingAttachments()
   expect(screen.getByRole('status').textContent).toBe('重绘完成')
   expect(screen.queryByRole('alert')).toBeNull()
 })

@@ -1,11 +1,11 @@
 /** Page-level identification for the original drawings. */
-import { useCallback, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 import fields from '@deepseek-ai/dsh-client-ui-primitives/src/client/settings-form/fields.module.css'
 import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives/src/client/StateDot.tsx'
 import type { PrecisionReview } from '../cad-precision-contract.ts'
 import { comparePage } from '../cad-precision-pair.ts'
-import { location, PrecisionPreview } from './cad-precision-preview.tsx'
+import { PrecisionPreview, regionLocation } from './cad-precision-preview.tsx'
 import { RestoreSelect } from './cad-restore-review-controls.tsx'
 import { sourceFormat } from './cad-precision-source.ts'
 
@@ -36,6 +36,14 @@ function describe(labels: { field: string; value: string; handle?: string }[], z
 
 type Props = { sessionId: string; review: PrecisionReview; zh: boolean }
 
+function textlessPage(review: PrecisionReview, page: number, zh: boolean) {
+  const hasOutline = review.rows.some(row => row.options.some(option => option.page === page && option.outline))
+  if (hasOutline) return zh
+    ? '本页未提取到文字层内容，轮廓读数仅可定位。请对照原页核对图签。'
+    : 'No text extracted from the text layer. Outline readings are for location only. Check the original title block.'
+  return zh ? '本页未提取到文字，请对照原页核对图签。' : 'No text extracted. Check the title block on this page.'
+}
+
 function PageSummary({ review, zh, page, hasText = true, showPage = false }: Pick<Props, 'review' | 'zh'> & {
   page: number
   hasText?: boolean | undefined
@@ -48,8 +56,7 @@ function PageSummary({ review, zh, page, hasText = true, showPage = false }: Pic
     <StateDot state={status === 'match' ? 'done' : 'warning'} />
     <span className={fields.label}>
       {showPage && (zh ? `PDF 第 ${page} 页 · ` : `PDF p. ${page} · `)}
-      {hasText ? describe(labels, zh)
-        : (zh ? '本页未提取到文字，请对照原页核对图签。' : 'No text extracted. Check the title block on this page.')}
+      {hasText ? describe(labels, zh) : textlessPage(review, page, zh)}
     </span>
     {hasText && <span className={fields.hint}>{status === 'missing' && !review.rows.length
       ? (zh ? '图号或版次缺失，请对照原页核对图签。' : 'Missing number or revision. Check the original title block.')
@@ -57,13 +64,45 @@ function PageSummary({ review, zh, page, hasText = true, showPage = false }: Pic
   </div>
 }
 
-function PageTitles({ sessionId, review, zh, pages }: Props & { pages: boolean[] | undefined }) {
-  const [page, setPage] = useState('1')
+function PageTitles({ sessionId, review, zh, pages, endPage }: Props & {
+  pages: boolean[] | undefined
+  endPage: number | undefined
+}) {
+  const [page, setPage] = useState(String(endPage ?? 1))
+  const [showProfile, setShowProfile] = useState(false)
+  const tablePage = review.tableEvidence?.page
   const [open, setOpen] = useState(false)
   const toggle = useCallback(() => { setOpen(previous => !previous) }, [])
   const titles = review.titleEvidence
   const format = sourceFormat(review.name)
   const number = Number(page)
+  const candidate = review.connectionGeometry?.sectionHint
+  const section = candidate && endPage && candidate.page !== endPage && pages?.[candidate.page - 1] !== undefined
+    ? candidate : undefined
+  const evidence = review.connectionGeometry?.pdfSectionEvidence
+  const profile = endPage && evidence?.page === endPage ? evidence.previewBounds : undefined
+  const onSection = number === section?.page
+  const onProfile = number === endPage && showProfile && !!profile
+  const boundsRatio = onSection ? section.boundsRatio : onProfile ? profile :
+    number === endPage ? review.connectionGeometry?.pageAnchor?.boundsRatio : undefined
+  const selectPage = useCallback((value: string) => {
+    setShowProfile(false)
+    setPage(value)
+  }, [])
+  const showEnd = useCallback(() => {
+    selectPage(String(endPage))
+    setOpen(true)
+  }, [selectPage, endPage])
+  const showSection = useCallback(() => {
+    selectPage(String(section?.page))
+    setOpen(true)
+  }, [selectPage, section?.page])
+  const locateProfile = useCallback(() => {
+    setPage(String(endPage))
+    setShowProfile(true)
+    setOpen(true)
+  }, [endPage])
+  const focus = useMemo(() => regionLocation(number, boundsRatio), [boundsRatio, number])
   const choices = pages?.map((_, i) => ({
     label: zh ? `PDF 第 ${i + 1} 页` : `PDF page ${i + 1}`, value: String(i + 1),
   }))
@@ -73,14 +112,34 @@ function PageTitles({ sessionId, review, zh, pages }: Props & { pages: boolean[]
       {review.rows.length > 0 && pages.length > 1
         ? pages.map((hasText, i) => <PageSummary key={i + 1} review={review} zh={zh} page={i + 1} hasText={hasText} showPage />)
         : <PageSummary review={review} zh={zh} page={number} hasText={pages[number - 1]} />}
+      {endPage && pages.length > 1 && <span className={fields.hint}>
+        {zh ? `连接端在第 ${endPage} 页` : `Connection end on page ${endPage}`}
+        {tablePage && tablePage !== endPage && pages[tablePage - 1] !== undefined &&
+          (zh ? `，尺寸表在第 ${tablePage} 页` : `, dimension table on page ${tablePage}`)}
+      </span>}
       <div className="halv-restore-toolbar">
         {pages.length > 1 ? <RestoreSelect label={zh ? 'PDF 页码' : 'PDF page'} value={page}
-          choices={choices} onChange={setPage} /> : <span className={fields.label}>{choices[0]?.label}</span>}
+          choices={choices} onChange={selectPage} /> : <span className={fields.label}>{choices[0]?.label}</span>}
         <Button size="sm" aria-expanded={open} onClick={toggle}>
           {open ? (zh ? '收起 PDF' : 'Hide PDF') : (zh ? '对照 PDF' : 'Compare PDF')}
         </Button>
+        {(onProfile || onSection) && <Button size="sm" onClick={showEnd}>
+          {zh ? '查看连接端' : 'Show connection end'}
+        </Button>}
+        {profile && !onProfile && <Button size="sm" onClick={locateProfile}>
+          {zh ? '查看侧视轮廓' : 'Show side profile'}
+        </Button>}
+        {section && !onSection && <Button size="sm" onClick={showSection}>
+          {zh ? '查看剖面候选' : 'Show section candidate'}
+        </Button>}
       </div>
-      {open && <PrecisionPreview sessionId={sessionId} jobId={review.jobId} zh={zh} focus={location({ page: number })} />}
+      {open && onSection && <span className={fields.hint}>{zh
+        ? `框内检测到 ${section.strokeCount} 条斜线，剖面归属待核对。`
+        : `${section.strokeCount} hatch strokes detected. Verify the section on this sheet.`}</span>}
+      {open && <PrecisionPreview sessionId={sessionId} jobId={review.jobId} zh={zh} focus={focus}
+        description={onSection ? (zh ? '剖面候选' : 'Section candidate')
+          : onProfile ? (zh ? '侧视轮廓' : 'Side profile')
+            : boundsRatio ? (zh ? '连接端' : 'Connection end') : undefined} />}
     </>}
     {review.flangeScale && (pages ? <span className={fields.hint}>{zh
       ? `换算值仅依据 ${format}，供比对使用。` : `Conversions use the ${format} only, for comparison.`}</span>
@@ -95,7 +154,11 @@ export function PrecisionTitles({ sessionId, review, zh }: Props) {
   const titles = review.titleEvidence
   const pageText = titles?.pdfPageText ?? review.flangeScale?.pdfPageText
   if (pageText || review.flangeScale) {
-    return <PageTitles key={`${review.jobId}:${pageText?.length ?? 0}`} sessionId={sessionId} review={review} zh={zh} pages={pageText} />
+    const anchor = review.connectionGeometry?.pageAnchor
+    const endPage = anchor?.method === 'vector-hole-pattern' && pageText?.[anchor.page - 1] !== undefined
+      ? anchor.page : undefined
+    return <PageTitles key={`${review.jobId}:${pageText?.length ?? 0}:${endPage ?? 0}`} sessionId={sessionId}
+      review={review} zh={zh} pages={pageText} endPage={endPage} />
   }
   const pages = new Set<number>()
   for (const row of review.rows) {

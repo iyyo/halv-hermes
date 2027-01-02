@@ -12,12 +12,13 @@ type Source = { dwg: string; dwgPath?: string | undefined; pdf?: string | undefi
 type SheetSource = Source & { review: PrecisionReview; viewportReader?: PrecisionViewports }
 const pendingViewports = '卖鱼佬视口待核，解析降级或视口数据不完整。'
 
-async function verifyFile(path: string | undefined, expected: string, limit: number) {
+export async function verifyFile(path: string | undefined, expected: string, limit: number) {
   if (!path || !isAbsolute(path)) throw new Error('请重新选择原图。')
   const file = await open(path, 'r').catch(() => { throw new Error('原图已移走，请重新选择。') })
   try {
     const stat = await file.stat()
-    if (!stat.isFile() || stat.size > limit) throw new Error('原图不可用。')
+    if (!stat.isFile()) throw new Error('原图不可用。')
+    if (stat.size > limit) throw new Error('原图超过 ' + String(limit / 1024 / 1024) + ' MiB，请压缩后重新添加。')
     const hash = createHash('sha256')
     let size = 0
     for await (const chunk of file.createReadStream({ autoClose: false })) {
@@ -40,7 +41,7 @@ export async function verifyInputs(data: Source) {
 
 /** Run only the installed DWG readers. Arguments and evidence are supplied by Main. */
 export async function renderEvidence(script: string, dwg: string, digest: string,
-  renderer: 'cad_view_preview.py' | 'cad_external_sheet.py', evidence: unknown) {
+  renderer: 'cad_view_preview.py' | 'cad_external_sheet.py' | 'cad_source_balloons.py' | 'cad_source_xlsx.py', evidence: unknown) {
   const python = process.env.HALV_CAD_PYTHON
   if (!python || !isAbsolute(python) || !isAbsolute(dwg)) throw new Error('请重新选择 DWG 或 DXF。')
   const args = [join(dirname(script), renderer), dwg, digest]
@@ -51,7 +52,10 @@ export async function renderEvidence(script: string, dwg: string, digest: string
     }, (error, stdout, stderr) => {
       if (error && renderer === 'cad_external_sheet.py' && stderr.includes('ViewportEvidenceError:')) {
         reject(new Error('卖鱼佬视口待核，请在预览中核对原图视口差异。'))
-      } else if (error) reject(new Error('无法生成图纸，请核对原图和检验特性。'))
+      } else if (error && renderer === 'cad_source_balloons.py' && stderr.includes('ValueError: Invalid photo')) {
+        reject(new Error('照片无法解码，请检查图片大小和格式，重新添加单张 PNG 或 JPEG。'))
+      } else if (error && renderer === 'cad_source_xlsx.py') reject(new Error('无法生成 Excel 检验表，请核对尺寸清单。'))
+      else if (error) reject(new Error('无法生成图纸，请核对原图和检验特性。'))
       else resolve(stdout)
     })
     child.stdin?.on('error', () => child.kill())

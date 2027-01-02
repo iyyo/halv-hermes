@@ -70,15 +70,15 @@ function drawingRequest(request: string): DrawingRequest | undefined {
   const source = stem ? text.replace(/按照(?=企标|企业标准)/gu, '按') : text
   if (!createDrawing.test(text) || reference.test(source) || /再(?:把|将)?孔数改/u.test(text)) return
   const subject = text.replace(createDrawing, '').replace(/[。！!]+$/u, '')
-  if (/^(?:二维|2d)?(?:手动)?(?:法兰)?球阀(?:的)?(?:二维|2d)?(?:结构示意图|示意图|结构图|剖视图|图纸|图)?$/iu.test(subject)) return { route: 'ball-valve' }
+  const valve = /^(?:二维|2d)?(?:手动)?(?:法兰)?(球阀|截止阀)(?:的)?(?:二维|2d)?(?:结构示意图|示意图|结构图|剖视图|图纸|图)?$/iu.exec(subject)?.[1]
+  if (valve) return { route: valve === '截止阀' ? 'globe-valve' : 'ball-valve' }
   if (stem) {
     if (subject.includes('基准') || complexStem.test(subject) || featureMarker.test(subject) || chamferMarker.test(subject) || roughnessMarker.test(subject) || ruleRequested(subject)) {
       return prepareStem(request) ?? { route: 'complex-stem' }
     }
     if (!/阶梯|台阶|段|轴肩/u.test(subject)) return
     const parsed = prepareStem(request)
-    if (parsed?.route === 'stem' || parsed?.route === 'stem-question') return parsed
-    return { route: 'stem', text: request }
+    return parsed?.route === 'stem' || parsed?.route === 'stem-question' ? parsed : { route: 'stem', text: request }
   }
   if (mechanical.test(subject)) return flangeSection(subject, request) ?? { route: 'manifest', flange: flangeEndView(subject) }
 }

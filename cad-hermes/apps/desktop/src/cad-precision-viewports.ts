@@ -5,7 +5,7 @@ import { extname, isAbsolute, join } from 'node:path'
 import { verifyInputs } from './cad-precision-output.ts'
 import { maiyulaoEnabled } from './maiyulao-audit.ts'
 import { runKernel } from './maiyulao-kernel.ts'
-import { maiyulaoVersion } from './maiyulao-runtime.ts'
+import { desktopCadEngine, maiyulaoVersion } from './maiyulao-runtime.ts'
 
 // viewports() alone can return plausible rows even when the DWG parser degraded.
 const query = `const doc = cad.open(inputs[0]);
@@ -18,6 +18,8 @@ const pending = { ok: false, degraded: true } as const
 type Evidence = typeof pending | { ok: true; result: unknown[] }
 
 async function installed() {
+  const bundled = desktopCadEngine()
+  if (bundled) return (await lstat(bundled).catch(() => undefined))?.isFile()
   // The normal tool can install the CLI on demand. A sheet preview must only use a local installation.
   const local = process.env.LOCALAPPDATA
   if (!local || process.platform !== 'win32' || process.arch !== 'x64') return false

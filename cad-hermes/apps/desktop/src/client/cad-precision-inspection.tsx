@@ -1,13 +1,15 @@
-import { useCallback, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { useCallback, useId, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
+import { DesktopAccordion } from '@deepseek-ai/dsh-client-ui-primitives/src/client/DesktopSettingsControls.tsx'
 import { Input } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Input.tsx'
 import fields from '@deepseek-ai/dsh-client-ui-primitives/src/client/settings-form/fields.module.css'
 import { precisionItem, precisionReview, type PrecisionItem, type PrecisionReview } from '../cad-precision-contract.ts'
 import { batchChoices, inspectionChoices } from '../cad-precision-inspection.ts'
 import { PrecisionItemActions } from './cad-precision-item-actions.tsx'
-import { CadDisclosure, RestoreSelect } from './cad-restore-review-controls.tsx'
+import { RestoreSelect } from './cad-restore-review-controls.tsx'
 import { restoreReviewApi } from './cad-restore-review-types.ts'
-import { PrecisionSavedItems } from './cad-precision-saved-items.tsx'
+import { PrecisionSavedItems, PrecisionSavedPreview } from './cad-precision-saved-items.tsx'
+import { PrecisionInspectionHeader, previewBlocker, type InspectionPanel } from './cad-precision-inspection-header.tsx'
 import { useSheetExport } from './cad-precision-sheet-export.ts'
 
 /** Export shares the review write lock but returns no revision. */
@@ -48,6 +50,10 @@ function InspectionSheet({ review, zh, disabled, dimensionsDirty, sessionId, run
   const { jobId, revision, inspectionItems: items = [] } = review
   const choices = useMemo(() => inspectionChoices(review, zh), [review, zh])
   const [selection, setSelection] = useState<string>()
+  const [panel, setPanel] = useState<InspectionPanel>('closed')
+  const toggle = useCallback((next: string[]) => { setPanel(next.length ? 'editor' : 'closed') }, [])
+  const previewId = useId()
+  const preview = useRef<HTMLDivElement>(null)
   const nameField = useRef<HTMLInputElement>(null)
   const editFeature = useCallback(() => {
     nameField.current?.scrollIntoView({ block: 'center' })
@@ -111,15 +117,17 @@ function InspectionSheet({ review, zh, disabled, dimensionsDirty, sessionId, run
     else setError(zh ? '检验特性保存失败，已保留输入。请刷新核对后重试。' :
       'Could not save the feature. Edits kept. Refresh and retry.')
   }, [disabled, id, locked, saved, run, sessionId, jobId, revision, update, key, zh, clearFeedback])
-  const exportDisabled = disabled || dimensionsDirty || dirty.length > 0 || !items.length || loading || blocked
-    || items.some(item => !choices.some(entry => entry.id === item.id && !entry.blocked))
+  const blocker = previewBlocker(items, choices, choice, dimensionsDirty, zh)
+  const pending = dimensionsDirty || dirty.length > 0
+  const exportDisabled = disabled || pending || Boolean(blocker) || loading || blocked
+  if (blocker && panel === 'preview') setPanel('editor')
   const inputs = [
     { name: 'name', label: zh ? '特性名称' : 'Feature name', props: { maxLength: 64 } },
     { name: 'lower', label: zh ? '下偏差' : 'Lower deviation', props: { type: 'number', step: 'any' } },
     { name: 'upper', label: zh ? '上偏差' : 'Upper deviation', props: { type: 'number', step: 'any' } },
     { name: 'basis', label: zh ? '公差依据' : 'Tolerance basis', props: { maxLength: 120 } },
   ] as const
-  return <CadDisclosure title={zh ? '外图检验特性' : 'Drawing inspection features'} bodyClassName="halv-restore-body">
+  const content = <>
     {dimensionsDirty && <p className={fields.hint} role="status">{zh
       ? '尺寸有未保存修改，请先保存确认再加入或导出检验表。'
       : 'Save pending dimension changes before adding features or exporting.'}</p>}
@@ -129,10 +137,8 @@ function InspectionSheet({ review, zh, disabled, dimensionsDirty, sessionId, run
           choices={choices.map(entry => ({ value: entry.id, label: entry.label }))} />
         <span className={fields.label}>{zh ? '源圆直径' : 'Source diameter'} {choice.diameter} {review.units}</span>
       </div>
-      <p className={fields.hint} role="status">
-        {choice.blocked || (saved ? (zh ? '已加入检验表' : 'Added to sheet')
-          : (zh ? '关联已核对，可加入检验表' : 'Links reviewed. Ready for inspection.'))}
-      </p>
+      {items.length > 0 && !saved && choice.blocked && <p className={fields.hint} role="status">{choice.blocked}</p>}
+      {saved && !choice.blocked && <p className={fields.hint} role="status">{zh ? '已加入检验表' : 'Added to sheet'}</p>}
       <div className="halv-restore-toolbar">
         {inputs.map(({ name, label, props }) => <label key={name} className="halv-restore-field">
           <span className={fields.label}>{label}</span>
@@ -147,8 +153,7 @@ function InspectionSheet({ review, zh, disabled, dimensionsDirty, sessionId, run
         zh={zh} disabled={disabled} saved={Boolean(saved)} draft={Boolean(draft)}
         item={!locked && valid ? parsed.data : undefined} save={save} discard={discard} />
     </>}
-    <PrecisionSavedItems sessionId={sessionId} review={review} choices={choices} zh={zh}
-      selected={id} onSelect={select} disabled={disabled} onEdit={editFeature} run={run} onIssues={onIssues} onLoading={onLoading} />
+    <PrecisionSavedItems review={review} choices={choices} zh={zh} selected={id} onSelect={select} disabled={disabled} preview={preview} />
     {blocked && !loading && <p role="status" className={fields.invalid}>
       {zh ? '导出前请在气泡图预览中处理待核对项。' : 'Resolve issues in the preview before export.'}
     </p>}
@@ -171,7 +176,19 @@ function InspectionSheet({ review, zh, disabled, dimensionsDirty, sessionId, run
         {result === 'xlsx' ? (zh ? '已导出 Excel 检验表' : 'Excel inspection sheet exported')
           : (zh ? '已导出气泡图与检验表' : 'Balloon drawing and inspection sheet exported')}
       </p>}
-  </CadDisclosure>
+  </>
+  return <DesktopAccordion.Root<string> keepMounted value={panel === 'closed' ? [] : ['editor']} onValueChange={toggle}>
+    <DesktopAccordion.Item value="editor">
+      <PrecisionInspectionHeader zh={zh} disabled={disabled} panel={panel} onChange={setPanel} choice={choice}
+        items={items} onSelect={select} blocker={blocker} dirty={pending} previewId={previewId} />
+      <div id={previewId}>
+        {panel === 'preview' && !blocker && <PrecisionSavedPreview sessionId={sessionId} review={review} zh={zh}
+          selected={id} onSelect={select} disabled={disabled} onEdit={editFeature} run={run}
+          onIssues={onIssues} onLoading={onLoading} preview={preview} />}
+      </div>
+      {choice && <DesktopAccordion.Panel><div className="halv-restore-body">{content}</div></DesktopAccordion.Panel>}
+    </DesktopAccordion.Item>
+  </DesktopAccordion.Root>
 }
 
 /** Preserve unsaved circle edits across drawing switches within the current review session. */
@@ -185,6 +202,6 @@ export function PrecisionInspection(props: Props) {
       return next
     })
   }, [])
-  if (!props.review.viewMatches?.length) return null
+  if (props.review.balloonSource && !props.review.viewMatches?.length && !props.review.inspectionItems?.length) return null
   return <InspectionSheet key={props.review.jobId} {...props} drafts={drafts} update={update} />
 }

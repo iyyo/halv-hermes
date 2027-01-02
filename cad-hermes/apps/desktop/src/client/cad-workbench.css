@@ -1,0 +1,209 @@
+[data-conversation-content]:has(> [data-halv-cad-root] > [data-halv-workbench]) {
+  display: grid;
+  --halv-instructions-width: clamp(320px, 31%, 460px);
+  grid-template-columns: minmax(0, var(--halv-instructions-width)) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  --dsh-chat-content-width: 100%;
+  --dsh-composer-card-max-width: 100%;
+  --dsh-composer-side-clearance: 16px;
+  --dsh-chat-end-reserve-max: 0px;
+  --dsh-chat-end-inset: 0px;
+}
+
+[data-halv-cad-root] { display: contents; }
+[data-conversation-content]:has(> [data-halv-cad-root] > [data-halv-workbench]) [data-conversation-scroll] {
+  grid-column: 1;
+  grid-row: 1;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  background: var(--dsw-alias-bg-base);
+}
+
+[data-conversation-content]:has(> [data-halv-cad-root] > [data-halv-workbench][data-halv-instructions="closed"]) {
+  grid-template-columns: 0 minmax(0, 1fr);
+}
+
+[data-conversation-content]:has(> [data-halv-cad-root] > [data-halv-workbench][data-halv-instructions="closed"]) [data-conversation-scroll] {
+  display: none;
+}
+
+[data-conversation-content]:has(> [data-halv-cad-root] > [data-halv-workbench]) [data-slot-factory-children="conversation.content:widthControls"],
+[data-conversation-content]:has(> [data-halv-cad-root] > [data-halv-workbench]:not([data-halv-usage])) [data-composer-dock],
+[data-conversation-variant="main"][data-content-phase="hero"] [data-slot="conversation.hero.agentPreset"],
+[data-phase]:has([data-conversation-variant="main"]) [data-slot="conversation.session.header.actions"] > [data-plugin="@deepseek-ai/dsh-client-ui-agent-preset"] {
+  display: none !important;
+}
+
+[data-conversation-content]:has(> [data-halv-cad-root] > [data-halv-workbench]:not([data-halv-usage])) [data-turn-tail] button[aria-haspopup="dialog"] {
+  display: none;
+}
+
+[data-conversation-content]:has(> [data-halv-cad-root] > [data-halv-workbench]) [data-composer-card] {
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, 1px) var(--dsw-alias-border-l2);
+}
+
+[data-conversation-content]:has(> [data-halv-cad-root] > [data-halv-workbench]) [data-slot="conversation.input.model"] {
+  --dsh-composer-model-icon-display: none;
+  --dsh-composer-model-text-display: block;
+}
+
+[data-conversation-content]:has(> [data-halv-cad-root] > [data-halv-workbench]) [data-model-compact] { column-gap: 4px; }
+
+[data-conversation-content]:has(> [data-halv-cad-root] > [data-halv-workbench]) [data-message-bubble] {
+  border-radius: var(--dsw-radius-md);
+}
+
+.halv-workbench {
+  box-sizing: border-box;
+  grid-column: 2;
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  border-inline-start: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-module-platform);
+}
+.halv-workbench[hidden] { display: none; }
+
+.halv-instructions-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  -webkit-app-region: no-drag;
+}
+
+/* Let the document tabs share the title row only while a preview is docked. */
+@media (min-width: 781px) {
+  [data-window-drag]:has(> [data-conversation-header-leading]):has(.halv-instructions-toolbar [aria-expanded="true"]) {
+    anchor-name: --halv-chat-header;
+    width: var(--halv-chat-header-width, 100%);
+  }
+}
+.halv-workbench-details:empty { display: none; }
+.halv-workbench-details {
+  order: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  max-height: 38%;
+  overflow: auto;
+  background: var(--dsw-alias-bg-base);
+  border-block-start: 1px solid var(--dsw-alias-border-l1);
+  overflow-wrap: anywhere;
+}
+
+.halv-cad-workbench-result { gap: 4px 12px; padding: 8px 12px; }
+.halv-cad-workbench-result .halv-cad-attachments { width: auto; flex-wrap: wrap; }
+.halv-cad-result-meta { flex: 1 1 12rem; min-width: 0; display: grid; gap: 2px; }
+.halv-cad-result-meta > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.halv-cad-result-changes { flex-basis: 100%; }
+.halv-cad-result-changes > [data-disclosure-header] { width: max-content; max-width: 100%; }
+
+.halv-workbench-paper {
+  anchor-name: --halv-drawing-paper;
+  min-height: 0;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  overflow: auto;
+  padding: 16px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.halv-workbench-paper-empty h3 { margin: 0; font-size: 16px; color: var(--dsw-alias-label-primary); }
+.halv-workbench-paper-empty p { margin: 6px 0 16px; }
+.halv-workbench-empty-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+.halv-workbench-paper-idle { display: none; }
+.halv-workbench-details:has([data-halv-drawing-result], [data-halv-drawing-busy]) + .halv-workbench-paper .halv-workbench-paper-empty { display: none; }
+.halv-workbench-details:has([data-halv-drawing-result]) + .halv-workbench-paper .halv-workbench-paper-idle { display: block; }
+
+.halv-drawing-download-menu { z-index: 1100; }
+.halv-drawing-download-menu [role="menu"] {
+  padding: 4px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: var(--dsw-elevation-panel);
+}
+.halv-drawing-download-menu [data-highlighted] { background: var(--dsw-alias-interactive-bg-hover); }
+
+/* Keep zoom reachable above the scrollable drawing. */
+:has(> [data-rightbar-col]):has([data-halv-paper]) > [data-rightbar-col] {
+  [data-document-zoom-frame]:has(> [data-document-zoom-controls]) {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  [data-document-zoom-controls] {
+    position: static;
+    grid-row: 1;
+    justify-self: end;
+    margin: 4px 12px;
+    border-radius: 8px;
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
+}
+
+/* Keep the existing resize delta and collapsed rail while using a denser history track. */
+html[data-windows-titlebar] :has(> [data-rightbar-col]):has([data-halv-paper]):not([data-sidebar-drawer], [data-sidebar-collapsed]) {
+  --halv-history-track: calc(var(--dsh-windows-sidebar-width) - 64px);
+
+  &[data-rightbar-collapsed] { grid-template-columns: var(--halv-history-track) minmax(0, 1fr) 0 !important; }
+  & [data-slot="sidebar"] > [style*="width"] { max-width: 100%; }
+  &[data-rightbar-collapsed] > [data-side="sidebar"] { left: var(--halv-history-track) !important; }
+}
+
+/* The document tab stays in its original dock and uses its existing viewer and file lifetime. */
+@supports (top: anchor(top)) {
+  :not([data-rightbar-collapsed], [data-rightbar-fullscreen]):has([data-halv-paper]):has(> [data-rightbar-col] [data-sidebar-right-session]:not([hidden]) > [data-slot="rightbar.session"] > [data-sidebar-right-panel="push"][data-sidebar-right-open] [role="tab"][aria-selected="true"] [data-slot="sidebar.right.pane.tab.title"][data-plugin="@deepseek-ai/dsh-client-ui-sidebar-documentpreview"]) {
+    --halv-chat-header-width: clamp(320px, 31%, 460px);
+    grid-template-columns: var(--halv-history-track, var(--dsh-windows-sidebar-width, auto)) minmax(0, 1fr) 0 !important;
+    transition: none;
+
+    > [data-rightbar-col] {
+      position: absolute;
+      grid-area: auto;
+      position-anchor: --halv-drawing-paper;
+      inset: anchor(--halv-chat-header top, anchor(top)) anchor(right) anchor(bottom) anchor(left);
+      z-index: 1;
+      background: var(--dsw-alias-bg-base);
+      overflow: clip;
+
+      [data-sidebar-right-panel="push"] { width: 100%; }
+      [data-dockkit-strip] {
+        padding-block: 11px;
+        border-block-end: 1px solid var(--dsw-alias-border-l1);
+      }
+    }
+
+    > [data-side="sidebar"] { left: var(--halv-history-track, var(--dsh-windows-sidebar-width)) !important; }
+    > [data-side="rightbar"] { display: none; }
+  }
+}
+
+@media (max-width: 780px) {
+  [data-conversation-content]:has(> [data-halv-cad-root] > [data-halv-workbench]) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 42%);
+  }
+
+  .halv-workbench { grid-column: 1 / -1; grid-row: 1; border-inline-start: 0; }
+
+  [data-conversation-content]:has(> [data-halv-cad-root] > [data-halv-workbench]) [data-conversation-scroll] {
+    grid-column: 1;
+    grid-row: 2;
+    border-block-start: 1px solid var(--dsw-alias-border-l3);
+  }
+
+  [data-conversation-content]:has(> [data-halv-cad-root] > [data-halv-workbench][data-halv-instructions="closed"]) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+}

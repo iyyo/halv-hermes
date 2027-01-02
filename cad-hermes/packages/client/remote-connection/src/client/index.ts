@@ -28,8 +28,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   }
 }
 
-/** Services consumed by the settings registration. */
-export const inject = ['slots', 'locale', 'remote', 'remoteAccess', 'resources']
+/** The generated Remote must outlive a settings or locale reload. */
+export const inject = ['remote']
 
 /**
  * Mount the Remote and register the browser settings section and polling.
@@ -39,9 +39,9 @@ export const inject = ['slots', 'locale', 'remote', 'remoteAccess', 'resources']
 export async function apply(ctx: Context): Promise<void> {
   await ctx.remote.$mount(remoteConnectionRemote)
   if ('dshDesktop' in globalThis) return
-  ctx.effect(() => ctx.locale.register('remoteConnection', { en, zh, ja, es, fr, de, ru, pt }), 'remote-connection: dictionaries')
-  const t = ctx.locale.bind('remoteConnection')
-  ctx.inject(['remote.remoteConnection'], (scope) => {
+  ctx.inject(['remote.remoteConnection', 'slots', 'locale', 'remoteAccess', 'resources'], (scope) => {
+    scope.effect(() => scope.locale.register('remoteConnection', { en, zh, ja, es, fr, de, ru, pt }), 'remote-connection: dictionaries')
+    const t = scope.locale.bind('remoteConnection')
     const controller = new RemoteConnectionController(scope.remote.remoteConnection)
     let loginAddress: string | null = null
     const link = new LoginLinkController(scope.remote.remoteConnection, writeClipboard,

@@ -1,5 +1,6 @@
 /** Session-scoped IPC ownership for the drawing review panel. */
 import { useEffect, useRef, useState } from 'react'
+import { useCadWorkbench } from './cad-workbench.tsx'
 import {
   readRestoreDraft, readRestoreDrafts, readRestoreGeneration, restoreReviewApi,
   type RestoreDraft, type RestoreDraftSummary,
@@ -9,6 +10,7 @@ function failureMessage(error: unknown): string { return error instanceof Error 
 
 /** Load current-session summaries and refresh only on owned drawing notifications. */
 export function useRestoreDrafts(sessionId: string) {
+  const activate = useCadWorkbench()?.activate
   const [drafts, setDrafts] = useState<RestoreDraftSummary[]>()
   const [failure, setFailure] = useState<string>()
   const [loading, setLoading] = useState(false)
@@ -20,11 +22,14 @@ export function useRestoreDrafts(sessionId: string) {
     const api = restoreReviewApi()
     const request = api ? api.cadDrawing({ action: 'restore-drafts', sessionId }) : Promise.reject(new Error('restore_unavailable'))
     void request.then(readRestoreDrafts).then(value => {
-      if (active) { setDrafts(value); setFailure(undefined) }
+      if (!active) return
+      if (value.length) activate?.()
+      setDrafts(value)
+      setFailure(undefined)
     }).catch(error => { if (active) setFailure(failureMessage(error)) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [sessionId, version])
+  }, [sessionId, version, activate])
   useEffect(() => restoreReviewApi()?.cadDrawingSubscribe?.(event => {
     if (event.sessionId === sessionId && (event.type === 'restore-updated' || event.type === 'local-completed')) refresh()
   }), [sessionId])

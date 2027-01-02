@@ -113,6 +113,7 @@ it.each([
 it.each([
   ['把第二组圆柱沉孔深度改为6', bored, { ...plain, counterbore: { ...counterbore, depth: 6 } }],
   ['g2圆柱沉孔直径改为18', bored, { ...plain, counterbore: { ...counterbore, diameter: 18 } }],
+  ['把第二组圆柱沉孔大径改为Ø18.5毫米', bored, { ...plain, counterbore: { ...counterbore, diameter: 18.5 } }],
   ['第二组锥形沉孔全角改为100°', sunk, { ...plain, countersink: { ...countersink, angleDegrees: 100 } }],
   ['第二组锥形沉孔改到背面', sunk, { ...plain, countersink: { ...countersink, face: 'back' } }],
   ['取消第二组圆柱沉孔', bored, plain],
@@ -130,6 +131,78 @@ it.each([
   const first = await resolvePart({ flange: { ...main, additionalGroups: [prior, third] } }, 'session', parentId)
   const next = await resolvePart({ flange }, 'session', randomUUID(), async () => first)
   expect(next.flange?.recipe.additionalGroups).toEqual([expected, third])
+})
+
+it.each([
+  '把圆柱沉孔直径改为32', '把圆柱沉孔大径改为32', '把第一组圆柱沉孔直径改为32',
+  '将 G1 圆柱沉孔的大径调整至 Φ32 mm',
+])('识别主组大径且拦截漏改与误改通孔 %s', async (text) => {
+  expect(drawingRoute(text)).toBe('flange-revision')
+  const changes = revisedFlange(text)
+  if (!changes) throw new Error(text)
+  expect(changes.counterbore).toEqual({ diameter: 32 })
+  expect(changes.target).toEqual(/第一组|G1/u.test(text) ? { ordinal: 1, id: '' } : undefined)
+  expect(changes.holeDiameter).toBeUndefined()
+  expect(changes.counterboreDepth).toBeUndefined()
+  const groups = changes.target ? { additionalGroups: [bored, third] } : {}
+  const recipe = { ...main, counterbore, ...groups }
+  const request: DrawingRequest = { route: 'flange-revision', changes, parent: { id: parentId, ...recipe } }
+  const baseEdit = { parentId, holeCount: main.holeCount, ...groups }
+  const expected = { ...baseEdit, counterbore: { ...counterbore, diameter: 32 } }
+  expect(pendingSectionEdit(request)).toBeUndefined()
+  const instructions = drawingInstructions(request)
+  expect(JSON.parse(instructions.slice(instructions.indexOf('{')))).toEqual({ flange: expected })
+  expect(drawingViolation(request, call(expected))).toBeUndefined()
+  expect(drawingViolation(request, call(baseEdit))).toBeDefined()
+  expect(drawingViolation(request, call({ ...baseEdit, holeDiameter: 32 }))).toBeDefined()
+  expect(drawingViolation(request, call({ ...baseEdit, counterbore: { ...counterbore, depth: 32 } }))).toBeDefined()
+  expect(drawingViolation(request, call({ ...expected, counterbore: { ...expected.counterbore, face: 'front' } }))).toBeDefined()
+  if (changes.target) expect(drawingViolation(request, call({ ...expected, additionalGroups: [] }))).toBeDefined()
+  const first = await resolvePart({ flange: recipe }, 'session', parentId)
+  const next = await resolvePart({ flange: expected }, 'session', randomUUID(), async () => first)
+  expect(next.flange?.recipe).toEqual({ ...recipe, counterbore: expected.counterbore })
+})
+
+it('主组大径须大于通孔，补答继承父版沉孔深度、加工面和原注法', () => {
+  const changes = revisedFlange('把圆柱沉孔大径改为12')
+  if (!changes) throw new Error('Missing diameter edit')
+  const request: DrawingRequest = { route: 'flange-revision', changes, parent: { id: parentId, ...main, counterbore } }
+  const pending = pendingSectionEdit(request)
+  if (!pending) throw new Error('Missing diameter question')
+  expect(sectionQuestion(pending).question).toContain('大于通孔直径')
+  expect(sectionRecipe(reply(pending, '18.5'))).toEqual({
+    parentId, holeCount: main.holeCount, counterbore: { ...counterbore, diameter: 18.5 },
+  })
+})
+
+it('主组没有圆柱沉孔时拦截大径改版，即使附加组存在圆柱沉孔', () => {
+  const changes = revisedFlange('把第一组圆柱沉孔直径改为32')
+  if (!changes) throw new Error('Missing first group edit')
+  for (const feature of [{}, { countersink }]) {
+    const parent = { id: parentId, ...main, ...feature, additionalGroups: [bored] }
+    const request: DrawingRequest = { route: 'flange-revision', changes, parent }
+    expect(drawingInstructions(request)).toContain('只询问')
+    expect(drawingViolation(request, call({ parentId, holeCount: main.holeCount, additionalGroups: [bored] }))).toBeDefined()
+  }
+})
+
+it('多组未明确目标时追问，选定附加组后只改既有沉孔大径', () => {
+  const unspecified = revision('把圆柱沉孔大径改为18', bored)
+  const patch = edit({ ...bored, counterbore: { ...counterbore, diameter: 18 } })
+  expect(drawingInstructions(unspecified)).toContain('请明确要修改的孔组')
+  expect(drawingViolation(unspecified, call(patch))).toBeDefined()
+  const text = '把第二组圆柱沉孔大径改为18'
+  expect(drawingViolation(revision(text, bored), call(patch))).toBeUndefined()
+  for (const group of [plain, sunk]) expect(drawingViolation(revision(text, group), call(patch))).toBeDefined()
+  expect(drawingViolation(revision(text, bored), call(edit({ ...bored, holeDiameter: 18 })))).toBeDefined()
+})
+
+it('区分通孔直径、沉孔深度与锥形沉孔大径', () => {
+  expect(revisedFlange('把通孔直径改为20')).toEqual({ throughOnly: true, holeDiameter: 20 })
+  expect(revisedFlange('把第一组圆柱沉孔深度改为8')).toEqual({ target: { ordinal: 1, id: '' }, counterboreDepth: 8 })
+  expect(revisedFlange('把锥形沉孔大径改为32')).toEqual({ countersink: { diameter: 32 } })
+  expect(revisedFlange('把通孔直径和圆柱沉孔深度分别改为20和8'))
+    .toEqual({ throughOnly: true, holeDiameter: 20, counterboreDepth: 8 })
 })
 
 it.each([

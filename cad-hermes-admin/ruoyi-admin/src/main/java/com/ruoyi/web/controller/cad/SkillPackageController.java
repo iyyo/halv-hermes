@@ -14,18 +14,70 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import com.ruoyi.common.utils.SecurityUtils;
 
 /** @author wwj */
 @RestController
 public class SkillPackageController
 {
     private final SkillPackages packages;
+    private final SkillGroups groups;
     private final DesktopKeys keys;
 
-    public SkillPackageController(SkillPackages packages, DesktopKeys keys)
+    public SkillPackageController(SkillPackages packages, SkillGroups groups, DesktopKeys keys)
     {
         this.packages = packages;
+        this.groups = groups;
         this.keys = keys;
+    }
+
+    @GetMapping("/cad/manage/skill-groups")
+    @PreAuthorize("@ss.hasRole('admin')")
+    public AjaxResult skillGroups()
+    {
+        return AjaxResult.success(groups.list());
+    }
+
+    @GetMapping("/cad/manage/skill-groups/{id}/revisions/{revision}")
+    @PreAuthorize("@ss.hasRole('admin')")
+    public AjaxResult skillGroupRevision(@PathVariable String id, @PathVariable int revision)
+    {
+        var definition = groups.load(id, revision);
+        return definition == null ? AjaxResult.error("技能组版本不存在") : AjaxResult.success(definition);
+    }
+
+    @PutMapping("/cad/manage/skill-groups/{id}")
+    @PreAuthorize("@ss.hasRole('admin')")
+    public AjaxResult saveSkillGroup(@PathVariable String id, @RequestBody SkillGroups.Definition body)
+    {
+        try { return AjaxResult.success(groups.save(id, body, SecurityUtils.getUsername())); }
+        catch (IllegalArgumentException exception) { return AjaxResult.error(exception.getMessage()); }
+    }
+
+    @PostMapping("/cad/manage/skill-groups/{id}/revisions/{revision}/publish")
+    @PreAuthorize("@ss.hasRole('admin')")
+    public AjaxResult publishSkillGroup(@PathVariable String id, @PathVariable int revision)
+    {
+        try { return groups.publish(id, revision) ? AjaxResult.success() : AjaxResult.error("技能组版本不存在"); }
+        catch (IllegalArgumentException exception) { return AjaxResult.error(exception.getMessage()); }
+    }
+
+    @PostMapping("/cad/manage/skill-groups/{id}/withdraw")
+    @PreAuthorize("@ss.hasRole('admin')")
+    public AjaxResult withdrawSkillGroup(@PathVariable String id)
+    {
+        return groups.withdraw(id) ? AjaxResult.success() : AjaxResult.error("技能组尚未发布");
+    }
+
+    @PostMapping("/cad/manage/skill-groups/{id}/revisions/{revision}/rollback")
+    @PreAuthorize("@ss.hasRole('admin')")
+    public AjaxResult rollbackSkillGroup(@PathVariable String id, @PathVariable int revision)
+    {
+        try
+        {
+            return groups.publish(id, revision) ? AjaxResult.success(revision) : AjaxResult.error("技能组版本不存在");
+        }
+        catch (IllegalArgumentException exception) { return AjaxResult.error(exception.getMessage()); }
     }
 
     @GetMapping("/cad/manage/skill-packages")
@@ -115,6 +167,15 @@ public class SkillPackageController
     }
 
     @Anonymous
+    @GetMapping("/cad/desktop/skill-catalog")
+    public ResponseEntity<?> skillCatalog(@RequestHeader(value = "X-Cad-Desktop-Key", required = false) String key,
+        @RequestHeader(value = "X-Cad-Desktop-Device", required = false) String device)
+    {
+        return keys.accepts(key, device) ? ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(groups.catalog())
+            : ResponseEntity.status(401).build();
+    }
+
+    @Anonymous
     @GetMapping("/cad/desktop/skill-packages/{id}/{version}")
     public ResponseEntity<byte[]> download(@PathVariable String id, @PathVariable String version,
         @RequestHeader(value = "X-Cad-Desktop-Key", required = false) String key,
@@ -122,6 +183,8 @@ public class SkillPackageController
     {
         if (!keys.accepts(key, device)) return ResponseEntity.status(401).build();
         byte[] artifact = packages.download(id, version);
+        if (artifact == null && groups.packageInPublishedCatalog(id, version))
+            artifact = packages.downloadCatalogPackage(id, version);
         return artifact == null ? ResponseEntity.notFound().build()
             : ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.parseMediaType("application/zip")).body(artifact);
     }

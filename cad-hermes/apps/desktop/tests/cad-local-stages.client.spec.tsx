@@ -149,6 +149,7 @@ it.each([
   publish({ ...progress, type, text })
   expect(screen.queryByText(title)).toBeNull()
   expect(screen.queryByText(build)).toBeNull()
+  if (type === 'local-completed') click('图纸与附件')
   expect(screen.getByRole(role).textContent).toContain(text)
   publish({ ...progress, text: readback })
   expect(screen.queryByText(title)).toBeNull()

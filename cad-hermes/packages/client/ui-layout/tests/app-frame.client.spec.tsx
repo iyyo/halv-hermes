@@ -185,6 +185,7 @@ afterEach(() => {
     cleanup()
   } finally {
     delete document.documentElement.dataset.platform
+    delete document.documentElement.dataset.halvProduct
     for (const restore of restoreProperties.splice(0).reverse()) restore()
     document.title = originalTitle
     vi.restoreAllMocks()
@@ -214,11 +215,11 @@ describe('AppFrame', () => {
     expect(document.title).toBe('DSH Local Build')
   })
 
-  it('uses HALV CAD for the desktop document title', () => {
-    vi.stubGlobal('__HALV_CAD_DESKTOP__', true)
+  it('uses the desktop product for the document title', () => {
+    document.documentElement.dataset.halvProduct = '简栈 CAD'
     vi.stubEnv('DSH_CLIENT_TITLE', 'Upstream Build')
     mountFrame()
-    expect(document.title).toBe('HALV CAD')
+    expect(document.title).toBe('简栈 CAD')
   })
 
   it('follows the selected durable Session title', () => {

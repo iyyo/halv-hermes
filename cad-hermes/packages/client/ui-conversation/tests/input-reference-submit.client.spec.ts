@@ -33,6 +33,16 @@ function chip(shell: SessionInputShell): void {
 }
 
 describe('reference submission', () => {
+  it('appends a home prompt without replacing a draft reference', () => {
+    const sink = vi.fn()
+    const shell = new SessionInputShell({ actx: {} as Context, defaultSink: sink, commandAttachments })
+    chip(shell)
+    shell.appendPrompt('绘制阀门')
+    expect(shell.draftSnapshot.text).toBe(`${mention} \n绘制阀门`)
+    expect(shell.draftSnapshot.references).toHaveLength(1)
+    expect(sink).not.toHaveBeenCalled()
+  })
+
   it('mirrors canonical reference text so a persisted draft remains resolvable after remount', async () => {
     const mirror = vi.fn()
     const first = new SessionInputShell({

@@ -142,6 +142,15 @@ export async function unpackPrimaryRuntimeWheel(archive: string, destination: st
     dir: destination,
     onEntry: (entry) => {
       const [directory, scheme] = entry.fileName.split('/')
+      // Windows wheels such as manifold3d place hash-named DLLs beside the extension via platlib.
+      if (directory?.endsWith('.data') && scheme === 'platlib') {
+        if (entry.fileName === directory + '/platlib/') return
+        const library = /^[^/]+\.data\/platlib\/([a-z0-9_]+-[a-f0-9]{32}\.dll)$/iu.exec(entry.fileName)
+        if (library?.[1]) {
+          entry.fileName = library[1]
+          return
+        }
+      }
       const manualPage = /^[^/]+\.data\/data\/share\/man\/man[1-9]\/[^/]+\.[1-9]$/u.test(entry.fileName)
       if (directory?.endsWith('.data') && scheme !== '' && scheme !== 'scripts' && !manualPage) {
         throw new Error(`primary runtime: wheel requires unsupported installation paths: ${entry.fileName}`)

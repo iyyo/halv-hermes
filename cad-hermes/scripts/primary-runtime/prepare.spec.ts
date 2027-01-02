@@ -121,6 +121,23 @@ it('retains auxiliary wheel scripts without generating command wrappers', async 
   }
 })
 
+it('installs hashed Windows platlib DLLs beside the extension and rejects other platlib files', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'desktop-wheel-'))
+  try {
+    const archive = join(root, 'native.whl')
+    const destination = join(root, 'site-packages')
+    const folder = 'sample-1.0.data/platlib/'
+    const name = 'msvcp140_1-226498d4bfcb4f07974757b596ebec45.dll'
+    await writeFile(archive, zipSync({ [folder]: new Uint8Array(), [folder + name]: new Uint8Array([1, 2]) }))
+    await unpackPrimaryRuntimeWheel(archive, destination)
+    expect(await readFile(join(destination, name))).toEqual(Buffer.from([1, 2]))
+    await writeFile(archive, zipSync({ [folder + 'other.dll']: new Uint8Array() }))
+    await expect(unpackPrimaryRuntimeWheel(archive, destination)).rejects.toThrow('unsupported installation paths')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it('rejects library files requiring an unsupported installation scheme', async () => {
   const root = await mkdtemp(join(tmpdir(), 'desktop-wheel-'))
   try {

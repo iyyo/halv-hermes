@@ -1,0 +1,20 @@
+[package]
+name = "cad-standards"
+version = "14.0.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+workspace = "../../cadpeek_rs"
+description = "Zero-code AutoCAD standards ingestion & compliance engine (.dws/.dwt/.toml CHECKSTANDARDS, .dst sheet sets, .las layer states)"
+
+[dependencies]
+acadrust = { workspace = true }
+encoding_rs = "0.8"
+regex = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+toml = "1.2"
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[lints]
+workspace = true

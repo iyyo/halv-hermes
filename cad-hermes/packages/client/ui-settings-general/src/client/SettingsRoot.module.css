@@ -264,11 +264,33 @@
   overflow-y: auto;
 }
 
-.panel[data-cad-settings] { grid-template-columns: 176px minmax(0, 1fr); }
-.panel[data-cad-settings] .options { scrollbar-gutter: stable; }
+.panel[data-cad-settings] {
+  grid-template-columns: clamp(152px, 21%, 216px) minmax(0, 1fr);
+  width: 1040px;
+  height: min(800px, 78dvh);
+  border: var(--dsh-hairline-width, 1px) solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+}
+
+.panel[data-cad-settings] :is(.navTitle, .header) {
+  border-block-end: var(--dsh-hairline-width, 1px) solid var(--dsw-alias-border-l2);
+}
+
+.panel[data-cad-settings] .navTitle { padding: 18px 12px 14px 24px; }
+.panel[data-cad-settings] .header { height: 62px; align-items: center; padding: 8px 16px; }
+.panel[data-cad-settings] .nav {
+  padding: 16px 12px;
+  background: var(--dsw-specific-sidebar-fill);
+  border-inline-end: var(--dsh-hairline-width, 1px) solid var(--dsw-alias-border-l2);
+}
+.panel[data-cad-settings] .navCell { height: 38px; border-radius: 7px; }
+.panel[data-cad-settings] .navCell.active {
+  box-shadow: inset 2px 0 var(--dsw-alias-brand-primary);
+}
+.panel[data-cad-settings] .options { padding: 16px 28px 24px; scrollbar-gutter: stable; }
 
 @media (max-width: 640px) {
-  .panel[data-cad-settings] { grid-template-columns: 132px minmax(0, 1fr); }
+  .panel[data-cad-settings] { grid-template-columns: 132px minmax(0, 1fr); height: calc(100dvh - 56px); }
   .panel[data-cad-settings] .options { padding-inline: 16px; }
 }
 

@@ -3,7 +3,7 @@ import { useCallback, useId, useMemo, useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 import fields from '@deepseek-ai/dsh-client-ui-primitives/src/client/settings-form/fields.module.css'
 import { detailId, projectionId, type PrecisionReview, type ViewDecision } from '../cad-precision-contract.ts'
-import { sectionLabel } from '../cad-precision-inspection.ts'
+import { projectionIds, sectionLabel } from '../cad-precision-inspection.ts'
 import { CadDisclosure, RestoreSelect } from './cad-restore-review-controls.tsx'
 import { restoreReviewCopy } from './cad-restore-review-copy.ts'
 import { RestoreSourcePreview } from './cad-restore-source-preview.tsx'
@@ -166,14 +166,14 @@ function Candidate({ sessionId, review, zh, match, disabled, save, decisions }: 
 export function PrecisionMatches({ sessionId, review, zh, disabled, save }: Props) {
   const matches = review.viewMatches
   if (!matches?.length) return null
-  const decisions = new Map(review.viewDecisions?.map(item => [item.id, item.status]))
-  const total = matches.reduce((count, match) => count + match.projections.length + (match.detail ? 1 : 0), 0)
+  const ids = projectionIds(matches)
+  const decisions = new Map(review.viewDecisions?.filter(item => ids.has(item.id)).map(item => [item.id, item.status]))
   return <CadDisclosure title={zh ? '跨视图候选' : 'Cross-view candidates'} bodyClassName="halv-restore-body">
     <div className={fields.head}>
       <span className={fields.hint}>{zh
         ? `${sourceFormat(review.name)} 几何对应仅用于定位，不自动判定为同一特性。选择后自动保存。`
         : `Verify each projected ${sourceFormat(review.name)} feature. Changes save automatically.`}</span>
-      <span role="status" className={fields.hint}>{zh ? '已核对' : 'Reviewed'} {decisions.size}/{total}</span>
+      <span role="status" className={fields.hint}>{zh ? '已核对' : 'Reviewed'} {decisions.size}/{ids.size}</span>
     </div>
     {matches.map(match => <Candidate key={JSON.stringify(match)}
       sessionId={sessionId} review={review} zh={zh} match={match} disabled={disabled} save={save} decisions={decisions} />)}

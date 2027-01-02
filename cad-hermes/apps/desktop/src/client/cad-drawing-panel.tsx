@@ -1,8 +1,6 @@
 /** Mount the desktop drawing controls beside the production session composer. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
-import card from '@deepseek-ai/dsh-client-ui-primitives/src/client/HoverCard.module.css'
 import confirmation from '@deepseek-ai/dsh-client-ui-primitives/src/client/RiskConfirmation.module.css'
 import fields from '@deepseek-ai/dsh-client-ui-primitives/src/client/settings-form/fields.module.css'
 import { DrawingForm } from './cad-drawing-form.tsx'
@@ -18,6 +16,7 @@ import { LocalCadProgress } from './cad-local-progress.tsx'
 import { trackLocalJobs } from './cad-local-jobs.ts'
 import { CadRestoreReview } from './cad-restore-review.tsx'
 import { CadPrecisionReview } from './cad-precision-review.tsx'
+import { mountCadWorkbench } from './cad-workbench-mount.tsx'
 
 type HistoryProps = { api: LocalCadApi; sessionId: string }
 type Command = (action: 'cancel' | 'retry' | 'retry-draft' | 'save' | 'reveal', jobId: string) => Promise<void>
@@ -161,36 +160,13 @@ if (desktop?.cadDrawing) {
   stylesheet.rel = 'stylesheet'
   stylesheet.href = '/cad-drawing-panel.css'
   document.head.append(stylesheet)
-  const mounted = new Map<HTMLElement, { root: Root; id: string; node: HTMLElement }>()
-  // A blank conversation already owns a session ID while the welcome screen is visible.
-  const activeConversation = '[data-conversation-content][data-conversation-session][data-content-phase="active"]'
-  const refresh = () => {
-    for (const [host, { root, id, node }] of mounted) {
-      if (host.isConnected && host.matches(activeConversation) && host.dataset.conversationSession === id && node.isConnected) continue
-      mounted.delete(host)
-      root.unmount()
-      node.remove()
-    }
-    for (const host of document.querySelectorAll<HTMLElement>(activeConversation)) {
-      const id = host.dataset.conversationSession
-      const seat = host.querySelector('[data-composer-seat]')
-      if (!id || !seat || mounted.has(host)) continue
-      const node = document.createElement('div')
-      node.className = ['halv-cad-dock', card.preview].join(' ')
-      seat.prepend(node)
-      const root = createRoot(node)
-      mounted.set(host, { root, id, node })
-      root.render(<>
-        <LocalCadProgress sessionId={id} conversation={host} jobs={jobs} />
-        <CadRestoreReview sessionId={id} />
-        <CadPrecisionReview key={id} sessionId={id} />
-        <FlangeHistory api={api} sessionId={id} />
-      </>)
-    }
-  }
-  const observer = new MutationObserver(refresh)
-  observer.observe(document.body, { childList: true, subtree: true, attributes: true,
-    attributeFilter: ['data-conversation-session', 'data-content-phase'] })
-  refresh()
-  window.addEventListener('pagehide', () => { observer.disconnect(); jobs.close(); stylesheet.remove() }, { once: true })
+  const unmount = mountCadWorkbench(function CadTasks({ host, sessionId, workbench }) {
+    return <>
+      <LocalCadProgress sessionId={sessionId} conversation={host} jobs={jobs} workbench={workbench} />
+      <CadRestoreReview sessionId={sessionId} />
+      <CadPrecisionReview sessionId={sessionId} />
+      <FlangeHistory api={api} sessionId={sessionId} />
+    </>
+  })
+  window.addEventListener('pagehide', () => { unmount(); jobs.close(); stylesheet.remove() }, { once: true })
 }

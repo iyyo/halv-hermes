@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { flangeRecipe } from './cad-flange-manifest.ts'
-import { flangeRebuild, sectionThickness, viewportHandle, type FlangeChange } from './cad-precision-contract.ts'
+import { flangeRebuild, sectionThickness, viewportHandle, type FlangeChange, type PrecisionReview } from './cad-precision-contract.ts'
+import { canDraftConnection, connectionBore, connectionRecipe } from './cad-connection-flange.ts'
 import { groupRecipe, sourceGroups, sourceRecipe } from './cad-precision-groups.ts'
 import { precisionHash } from './cad-precision-evidence.ts'
 
@@ -10,12 +11,28 @@ const confirmation = z.strictObject({
   thickness: sectionThickness.optional(),
 })
 const selection = z.strictObject({ firstHandle: viewportHandle, direction: flangeRecipe.shape.direction })
-export const confirmedFlange = z.union([
+const confirmedRebuild = z.union([
   confirmation.extend(selection.shape),
   confirmation.extend({ targetIndex: z.int().min(0).max(7).optional(), selections: z.array(selection).min(2).max(8) }),
 ])
+export const confirmedFlange = z.union([
+  confirmedRebuild,
+  confirmation.omit({ thickness: true }).extend({ ...selection.shape, connection: connectionBore }),
+])
 
-export function confirmedRecipe(rebuild: z.infer<typeof flangeRebuild>, action: z.infer<typeof confirmedFlange>) {
+export function drawingRecipe(review: PrecisionReview, action: z.infer<typeof confirmedFlange>) {
+  if ('connection' in action) {
+    if (!review.connectionDraft || !review.connectionGeometry || review.rebuild || review.rows.length ||
+      review.viewMatches?.length || review.units !== 'mm' || !canDraftConnection(review)) {
+      throw new Error('连接端依据已变化，请重新读图。')
+    }
+    return flangeRecipe.parse(connectionRecipe(review.connectionGeometry, action))
+  }
+  if (!review.rebuild) throw new Error('法兰依据已变化，请重新读图。')
+  return confirmedRecipe(review.rebuild, action)
+}
+
+export function confirmedRecipe(rebuild: z.infer<typeof flangeRebuild>, action: z.infer<typeof confirmedRebuild>) {
   const needsThickness = 'fullSection' in rebuild.change
   if (needsThickness && action.thickness === undefined) throw new Error('请填写法兰厚度。')
   if (!needsThickness && action.thickness !== undefined) throw new Error('请按原请求确认图纸。')

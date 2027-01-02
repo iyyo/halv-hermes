@@ -58,10 +58,11 @@ it('applies the shaft rule to a stem and refuses to guess bolt versus nut', () =
 })
 
 it('recognizes supported component labels while keeping unresolved states pending', () => {
-  const labels = [
+  const names: [string, string][] = [
     ['ball', '球体'], ['seat', '阀座'], ['bonnet', '阀盖'], ['bolt', '螺栓'], ['nut', '螺母'],
     ['gasket', '垫片'], ['actuator', '执行机构'],
-  ].map(([id, value]) => ({ id, pageId: 'page-1', geometry: { type: 'text' as const, insert: [20, 20] as [number, number], value, height: 5, rotation: 0 },
+  ]
+  const labels = names.map(([id, value]) => ({ id, pageId: 'page-1', geometry: { type: 'text' as const, insert: [20, 20] as [number, number], value, height: 5, rotation: 0 },
     sourceRegion: region, confidence: .8 }))
   const result = buildCadRestoreParts(recognition(labels))
   expect(result.map(part => part.category)).toEqual(['ball', 'seat', 'bonnet', 'bolt', 'nut', 'gasket', 'actuator'])

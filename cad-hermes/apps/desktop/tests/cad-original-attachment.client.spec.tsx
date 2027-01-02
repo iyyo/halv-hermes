@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { LocalCadProgress } from '../src/client/cad-local-progress.tsx'
+import { openDrawingAttachments } from './cad-flange-workspace.fixture.ts'
 
 const uploads = [
   { turn: 1, name: '法兰.dwg', id: 'four', path: 'four/法兰.dwg' },
@@ -49,6 +50,7 @@ it('历史加载期间只打开最后点击的原件，同名、同内容和完�
   expect(cadDrawing).toHaveBeenCalledTimes(1)
   await act(async () => { first.resolve(history) })
   expect(paths).toEqual(['eight/法兰.dwg'])
+  await openDrawingAttachments()
   expect(screen.getByText('第 1 轮 · [2] 法兰.dwg')).toBeTruthy()
   fireEvent.click(buttons[2]!)
   expect(screen.getByText('第 1 轮 · 副本.dwg')).toBeTruthy()

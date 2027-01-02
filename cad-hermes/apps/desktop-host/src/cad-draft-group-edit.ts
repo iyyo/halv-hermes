@@ -77,7 +77,17 @@ function resolveRevision(parent: Parent, changes: FlangeChanges): string | Flang
       item.blindHole && blindQuestions({ blindHole: item.blindHole }, changes.thickness).length)) {
       return '改后基体净厚须大于各组盲孔圆柱深与钻尖深之和。'
     }
-    const pending = taperRevision(parent, changes) ?? blindRevision(parent, changes)
+    let pending = taperRevision(parent, changes) ?? blindRevision(parent, changes)
+    if (!pending && changes.counterbore?.diameter !== undefined) {
+      if (!parent.counterbore) return '当前主组未确认圆柱沉孔，请核对原孔型。'
+      if (!parent.holeCount || !parent.holeDiameter) return '请确认原法兰主组孔数和通孔直径。'
+      pending = {
+        route: 'flange-section', generic: false, flange: undefined, thickness: parent.thickness,
+        counterbore: { ...parent.counterbore, diameter: changes.counterbore.diameter },
+        revision: { parentId: parent.id, holeCount: parent.holeCount, holeDiameter: parent.holeDiameter,
+          inheritedThickness: parent.thickness },
+      }
+    }
     if (typeof pending === 'object' && pending.revision && parent.additionalGroups) {
       pending.revision.additionalGroups = parent.additionalGroups
     }

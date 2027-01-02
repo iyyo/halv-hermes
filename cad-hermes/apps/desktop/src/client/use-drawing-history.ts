@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { drawingIsTerminal, type DrawingSnapshot } from '../cad-drawing-events.ts'
 import type { CadNativeStatus } from '../cad-native-status.ts'
 import type { LocalCadApi } from './cad-attachments.ts'
+import { useCadWorkbench } from './cad-workbench.tsx'
 
 export type DrawingView = {
   snapshot: DrawingSnapshot
@@ -14,6 +15,7 @@ export type DrawingView = {
 type Status = { cadReady: boolean; native?: CadNativeStatus }
 
 export function useDrawingHistory(api: LocalCadApi, sessionId: string) {
+  const activate = useCadWorkbench()?.activate
   const [views, setViews] = useState<DrawingView[]>()
   const [ready, setReady] = useState(false)
   const [native, setNative] = useState<CadNativeStatus>()
@@ -41,6 +43,7 @@ export function useDrawingHistory(api: LocalCadApi, sessionId: string) {
           setHistoryFailure(undefined)
           return
         }
+        activate?.()
         const version = nativeVersion.current
         const status = await api.cadDrawing({ action: 'status', sessionId }) as Status | undefined
         if (!active()) return
@@ -71,7 +74,7 @@ export function useDrawingHistory(api: LocalCadApi, sessionId: string) {
       clearTimeout(timer)
       unsubscribe?.()
     }
-  }, [api, sessionId])
+  }, [api, sessionId, activate])
 
   const connect = useCallback(() => {
     if (scan.current) return
