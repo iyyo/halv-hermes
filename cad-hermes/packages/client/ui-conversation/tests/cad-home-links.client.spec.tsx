@@ -24,12 +24,12 @@ it('keeps all four shortcut cards wired to the draft and disables them when edit
   const labels = ['Draw a valve', 'Restore a drawing', 'Read a drawing', '3D modeling']
   const view = render(<CadHomeLinks {...props} compose={compose} />)
 
-  for (const label of labels) fireEvent.click(screen.getByRole('button', { name: label, exact: true }))
+  for (const label of labels) fireEvent.click(screen.getByRole('button', { name: label }))
   expect(compose.mock.calls).toEqual(labels.map(label => [label]))
 
   view.rerender(<CadHomeLinks {...props} compose={undefined} />)
   for (const label of labels) {
-    const card = screen.getByRole<HTMLButtonElement>('button', { name: label, exact: true })
+    const card = screen.getByRole<HTMLButtonElement>('button', { name: label })
     expect(card.disabled).toBe(true)
     fireEvent.click(card)
   }
