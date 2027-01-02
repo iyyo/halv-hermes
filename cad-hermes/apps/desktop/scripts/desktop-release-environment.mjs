@@ -1,7 +1,7 @@
 /** Resolve public release identifiers supplied by the packaging environment. */
 
 /** HALV CAD release version. Increment the patch for each release. */
-export const HALV_CAD_VERSION = '0.0.5'
+export const HALV_CAD_VERSION = '0.0.6'
 
 /**
  * @param {NodeJS.ProcessEnv} env - Packaging environment.

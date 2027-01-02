@@ -46,7 +46,7 @@ type SourceProps = ComponentProps<typeof SourceBalloonWorkspace> & {
  */
 export function SourceActions({ host, photoPreview, label, ...source }: SourceProps) {
   const layout = useCadWorkbench()
-  const single = layout?.open === false
+  const single = layout?.active === false
   const copy = photoPreview ? photoCopy() : undefined
   const showDock = single && Boolean(source.upload || source.choices.length || copy)
   const hint = copy && <>

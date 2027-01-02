@@ -83,7 +83,7 @@ function LocalCadStatus({ sessionId, conversation, jobs, workbench = false }: St
   const showOriginal = useCallback(() => { show(true) }, [show])
   const showDrawing = useCallback(() => { show(false) }, [show])
   const autoPreviewed = useRef<string | undefined>(undefined)
-  const autoPreviewId = workbench && layout?.open !== false && !progress && current?.drawing?.hasPdf ? current.drawing.jobId : undefined
+  const autoPreviewId = workbench && layout?.active !== false && !progress && current?.drawing?.hasPdf ? current.drawing.jobId : undefined
   useEffect(() => {
     if (!autoPreviewId || autoPreviewed.current === autoPreviewId) return
     autoPreviewed.current = autoPreviewId
@@ -139,7 +139,7 @@ function LocalCadStatus({ sessionId, conversation, jobs, workbench = false }: St
   const upload = attachment?.upload
   const preview = upload?.imageSource === 'preview'
   const photoPreview = preview && sourcePhotoName.test(upload.name)
-  const single = layout?.open === false
+  const single = layout?.active === false
   const original = single && history.originals.length > 1 ? undefined : balloonUpload(upload)
   const choices = original || (!single && photoPreview) || drawing?.stem || drawing?.flange || awaitingHistory
     ? [] : history.originals

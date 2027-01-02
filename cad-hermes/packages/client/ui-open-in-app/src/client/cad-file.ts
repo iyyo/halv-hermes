@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { DesktopFileActions } from '@deepseek-ai/dsh-client-ui-file-actions/types'
 import type {} from '@deepseek-ai/dsh-api-workspace-files/remote'
 import type { OpenInAppOutcome } from './outcome.ts'
-import { sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
+import { parseFileAddress, sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 
@@ -21,9 +21,22 @@ export function registerCadPdfPreview(ctx: Context): void {
     event.preventDefault()
   }
   ctx.effect(() => {
+    const tabs = ctx.sidebarRight.openTabs
+    const sessionsWithFiles = () => new Set(tabs.getSnapshot()
+      .filter(tab => parseFileAddress(tab.contentId)?.scope === 'session').map(tab => tab.sessionId))
+    let previous = sessionsWithFiles()
+    const unsubscribe = tabs.subscribe(() => {
+      const current = sessionsWithFiles()
+      const changed = [...new Set([...previous, ...current])].filter(id => previous.has(id) !== current.has(id))
+      previous = current
+      for (const sessionId of changed) {
+        window.dispatchEvent(new CustomEvent('halv-cad-preview-visibility', { detail: { sessionId, open: current.has(sessionId) } }))
+      }
+    })
     window.addEventListener('halv-cad-preview-pdf', preview)
     window.addEventListener('halv-cad-preview-upload', preview)
     return () => {
+      unsubscribe()
       window.removeEventListener('halv-cad-preview-pdf', preview)
       window.removeEventListener('halv-cad-preview-upload', preview)
     }

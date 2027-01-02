@@ -69,6 +69,20 @@
 }
 .halv-workbench[hidden] { display: none; }
 
+.halv-workbench[data-halv-workbench-inline] {
+  order: 1;
+  width: calc(100% - 2 * var(--dsh-composer-side-clearance));
+  max-width: var(--dsh-composer-card-max-width);
+  height: auto;
+  max-height: 38%;
+  margin-inline: auto;
+  border-inline-start: 0;
+  background: var(--dsw-alias-bg-base);
+  overflow: auto;
+}
+
+.halv-workbench[data-halv-workbench-inline] .halv-workbench-details { max-height: none; }
+
 .halv-instructions-toolbar {
   display: flex;
   align-items: center;

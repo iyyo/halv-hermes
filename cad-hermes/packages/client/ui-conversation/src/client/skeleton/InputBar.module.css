@@ -92,7 +92,6 @@
 }
 
 :global([data-halv-cad]) .card { border-radius: 9px; }
-:global([data-halv-cad]) .hero .card { min-height: 138px; }
 :global([data-halv-cad]) .primary:not([data-sending]):not(:disabled) {
   border-radius: 8px;
   background: var(--dsw-alias-button-primary-fill);

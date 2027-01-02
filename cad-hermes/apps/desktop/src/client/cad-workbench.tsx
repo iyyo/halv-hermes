@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 import { DesktopSettingsButton } from '@deepseek-ai/dsh-client-ui-primitives/src/client/DesktopSettingsControls.tsx'
@@ -9,8 +9,19 @@ import './cad-workbench.css'
 export { useCadWorkbench } from './cad-workbench-context.ts'
 
 export function CadWorkbench({ host, children }: { host: HTMLElement; children: ReactNode }) {
-  const [open, setOpen] = useState(false)
-  const activate = useCallback(() => { setOpen(true) }, [])
+  const [active, setActive] = useState(false)
+  const [previewClosed, setPreviewClosed] = useState(false)
+  const open = active && !previewClosed
+  const activate = useCallback(() => { setActive(true) }, [])
+  useEffect(() => {
+    const sessionId = host.dataset.conversationSession
+    const update = (event: Event) => {
+      if (!(event instanceof CustomEvent) || event.detail?.sessionId !== sessionId || typeof event.detail?.open !== 'boolean') return
+      setPreviewClosed(!event.detail.open)
+    }
+    window.addEventListener('halv-cad-preview-visibility', update)
+    return () => { window.removeEventListener('halv-cad-preview-visibility', update) }
+  }, [host])
   const [instructions, setInstructions] = useState(true)
   const [usage, setUsage] = useState(false)
   const expander = useRef<HTMLButtonElement | null>(null)
@@ -28,7 +39,7 @@ export function CadWorkbench({ host, children }: { host: HTMLElement; children: 
       input.click()
     } else focusComposer()
   }, [host, focusComposer])
-  const workbench = useMemo(() => ({ open, activate, attachDrawing }), [open, activate, attachDrawing])
+  const workbench = useMemo(() => ({ active, activate, attachDrawing }), [active, activate, attachDrawing])
   const hideInstructions = useCallback(() => {
     setInstructions(false)
     requestAnimationFrame(() => expander.current?.focus())
@@ -52,7 +63,8 @@ export function CadWorkbench({ host, children }: { host: HTMLElement; children: 
   </div>
   return <WorkbenchContext.Provider value={workbench}>
     <section className="halv-workbench" aria-label={zh ? '图纸工作区' : 'Drawing workspace'}
-      hidden={!open} data-halv-workbench={open ? '' : undefined}
+      hidden={!active} data-halv-workbench={open ? '' : undefined}
+      data-halv-workbench-inline={active && previewClosed || undefined}
       data-halv-instructions={instructions ? 'open' : 'closed'} data-halv-usage={usage && instructions || undefined}>
       {open && (header ? createPortal(controls, header) : controls)}
       <div className="halv-workbench-details">{children}</div>
